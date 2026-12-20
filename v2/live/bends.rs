@@ -5,10 +5,19 @@ use super::bay;
 use bevy::prelude::*;
 use kilowatt_tycoon::components::VehicleType;
 use std::f32::consts::FRAC_PI_2;
+mod freight;
 mod marina;
 
 const TILE: f32 = bay::PITCH;
 const EPS: f32 = 0.001;
+
+/// Lateral lead needed to centre a trailing axle after a sin² steering
+/// correction. Integrate its exponential response over the remaining run.
+pub(super) fn alignment_swing(length: f32, drawbar: f32, sideways: f32) -> f32 {
+    let ratio = length / drawbar;
+    let gain = 2. * drawbar * (1. + (ratio / std::f32::consts::TAU).powi(2)) / ratio.exp_m1();
+    gain * sideways
+}
 
 #[derive(Clone, Copy)]
 pub(super) struct Leg {
@@ -217,8 +226,9 @@ impl Stall {
 
 #[derive(Default)]
 pub(super) struct Guide {
-    cell: Option<Vec3>,
+    last: Option<Leg>,
     incoming: Vec3,
+    earlier: Vec3,
     reverse: Option<Reverse>,
     dock: Option<Dock>,
     marina: marina::Track,
@@ -233,15 +243,24 @@ impl Guide {
         stall: Option<Stall>,
         kind: VehicleType,
     ) -> Option<(Vec3, Vec3)> {
-        let Some(leg) = leg else {
+        // A reservation can lapse for a frame while the route cursor
+        // consumes a corner. Finish that leg without snapping the rig to
+        // the cell centre. Never extrapolate beyond the reserved segment.
+        let Some(leg) = leg.or_else(|| {
+            self.last.filter(|l| {
+                kind == VehicleType::Semi
+                    && point == point.clamp(l.start.min(l.end), l.start.max(l.end))
+            })
+        }) else {
             return self.marina.hold(point);
         };
-        if self.cell != Some(leg.start) {
-            self.incoming = self
-                .cell
-                .map_or(Vec3::ZERO, |prev| (leg.start - prev).normalize_or_zero());
-            self.cell = Some(leg.start);
+        if self.last.map(|l| l.start) != Some(leg.start) {
+            self.earlier = self.incoming;
+            self.incoming = self.last.map_or(Vec3::ZERO, |prev| {
+                (leg.start - prev.start).normalize_or_zero()
+            });
         }
+        self.last = Some(leg);
         let along = leg.direction();
         if let Some(sample) = self.marina.sample(kind, stall, leg, point, self.incoming) {
             return Some(sample);
@@ -295,6 +314,7 @@ impl Guide {
             self.reverse = None;
             // We may already have crossed into a new cell this frame.
             self.incoming = reverse.outgoing;
+            self.earlier = Vec3::ZERO;
         }
         let radius = if long { 3.94 } else { 2.64 };
         if nose.dot(along) < -0.75
@@ -310,7 +330,11 @@ impl Guide {
             self.reverse = Some(turn);
             return turn.sample(point);
         }
-        let (body, tangent) = leg.rounded(point, self.incoming, radius);
+        let (body, tangent) = if kind == VehicleType::Semi && nose.dot(along) > -0.75 {
+            leg.freight(point, self.incoming, self.earlier)
+        } else {
+            leg.rounded(point, self.incoming, radius)
+        };
         let body = stall.map_or(body, |b| b.creep(point, nose, body));
         Some((body, tangent))
     }

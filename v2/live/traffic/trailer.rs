@@ -1,8 +1,13 @@
 //! A semitrailer shares the tractor's fifth wheel, not its steering angle.
 //! Reconstruct the rear axle from successive pin positions. This keeps
 //! the rig tracking the actual gameplay route even when time is paused.
-use super::special::{BOGIE, HITCH};
+use super::{
+    Stall, bay,
+    special::{BOGIE, HITCH},
+};
+use crate::live::bends::alignment_swing;
 use bevy::prelude::*;
+use std::f32::consts::PI;
 
 const DRAWBAR: f32 = BOGIE - HITCH;
 const MAX_ANGLE: f32 = 35_f32.to_radians();
@@ -11,6 +16,12 @@ const MAX_ANGLE: f32 = 35_f32.to_radians();
 pub(super) struct Coupling {
     pub angle: f32,
     pub travel: f32,
+    approach: Option<Approach>,
+}
+
+struct Approach {
+    length: f32,
+    swing: f32,
 }
 
 impl Coupling {
@@ -18,6 +29,47 @@ impl Coupling {
         let pivot = Vec3::Z * HITCH;
         let yaw = Quat::from_rotation_y(self.angle);
         Transform::from_translation(pivot - yaw * pivot).with_rotation(yaw)
+    }
+
+    /// Steer the fifth wheel a little past the centre line and back so
+    /// the trailer finishes rolling straight, without scrubbing sideways.
+    /// Only a clear, straight final aisle has room for this manoeuvre.
+    pub fn line_up(
+        &mut self,
+        previous: &Transform,
+        (body, nose): (Vec3, Vec3),
+        stall: Option<Stall>,
+    ) -> (Vec3, Vec3) {
+        let Some(bay) = stall.filter(|s| s.arriving && nose.dot(s.out) < -0.99999) else {
+            self.approach = None;
+            return (body, nose);
+        };
+        let right = nose.cross(Vec3::Y);
+        let stop = bay.stop(nose);
+        let gap = stop - body;
+        let remaining = gap.dot(nose);
+        if gap.dot(right).abs() > 0.001 || !(0.0..=3. * bay::PITCH).contains(&remaining) {
+            self.approach = None;
+            return (body, nose);
+        }
+        if self.approach.is_none() && previous.forward().dot(nose) > 0.99999 {
+            let length = (stop - previous.translation).dot(nose);
+            if (2.5 * bay::PITCH..=3. * bay::PITCH).contains(&length) {
+                let swing = alignment_swing(length, DRAWBAR, -self.angle);
+                // Keep the front corners inside the four-metre lane.
+                if swing.abs() <= 0.36 {
+                    self.approach = Some(Approach { length, swing });
+                }
+            }
+        }
+        let Some(approach) = &self.approach else {
+            return (body, nose);
+        };
+        let rate = PI / approach.length;
+        let (sin, cos) = (rate * remaining).sin_cos();
+        let side = right * approach.swing;
+        let tangent = (nose - side * (2. * rate * sin * cos)).normalize();
+        (body + side * sin * sin + HITCH * (tangent - nose), tangent)
     }
 
     pub fn advance(&mut self, previous: &Transform, cab: &Transform, dock: Option<f32>) {
@@ -31,10 +83,15 @@ impl Coupling {
         let bisector = (old * DRAWBAR - 0.5 * step).normalize_or(old);
         let trailing = 2. * old.dot(bisector) * bisector - old;
         let dir = cab.rotation.inverse() * trailing;
-        // The last two trailer-wheel lengths are a straight docking guide.
-        // Close the remaining articulation smoothly inside the marked bay.
+        // Keep the long guide for short approaches. On an aligned run the
+        // cab needs its angle until the last metre for the return steer.
         let alignment = dock.map_or(1., |remaining| {
-            let t = (remaining / (DRAWBAR * 2.)).clamp(0., 1.);
+            let range = if self.approach.is_some() {
+                1.
+            } else {
+                DRAWBAR * 2.
+            };
+            let t = (remaining / range).clamp(0., 1.);
             t * t * (3. - 2. * t)
         });
         let limit = MAX_ANGLE * alignment;

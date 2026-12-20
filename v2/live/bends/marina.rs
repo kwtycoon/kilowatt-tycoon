@@ -56,14 +56,9 @@ impl Track {
                     {
                         let side = bay.out.cross(Vec3::Y);
                         let t = (body - bay.center).dot(bay.out) / length;
-                        let deviation = self.centre.get_or_insert_with(|| {
-                            // Integral of a sin² correction under the same
-                            // drawbar decay used by camper_axis below.
-                            let ratio = length / rear;
-                            let gain = 2. * rear * (1. + (ratio / std::f32::consts::TAU).powi(2))
-                                / ratio.exp_m1();
-                            gain * axis.dot(side)
-                        });
+                        let deviation = self
+                            .centre
+                            .get_or_insert_with(|| alignment_swing(length, rear, axis.dot(side)));
                         body += side * *deviation * (std::f32::consts::PI * t).sin().powi(2);
                     } else {
                         self.centre = None;

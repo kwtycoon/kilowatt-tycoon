@@ -339,6 +339,10 @@ Keep [turn clearance](../crates/kwt-engine/src/traffic/sweep.rs) separate from [
 
 Grid positions alone miss the rear swing of a reversing model. Run `cargo v2-check reversing_rider_clears` for a [headless collision check](../v2/live/parking_test/clearance.rs) using the actual turning curve and body dimensions. Follow with `v2/tools/verify-live.sh fleet fleet-fast` to check the rendered vehicles at both speeds.
 
+For a semitrailer, the [3D turn](../v2/live/bends/freight.rs) traces the fifth wheel along the reserved route. The tractor faces the tangent and the [trailer axle](../v2/live/traffic/trailer.rs) follows successive hitch positions with a 35° articulation limit. A long, straight approach leaves room for a small steering correction to line up the trailer before stopping. Short approaches retain the docking guide. These adjustments affect the rendered pose only. Route ownership, simulation time and billing stay with the engine.
+
+Run `cargo test --locked --features v2 --bin kilowatt_tycoon trailer` to check wheel slip, clearance, consecutive corners and a pause between reservations. The native `v2/tools/verify-live.sh --logs-only sites fleet fleet-fast` run covers the campaign sites and both fleet speeds.
+
 ## Multi-site architecture
 
 The [site manager](../crates/kwt-company/src/resources/multi_site.rs) tracks every owned property and which one is viewed. Each property has its own grid, queue, demand and meter. The company balance and technician span properties. The site switch updates visibility and the camera. The single road grid follows the viewed root. A job can still refer to a different property.

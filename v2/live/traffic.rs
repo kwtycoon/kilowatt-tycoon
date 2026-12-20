@@ -684,7 +684,12 @@ fn project(
                 if network.is_some() {
                     None
                 } else {
-                    car.guide.sample(position, nose, leg, stall, kind)
+                    let sample = car.guide.sample(position, nose, leg, stall, kind);
+                    if kind == VehicleType::Semi {
+                        sample.map(|p| car.coupling.line_up(&car.pose, p, stall))
+                    } else {
+                        sample
+                    }
                 }
             };
             let (body, angle) =
@@ -910,6 +915,102 @@ mod tests {
             coupling: default(),
             ride: default(),
             moving: false,
+        }
+    }
+
+    #[test]
+    fn trailer_rolls_around_the_depot_entrance_without_cutting_across_the_kerb() {
+        // Same four-metre cells as the fleet entrance, including a pause on
+        // the corner and frame steps that don't divide a tile evenly.
+        for side in [Vec3::Z, Vec3::NEG_Z] {
+            for step in [0.125, 0.37, 0.74] {
+                let mut rig = car();
+                rig.kind = VehicleType::Semi;
+                let fit = fit(rig.kind, None);
+                rig.front = fit.front;
+                rig.pose = Transform::IDENTITY;
+                let tile = bay::PITCH;
+                let cells = [
+                    -2. * tile * Vec3::X,
+                    -tile * Vec3::X,
+                    Vec3::ZERO,
+                    side * tile,
+                    side * tile * 2.,
+                    side * tile * 3.,
+                    side * tile * 4.,
+                    side * tile * 5.,
+                ];
+                let bay = Stall {
+                    center: cells[7],
+                    out: -side,
+                    arriving: true,
+                    fit,
+                };
+                let (_, rear_z, width) = bounds(rig.kind);
+                let mut slip = 0.;
+                let mut docking_slip = 0.;
+                let mut peak = 0_f32;
+                let mut d = 0_f32;
+                loop {
+                    let i = ((d / tile) as usize).min(cells.len() - 2);
+                    let leg = Leg {
+                        start: cells[i],
+                        end: cells[i + 1],
+                        next: cells.get(i + 2).copied(),
+                    };
+                    let raw = leg.start.lerp(leg.end, d / tile - i as f32);
+                    let nose = *rig.pose.forward();
+                    let sample = rig
+                        .guide
+                        .sample(raw, nose, Some(leg), Some(bay), rig.kind)
+                        .unwrap();
+                    if raw == Vec3::ZERO {
+                        let held = rig.guide.sample(raw, nose, None, Some(bay), rig.kind);
+                        assert_eq!(held, Some(sample));
+                    }
+                    let (body, tangent) = rig.coupling.line_up(&rig.pose, sample, Some(bay));
+                    let old = rig.moving.then_some(rig.pose);
+                    rig.follow(
+                        body,
+                        (-tangent.x).atan2(-tangent.z),
+                        fit.rear.z - fit.front.z,
+                        1. / 30.,
+                    );
+                    if let Some(old) = old {
+                        let tail = old.mul_transform(rig.coupling.local());
+                        let remaining = raw.distance(bay.center);
+                        rig.coupling.advance(&old, &rig.pose, Some(remaining));
+                        let next = rig.pose.mul_transform(rig.coupling.local());
+                        let axle = Vec3::Z * special::BOGIE;
+                        let travel = next.transform_point(axle) - tail.transform_point(axle);
+                        let lateral = (*tail.right() + *next.right()).normalize();
+                        if remaining <= 3. * tile {
+                            docking_slip += travel.dot(lateral).abs();
+                            assert!(rig.pose.translation.x.abs() < 0.5);
+                        } else {
+                            slip += travel.dot(lateral).abs();
+                        }
+                        peak = peak.max(rig.coupling.angle.abs());
+                        for x in [-width * 0.5, width * 0.5] {
+                            let rear = next.transform_point(vec3(x, 0., rear_z));
+                            assert!(rear.dot(side) > -tile * 0.5, "trailer crossed kerb at {d}");
+                        }
+                    }
+                    if raw == bay.center {
+                        break;
+                    }
+                    d = (d + step).min(7. * tile);
+                }
+                assert!(slip < 0.001, "{slip} m lateral skid with {step} m steps");
+                assert!(
+                    docking_slip < 0.01,
+                    "{docking_slip} m docking skid with {step} m steps"
+                );
+                assert!((30.0..35.0).contains(&peak.to_degrees()));
+                assert!(rig.pose.forward().dot(side) > 0.999);
+                assert!(rig.pose.translation.distance(bay.stop(side)) < 0.001);
+                assert_eq!(rig.coupling.angle, 0.);
+            }
         }
     }
 
