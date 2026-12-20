@@ -53,7 +53,6 @@ fn breaker_keys(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
                     let is_row = matches!(circuit, Circuit::Row(_));
                     let affected =
                         s.chosen && !is_row && w.board.feeds(w.circuit, w.board.index(circuit));
-                    let drawing = s.readings.active(w.board, circuit);
                     let color = if active {
                         MINT
                     } else if suggested {
@@ -89,27 +88,26 @@ fn breaker_keys(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
                         key.spawn(ui.label(label, 16., text));
                         // The same short bar lives under the pilot on the
                         // actual breaker. Draw attention to a live customer.
-                        if drawing {
-                            let tint = if active || suggested {
-                                INK
-                            } else if affected {
-                                GOLD
-                            } else {
-                                MINT
-                            };
-                            key.spawn((
-                                Node {
-                                    border_radius: BorderRadius::MAX,
-                                    position_type: PositionType::Absolute,
-                                    bottom: px(2.),
-                                    width: percent(47.),
-                                    height: px(3.),
-                                    ..default()
-                                },
-                                BackgroundColor(tint),
-                                Pickable::IGNORE,
-                            ));
-                        }
+                        let tint = if active || suggested {
+                            INK
+                        } else if affected {
+                            GOLD
+                        } else {
+                            MINT
+                        };
+                        key.spawn((
+                            BreakerPilot(circuit),
+                            Node {
+                                border_radius: BorderRadius::MAX,
+                                position_type: PositionType::Absolute,
+                                bottom: px(2.),
+                                width: percent(47.),
+                                height: px(3.),
+                                ..default()
+                            },
+                            BackgroundColor(tint),
+                            Pickable::IGNORE,
+                        ));
                     });
                 }
                 // Spare ways preserve the physical directory's alignment.
@@ -319,15 +317,7 @@ pub(super) fn dock(root: &mut ChildSpawnerCommands, ui: &Style, s: &Session, are
                 } else if picking && matches!(s.actions().0, Some(Do(Action::SelectCircuit(_)))) {
                     r.spawn(ui.label("Enter   ·   Select highlighted breaker", 15., GOLD));
                 } else if picking && s.chosen {
-                    let n = s.readings.at_risk;
-                    if !w.feeds_ticket() {
-                        r.spawn(ui.label("Work bay stays live", 15., WARNING));
-                    } else if n > 0 {
-                        let who = if n == 1 { "session" } else { "sessions" };
-                        r.spawn(ui.label(format!("Would stop {n} {who}"), 15., WARNING));
-                    } else {
-                        r.spawn(ui.label("Tap the handle or pull down to switch off", 15., DIM));
-                    }
+                    r.spawn((Live::Impact, ui.label("", 15., DIM)));
                 } else if !s.briefing {
                     r.spawn(ui.label(format!("Playing as {}", s.name()), 15., MINT));
                 }

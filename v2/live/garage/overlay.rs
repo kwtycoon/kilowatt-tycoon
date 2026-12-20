@@ -23,6 +23,8 @@ pub(super) enum Live {
     Lot,
     Load,
     Output,
+    CircuitPreview,
+    Impact,
     Payments,
     Cash,
     Voltage,
@@ -32,6 +34,19 @@ pub(super) enum Live {
     ExitBarriers,
     Resume,
 }
+#[derive(Component)]
+pub(super) struct BreakerPilot(Circuit);
+
+impl BreakerPilot {
+    fn visibility(&self, board: Board, readings: panel::Readings) -> Visibility {
+        if readings.active(board, self.0) {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        }
+    }
+}
+
 #[derive(Component)]
 pub(super) struct Progress;
 #[derive(Component)]
@@ -159,6 +174,8 @@ fn badge() -> impl Bundle {
         shadow(),
     )
 }
+const DANGER_FILL: Color = Color::srgb_u8(127, 39, 35);
+
 struct Style<'a> {
     font: Handle<Font>,
     assets: &'a AssetServer,
@@ -226,8 +243,8 @@ impl Style<'_> {
             && (matches!(a, PackAndLeave | Exit) || a == Pack && s.leave_prompt && !s.packing());
         let fill = if a == AfterVisit || leave {
             MINT
-        } else if danger || outage {
-            Color::srgb_u8(127, 39, 35)
+        } else if danger {
+            DANGER_FILL
         } else if kind == 0 {
             GOLD
         } else {
@@ -1137,6 +1154,28 @@ fn exit_status(p: &mut ChildSpawnerCommands, ui: &Style) {
     });
 }
 
+fn guidance_color(s: &Session) -> Color {
+    let w = s.work();
+    let warn_circuit = !s.paused
+        && !s.packing()
+        && w.location == Location::Panel
+        && w.directory
+        && !s.wide
+        && !s.travelling()
+        && (w.off || s.chosen)
+        && (!w.feeds_ticket() || s.readings.at_risk > 0);
+    if s.note.is_some()
+        || warn_circuit
+        || w.status == Status::Warning
+        || s.fatal()
+        || matches!(w.test, Test::Failed(_))
+    {
+        WARNING
+    } else {
+        DIM
+    }
+}
+
 fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, portrait: bool) {
     let w = s.work();
     // A full four-strip board needs space for all of its actions without
@@ -1218,25 +1257,11 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
             ui.label("", if small { 18. } else { 21. }, PAPER),
         ));
     }
-    let warn_circuit = !s.paused
-        && !s.packing()
-        && w.location == Location::Panel
-        && w.directory
-        && !s.wide
-        && !s.travelling()
-        && (w.off || s.chosen)
-        && (!w.feeds_ticket() || s.readings.at_risk > 0);
-    let color = if s.note.is_some()
-        || warn_circuit
-        || w.status == Status::Warning
-        || s.fatal()
-        || matches!(w.test, Test::Failed(_))
-    {
-        WARNING
-    } else {
-        DIM
-    };
-    p.spawn(ui.label(s.guidance(), if small { 14. } else { 15. }, color));
+    let color = guidance_color(s);
+    let mut guidance = p.spawn(ui.label(s.guidance(), if small { 14. } else { 15. }, color));
+    if actions::choosing(s) {
+        guidance.insert(Live::CircuitPreview);
+    }
     if portrait && !s.practice && !s.paused && !directory && w.status != Status::HandedBack {
         p.spawn((Live::Station, ui.label("", 14., MINT)));
     }
@@ -1678,6 +1703,9 @@ pub(super) fn refresh(
         return;
     };
     let w = s.work();
+    // Visits can start or finish between pointer down and UI focus. Refresh
+    // their meters, pilots and warnings in place, keeping the keypad mounted.
+    let choosing = actions::choosing(s);
     // Keep the same Stop button under the pointer across every cleanup
     // animation. Only the live fields and progress bar change during a walk.
     let key = if s.leaving() && !s.paused && w.status == Status::Working {
@@ -1696,11 +1724,7 @@ pub(super) fn refresh(
                 s.guided,
                 s.pack,
                 s.breaker_close,
-                if actions::choosing(s) {
-                    s.readings.drawing
-                } else {
-                    0
-                },
+                choosing.then_some((s.chosen, w.circuit)),
                 s.primary(),
                 s.briefing
                     .then_some((s.estimate, s.tech_available, s.affordable)),
@@ -1715,7 +1739,11 @@ pub(super) fn refresh(
                 s.delivery.stock.full(),
                 s.delivery.run.as_ref().map(|h| h.label())
             ),
-            s.guidance(),
+            if choosing {
+                String::new()
+            } else {
+                s.guidance()
+            },
             window.physical_size(),
             scale.0,
             w.remaining > 0.,
@@ -2210,6 +2238,17 @@ fn tag_position(
     Some((vec2(x, centered.y), line))
 }
 
+fn interruption(feeds_ticket: bool, at_risk: usize) -> (String, Color) {
+    if !feeds_ticket {
+        ("Work bay stays live".into(), WARNING)
+    } else if at_risk > 0 {
+        let who = if at_risk == 1 { "session" } else { "sessions" };
+        (format!("Would stop {at_risk} {who}"), WARNING)
+    } else {
+        ("Tap the handle or pull down to switch off".into(), DIM)
+    }
+}
+
 /// These values move with the live lot. Updating a text node must never
 /// replace a button under a held finger or reset a gesture in progress.
 pub(super) fn station(
@@ -2219,6 +2258,7 @@ pub(super) fn station(
     chargers: Query<(&Charger, &BelongsToSite)>,
     drivers: Query<(&Driver, &BelongsToSite)>,
     mut fields: Query<(&Live, &mut Text, &mut TextColor)>,
+    mut pilots: Query<(&BreakerPilot, &mut Visibility)>,
 ) {
     let Some(s) = garage.active.as_ref() else {
         return;
@@ -2232,6 +2272,9 @@ pub(super) fn station(
         .count();
     let open = build.is_open && !clock.day_ending;
     let w = s.work();
+    for (pilot, mut visibility) in &mut pilots {
+        visibility.set_if_neq(pilot.visibility(w.board, s.readings));
+    }
     for (field, mut text, mut color) in &mut fields {
         let mut state = |pending: bool, blocked: &str, clear: &str| {
             color.set_if_neq(TextColor(if pending { GOLD } else { MINT }));
@@ -2292,6 +2335,15 @@ pub(super) fn station(
                     .count();
                 format!("{charging} charging   ·   {waiting} waiting")
             }
+            Live::CircuitPreview => {
+                color.set_if_neq(TextColor(guidance_color(s)));
+                s.guidance()
+            }
+            Live::Impact => {
+                let (line, tint) = interruption(w.feeds_ticket(), s.readings.at_risk);
+                color.set_if_neq(TextColor(tint));
+                line
+            }
             Live::Load => format!("{:.0} kVA", site.phase_loads.total_load()),
             Live::Output => format!("{:.0} kW", s.readings.output_kw),
             Live::Payments => format!(
@@ -2339,7 +2391,12 @@ pub(super) fn paint(
             Without<Progress>,
         ),
     >,
-    mut buttons: Query<(&Interaction, &Ink, &mut BackgroundColor)>,
+    mut buttons: Query<(
+        &Interaction,
+        &Ink,
+        &mut BackgroundColor,
+        Option<&ButtonAction>,
+    )>,
 ) {
     let Some(s) = garage.active.as_ref() else {
         return;
@@ -2384,13 +2441,18 @@ pub(super) fn paint(
             },
         );
     }
-    for (i, c, mut bg) in &mut buttons {
+    for (i, c, mut bg, action) in &mut buttons {
         let f = match *i {
             Interaction::Pressed => 0.28,
             Interaction::Hovered => 0.14,
             _ => 0.,
         };
-        bg.0 = c.0.mix(&Color::WHITE, f);
+        let fill = if action == Some(&Do(Action::Switch)) && !w.off && s.readings.at_risk > 0 {
+            DANGER_FILL
+        } else {
+            c.0
+        };
+        bg.0 = fill.mix(&Color::WHITE, f);
     }
     let rect = canvas(&window, scale.0, s);
     let brush = s.drag.and_then(|d| d.brush_hint(scale.0, rect));
@@ -2747,6 +2809,55 @@ fn test_meter(p: &mut ChildSpawnerCommands, ui: &Style, w: &Work) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_charging_sessions_change_the_warning_without_replacing_a_pressed_row() {
+        let mut world = World::new();
+        let row = Circuit::Row(0);
+        let button = world
+            .spawn((Button, Do(Action::SelectCircuit(row)), Interaction::Pressed))
+            .id();
+        let pilot = world
+            .spawn((
+                BreakerPilot(Circuit::Branch(2)),
+                Visibility::Hidden,
+                ChildOf(button),
+            ))
+            .id();
+        let board = Board::new(8, 4, 3);
+        for (drawing, count, message, visible) in [
+            (1, 1, "Would stop 1 session", Visibility::Hidden),
+            (5, 2, "Would stop 2 sessions", Visibility::Inherited),
+            (
+                0,
+                0,
+                "Tap the handle or pull down to switch off",
+                Visibility::Hidden,
+            ),
+        ] {
+            let readings = panel::Readings {
+                drawing,
+                at_risk: count,
+                ..default()
+            };
+            for (mark, mut visibility) in world
+                .query::<(&BreakerPilot, &mut Visibility)>()
+                .iter_mut(&mut world)
+            {
+                visibility.set_if_neq(mark.visibility(board, readings));
+            }
+            assert_eq!(interruption(true, readings.at_risk).0, message);
+            assert_eq!(world.get::<Visibility>(pilot), Some(&visible));
+            assert_eq!(
+                world.get::<Interaction>(button),
+                Some(&Interaction::Pressed)
+            );
+        }
+        assert_eq!(
+            interruption(false, 2),
+            ("Work bay stays live".into(), WARNING)
+        );
+    }
 
     #[test]
     #[cfg(not(target_arch = "wasm32"))]
