@@ -13,14 +13,32 @@ test.describe("Splash page rendering", () => {
     await expect(splash).toBeVisible({ timeout: WASM_READY_TIMEOUT });
   });
 
-  test("both launch options fit on the first landscape screen", async ({ page }) => {
-    const playBtn = page.locator("button", { hasText: "PLAY NOW" });
-    await expect(playBtn).toBeVisible({ timeout: WASM_READY_TIMEOUT });
-    const viewport = page.viewportSize()!;
-    if (viewport.width > viewport.height) {
-      await expect(playBtn).toBeInViewport({ ratio: 1 });
-      await expect(page.getByRole("link", { name: "Play in 2D" })).toBeInViewport({ ratio: 1 });
+  test("the tour presents one Play button and credits Relion on every viewport", async ({ page }) => {
+    const splash = page.locator("#splash-page");
+    await expect(splash.locator("#start-street")).toBeInViewport({ ratio: 1 });
+    await expect(splash.getByRole("link", { name: "Play in 2D" })).toHaveCount(0);
+    const credit = splash.getByRole("link", { name: "Made with love by Relion" });
+    await expect(credit).toBeInViewport({ ratio: 1 });
+    await expect(credit).toHaveAttribute("href", "https://www.relioncharging.com/?utm_campaign=kwtycoon");
+    await expect(credit.getByRole("img", { name: "Relion" })).toBeVisible();
+  });
+
+  test("tour thumbnails reach the lodge and all three operators before returning home", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const stops = page.locator(".stops button");
+    await expect(stops).toHaveCount(5);
+    for (const name of ["street", "marina", "depot", "frostpeak", "operators"]) {
+      const button = page.locator(`#tour-${name}`);
+      await expect(button).toBeInViewport({ ratio: 1 });
+      await button.click();
+      await expect(button).toHaveAttribute("aria-current", "true");
+      await expect(page.locator(`#start-${name}`)).toBeInViewport({ ratio: 1 });
     }
+    await expect(page.locator("#operators strong")).toHaveText([
+      "Antonia Watts", "Mallard McCharge", "Doc Volt Raccoon",
+    ]);
+    await page.locator("#next-stop").click();
+    await expect(page.locator("#tour-street")).toHaveAttribute("aria-current", "true");
   });
 });
 

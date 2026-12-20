@@ -547,6 +547,8 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
   - [x] Keep the connector type and price visible in Build and Garage. Put finish and swivel choices on a separate page. Verify desktop and touch, including returning without a purchase or dispatch.
   - Evidence — `0311bc2` · The [catalog check](../v2/tests/catalog-3d.mjs) installed all six models and checked the price and lead selection in both tabs. On desktop and an emulated phone, adding the guide changed the Garage quote from $350 to $435. Removing it restored $350. Returning from customization neither spent money nor hired a crew.
   - [x] Keep a toolbar click on its original target when the pointer moves onto the lot before the next frame. Make one purchase, finish the day and scroll the expanded report on an emulated tablet.
+  - [x] Refresh the [public tour](../index.html) with four current station views, including Frostpeak, a three-operator slide, a larger Relion credit and a single default 3D launch.
+    - Evidence — 2026-12-20 · macOS arm64 · `3f79587` with local changes. The [viewport tests](../tests/e2e/specs/mobile-viewport.spec.ts) verified the credit, all five stops and the return to First Street across six desktop, phone and tablet profiles. The control inventory passed.
   - [x] Verify that the landing page, operator picker and saved company menus in 2D and 3D omit weekly challenges. Keep the calendar and scoring tests.
   - [x] Check walking and service access on every campaign map, including the two Canal Street crossings. Verify the branch, row and main breakers.
   - [x] Check that the Pricing plus and minus signs remain visible at desktop and compact widths in the connected game.

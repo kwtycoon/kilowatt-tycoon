@@ -17,7 +17,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Kilowatt Tycoon - EV Charging Network Simulation Game</title>
-    <meta name="description" content="Build an EV charging network from a downtown parking lot to a marina and a quarry. Set rates, repair chargers, and manage peak demand.">
+    <meta name="description" content="Build an EV charging network from a downtown parking lot to a marina, a quarry and a ski resort. Set rates, repair chargers, and manage peak demand.">
     <meta name="robots" content="index, follow">
     <meta name="theme-color" content="#09111b">
     <link rel="canonical" href="https://kwtycoon.com/">
@@ -32,7 +32,7 @@
     <meta property="og:url" content="https://kwtycoon.com/">
     <meta property="og:site_name" content="Kilowatt Tycoon">
     <meta property="og:title" content="Kilowatt Tycoon – Electricity is your business now.">
-    <meta property="og:description" content="Build an EV charging network from a downtown parking lot to a marina and a quarry. Set rates, repair chargers, and manage peak demand.">
+    <meta property="og:description" content="Build an EV charging network from a downtown parking lot to a marina, a quarry and a ski resort. Set rates, repair chargers, and manage peak demand.">
     <meta property="og:image" content="https://kwtycoon.com/assets/ui/landing/social.jpg">
     <meta property="og:image:width" content="1200">
     <meta property="og:image:height" content="630">
@@ -41,7 +41,7 @@
     <!-- Twitter Card -->
     <meta name="twitter:card" content="summary_large_image">
     <meta name="twitter:title" content="Kilowatt Tycoon – Electricity is your business now.">
-    <meta name="twitter:description" content="Build an EV charging network from a downtown parking lot to a marina and a quarry. Set rates, repair chargers, and manage peak demand.">
+    <meta name="twitter:description" content="Build an EV charging network from a downtown parking lot to a marina, a quarry and a ski resort. Set rates, repair chargers, and manage peak demand.">
     <meta name="twitter:image" content="https://kwtycoon.com/assets/ui/landing/social.jpg">
     <meta name="twitter:image:alt" content="Kilowatt Tycoon – Electricity is your business now.">
     
@@ -146,16 +146,13 @@
             else showSplash();
         });
         
-        // Configure both the landing page and the loading screen links.
+        // Keep explicit classic bookmarks and the model download recovery path.
         window.addEventListener('DOMContentLoaded', function() {
             const alternate = new URL(location.href);
             const classic = alternate.searchParams.get('view') === '2d';
             alternate.searchParams.set('view', classic ? '3d' : '2d');
             alternate.hash = 'play';
-            for (const link of document.querySelectorAll('.alternate-view')) {
-                link.href = alternate;
-                link.textContent = classic ? 'Play in 3D' : 'Play in 2D';
-            }
+            document.querySelector(classic ? '#game-launch .alternate-view' : '#model-retry a').href = alternate;
             document.getElementById('play-mode').textContent = classic ? '2D' : '3D';
             if (hasCompanyOnDevice()) {
                 document.getElementById('play-label').textContent = 'RETURN TO GAME';
@@ -173,7 +170,7 @@
     <div class="launch-header">
         <img class="launch-logo" src="assets/ui/logo_full.png" alt="Kilowatt Tycoon">
         <button id="launch-audio" type="button" aria-label="Game sound" aria-pressed="false" aria-keyshortcuts="F9" hidden><span>Sound off</span></button>
-        <a class="alternate-view" href="?view=2d#play">Play in 2D</a>
+        <a class="alternate-view" href="?view=3d#play" hidden>Play in 3D</a>
     </div>
     <form id="launch-choice" hidden>
         <fieldset id="launch-new" hidden>
@@ -255,7 +252,8 @@
         <div class="brand">
             <img src="assets/ui/logo_full.png" alt="Kilowatt Tycoon">
             <a href="https://www.relioncharging.com/?utm_campaign=kwtycoon" target="_blank" rel="noopener">
-                by <img loading="lazy" src="assets/ui/relion_logo.png" alt="Relion">
+                <span>Made with <svg viewBox="0 0 24 24" role="img" aria-label="love"><path d="M12 21 3.5 12.5C-3 6 6-2 12 5 18-2 27 6 20.5 12.5Z"/></svg> by</span>
+                <img src="assets/ui/relion_logo.png" width="3672" height="1330" alt="Relion">
             </a>
         </div>
         <nav class="socials" aria-label="Community">
@@ -279,19 +277,16 @@
         </nav>
     </header>
 
-    <main aria-label="Station tour">
+    <main aria-label="Game tour">
         <section class="stop" id="hero" aria-labelledby="station-title">
             <div class="scene"></div>
             <div class="pitch">
                 <p class="kicker">EV charging network simulator</p>
                 <h1 id="station-title">Electricity is your <em>business now.</em></h1>
                 <p class="hero-desc">Start with one charger. Set prices, fix breakdowns, and grow your own EV charging network.</p>
-                <div class="hero-cta">
-                    <button id="start-street" class="start" onclick="startGame()">
-                        <span id="play-label">PLAY NOW</span> <span id="play-mode">3D</span>
-                    </button>
-                    <a class="alternate-view" href="?view=2d#play">Play in 2D</a>
-                </div>
+                <button id="start-street" class="start" onclick="startGame()">
+                    <span id="play-label">PLAY NOW</span> <span id="play-mode">3D</span>
+                </button>
             </div>
         </section>
         <section class="stop" id="features" aria-labelledby="marina-title">
@@ -312,14 +307,36 @@
                 <button id="start-depot" class="start" onclick="startGame()">Start playing</button>
             </div>
         </section>
+        <section class="stop" id="frostpeak" aria-labelledby="frostpeak-title">
+            <div class="scene"></div>
+            <div class="pitch">
+                <p class="kicker">Frostpeak Resort</p>
+                <h2 id="frostpeak-title">Peak <em>season.</em></h2>
+                <p class="hero-desc">The lifts just closed. Can you keep six car bays and four snowmobile lanes moving at the ski lodge?</p>
+                <button id="start-frostpeak" class="start" onclick="startGame()">Start playing</button>
+            </div>
+        </section>
+        <section class="stop" id="operators" aria-labelledby="operators-title">
+            <div class="pitch">
+                <p class="kicker">Meet the crew</p>
+                <h2 id="operators-title">Pick your <em>operator.</em></h2>
+                <p class="hero-desc">Cut downtime, attract more drivers or save on power. Your choice applies across the network.</p>
+                <button id="start-operators" class="start" onclick="startGame()">Start playing</button>
+            </div>
+            <ul class="crew" aria-label="Operator advantages">
+                <li class="ant"><strong>Antonia<br> Watts</strong><span>30% less downtime</span></li>
+                <li class="mallard"><strong>Mallard<br> McCharge</strong><span>20% more walk-ins</span></li>
+                <li class="doc"><strong>Doc Volt<br> Raccoon</strong><span>15% lower demand charges</span></li>
+            </ul>
+        </section>
     </main>
 
     <footer class="tour-footer">
-        <button id="next-stop">
+        <button id="next-stop" aria-label="Explore sites">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v17m-7-7 7 7 7-7"/></svg>
             <span>Explore sites</span>
         </button>
-        <nav class="stops" aria-label="Jump to a site">
+        <nav class="stops" aria-label="Jump to a tour stop">
             <div class="location">
                 <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 6-8 12-8 12S4 16 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.6"/></svg>
                 <span aria-live="polite">First Street</span>
@@ -327,6 +344,10 @@
             <button id="tour-street" aria-label="First Street" aria-controls="hero" aria-current="true"></button>
             <button id="tour-marina" aria-label="Breakwater Marina" aria-controls="features"></button>
             <button id="tour-depot" aria-label="Dirtworks Depot" aria-controls="about"></button>
+            <button id="tour-frostpeak" aria-label="Frostpeak Resort" aria-controls="frostpeak"></button>
+            <button id="tour-operators" aria-label="Operators" aria-controls="operators">
+                <span class="ant"></span><span class="mallard"></span><span class="doc"></span>
+            </button>
         </nav>
     </footer>
 </div>

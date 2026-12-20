@@ -408,7 +408,7 @@ async function launchGame(loadGame, siteOpening = false) {
   const params = new URLSearchParams(location.search);
   const network = isNetworkGame();
   const classic = !network && params.get("view") === "2d";
-  if (network) launch.querySelector(".alternate-view").hidden = true;
+  launch.querySelector(".alternate-view").hidden = !classic;
   const engine = Number(launch.dataset.engineBytes);
   const retry = document.getElementById("launch-retry");
   retry.onclick = () => location.reload();

@@ -23,7 +23,11 @@
       label.textContent = buttons[current].getAttribute("aria-label");
       const last = current === stops.length - 1;
       next.classList.toggle("back", last);
-      next.querySelector("span").textContent = last ? "Back to top" : current ? "Next site" : "Explore sites";
+      const toCrew = stops[current + 1]?.id === "operators";
+      const action = last ? "Back to top" :
+        toCrew ? "Meet the crew" : current ? "Next site" : "Explore sites";
+      next.querySelector("span").textContent = action;
+      next.setAttribute("aria-label", action);
     }
   }, { root: splash, threshold: .5 });
   stops.forEach((stop, i) => {
