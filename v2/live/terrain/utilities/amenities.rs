@@ -1,10 +1,18 @@
 //! Two working frontages on every purchase. The porch signs slope toward
 //! the orbit camera, while the rooms stay visible through the shop glass.
-use super::*;
+use super::{
+    brand::{GOLD, MINT, NAVY, TEAL, logo},
+    *,
+};
 use std::f32::consts::FRAC_PI_2;
 
 mod pavilion;
+mod porches;
 mod roofs;
+
+const PORCELAIN: u32 = 0xfff5df;
+const CEDAR: u32 = 0xde8744;
+const CORAL: u32 = 0xce303a;
 
 const IRON: u32 = 0x1c3035;
 const OAK: u32 = 0xa36b3b;
@@ -26,10 +34,10 @@ pub(in super::super) fn amenity(b: &mut Block, p: Vec3, kind: TileContent) {
     let (w, d) = (sx as f32 * 4., sz as f32 * 4.);
     let (x, z) = (p.x + w * 0.5 - 2., p.z - d * 0.5 + 2.);
     let (trim, accent, title) = match kind {
-        AmenityWifiRestrooms => (0x0a1624, 0xffc442, "WI-FI + RESTROOMS"),
-        AmenityRestaurant => (0xaf291c, 0xffb54f, "RESTAURANT"),
-        AmenityLoungeSnacks => (0x085e48, 0xd5af75, "LOUNGE + SNACKS"),
-        AmenityDriverRestLounge => (0x754126, 0xffba60, "DRIVER REST"),
+        AmenityWifiRestrooms => (NAVY, GOLD, "WI-FI + RESTROOMS"),
+        AmenityRestaurant => (CORAL, GOLD, "RESTAURANT"),
+        AmenityLoungeSnacks => (TEAL, MINT, "LOUNGE + SNACKS"),
+        AmenityDriverRestLounge => (0x203259, GOLD, "DRIVER REST"),
         _ => unreachable!("amenity anchor"),
     };
     b.stone
@@ -53,7 +61,7 @@ pub(in super::super) fn amenity(b: &mut Block, p: Vec3, kind: TileContent) {
     house.shell(b);
     roofs::build(&house, b);
     for s in [-1., 1.] {
-        house.porch(b, s);
+        porches::build(&house, b, s);
         house.front(b, s);
     }
 }
@@ -61,17 +69,12 @@ pub(in super::super) fn amenity(b: &mut Block, p: Vec3, kind: TileContent) {
 impl House {
     fn shell(&self, b: &mut Block) {
         let &Self {
-            x,
-            z,
-            w,
-            d,
-            trim,
-            title,
-            ..
+            x, z, w, d, trim, ..
         } = self;
         let wall = match self.kind {
-            AmenityRestaurant => 0xb56c4a,
-            _ => 0xd6b384,
+            AmenityRestaurant => PORCELAIN,
+            AmenityDriverRestLounge => 0x815039,
+            _ => 0xf1d6ad,
         };
         // Leave a 1.72 m deep furnished reveal at each entrance.
         b.walls
@@ -85,6 +88,7 @@ impl House {
             let size = [0.341, 2.983, d + 0.122];
             match self.kind {
                 AmenityDriverRestLounge => b.walls.block(side, size, OAK),
+                AmenityRestaurant => b.fixtures.block(side, size, wall),
                 _ => b.brick.block(side, size, wall),
             }
             let edge = u + s * 0.198;
@@ -95,11 +99,17 @@ impl House {
             );
             label(
                 &mut b.windows,
-                title,
+                "KILOWATT TYCOON",
                 vec3(edge + s * 0.087, 3.816, z),
                 vec2(d - 0.659, 0.459),
                 Quat::from_rotation_y(s * FRAC_PI_2),
             );
+            if self.kind == AmenityRestaurant {
+                for y in [0.62, 0.85, 3.17] {
+                    b.fixtures
+                        .block([edge, y, z], [0.16, 0.113, d + 0.2], CORAL);
+                }
+            }
             // A band of clerestories or louvred screens along the ends.
             let n = (d * 0.57) as i32;
             let step = (d - 0.891) / n as f32;
@@ -133,73 +143,6 @@ impl House {
         }
     }
 
-    fn porch(&self, b: &mut Block, s: f32) {
-        let &Self {
-            x,
-            z,
-            w,
-            d,
-            trim,
-            title,
-            accent,
-            ..
-        } = self;
-        let face = z + s * d * 0.5;
-        let y = 3.692;
-        let q = facing(s) * Quat::from_rotation_x(-0.962);
-        let mid = vec3(x, y, face + s * 0.912);
-        let at = |u, v, h| mid + q * vec3(u, v, h);
-        let awning = w + 0.514;
-        // Keep the entrance's service light below the eave at y = 2.896.
-        panel(&mut b.fixtures, mid, vec3(awning, 2.057, 0.161), q, trim);
-        for v in [-0.956, 0.956] {
-            panel(
-                &mut b.paint,
-                at(0., v, 0.082),
-                vec3(awning + 0.019, 0.096, 0.043),
-                q,
-                accent,
-            );
-        }
-        label(
-            &mut b.windows,
-            title,
-            at(0., 0., 0.099),
-            vec2(w * 0.839, 1.003),
-            q,
-        );
-        let lip = face + s * 1.739;
-        b.fixtures
-            .block([x, 3.031, lip], [awning, 0.234, 0.144], trim);
-        b.lights
-            .block([x, 2.912, lip], [awning - 0.097, 0.039, 0.113], IVORY);
-        // Fabric valance, timber brackets or slim aluminium columns.
-        if self.kind == AmenityRestaurant {
-            let n = (awning * 2.) as i32;
-            for k in 0..n {
-                let u = x + awning * ((k as f32 + 0.5) / n as f32 - 0.5);
-                b.walls.block(
-                    [u, 2.941, lip + s * 0.083],
-                    [awning / n as f32, 0.283, 0.047],
-                    if k % 2 == 0 { IVORY } else { trim },
-                );
-            }
-        }
-        for t in [-1., 1.] {
-            let u = x + t * (w * 0.5 - 0.066);
-            let p = vec3(u, 3.01, lip);
-            b.fixtures.rod(p, vec3(u, 3.627, face), 0.046, STEEL);
-            b.fixtures.rod(p, vec3(u, 3.022, face), 0.061, STEEL);
-            if self.kind == AmenityLoungeSnacks || self.kind == AmenityDriverRestLounge {
-                b.walls.block([u, 1.561, lip], [0.176, 2.987, 0.173], OAK);
-                b.fixtures
-                    .block([u, 0.217, lip], [0.224, 0.333, 0.214], IRON);
-                b.walls
-                    .rod(vec3(u, 2.297, lip), p - Vec3::X * t * 0.752, 0.073, OAK);
-            }
-        }
-    }
-
     fn front(&self, b: &mut Block, s: f32) {
         let &Self {
             x,
@@ -217,7 +160,11 @@ impl House {
         b.windows.block(
             [x, 1.543, face - 1.711 * s],
             [w - 0.61, 2.94, 0.045],
-            0xaa7a54,
+            match kind {
+                AmenityDriverRestLounge => 0x36324a,
+                AmenityRestaurant => 0xb6774b,
+                _ => 0x885231,
+            },
         );
         b.fixtures.block([x, 2.965, face], [w, 0.147, 0.198], IRON);
         for i in -n..=n {
@@ -248,6 +195,16 @@ impl House {
                 [step - 0.034, 2.956 - sill, 0.014],
                 0xc8e3ec,
             );
+            if kind == AmenityRestaurant {
+                // Black and cream tile band beneath the diner booths.
+                for j in 0..8 {
+                    b.paint.block(
+                        [u + (j as f32 - 3.5) * step / 8., 0.236, face + s * 0.056],
+                        [step / 8., 0.218, 0.025],
+                        if j % 2 == 0 { NAVY } else { PORCELAIN },
+                    );
+                }
+            }
             if kind == AmenityDriverRestLounge {
                 recliner(b, reveal, s, step);
             } else if kind == AmenityLoungeSnacks && i.abs() == n {
@@ -303,8 +260,8 @@ fn seating(b: &mut Block, at: Vec3, s: f32, kind: TileContent) {
     let Vec3 { x, z, .. } = at;
     let v = z - s * 0.862;
     let leather = match kind {
-        AmenityRestaurant => 0xa73526,
-        _ => 0x29735a,
+        AmenityRestaurant => CORAL,
+        _ => TEAL,
     };
     for t in [-1., 1.] {
         let u = x + t * 0.659;
@@ -316,9 +273,28 @@ fn seating(b: &mut Block, at: Vec3, s: f32, kind: TileContent) {
             .block([u + t * 0.194, 1.091, v], [0.135, 0.037, 1.081], 0xdfb67a);
     }
     b.fixtures.post(x, v, 0.094, 0.854, 0.071, IRON);
-    b.walls.block([x, 0.852, v], [0.672, 0.076, 0.967], OAK);
+    b.walls.block(
+        [x, 0.852, v],
+        [0.672, 0.076, 0.967],
+        if kind == AmenityRestaurant {
+            PORCELAIN
+        } else {
+            CEDAR
+        },
+    );
     b.fixtures.post(x, v, 2.354, 2.98, 0.014, IRON);
-    b.fixtures.post(x, v, 2.267, 2.371, 0.138, IRON);
+    b.fixtures.post(
+        x,
+        v,
+        2.267,
+        2.371,
+        0.17,
+        if kind == AmenityRestaurant {
+            CORAL
+        } else {
+            GOLD
+        },
+    );
     b.lights.post(x, v, 2.19, 2.27, 0.117, IVORY);
     for t in [-1., 1.] {
         // Small place settings in the diner, mugs in the café.
@@ -334,7 +310,7 @@ fn seating(b: &mut Block, at: Vec3, s: f32, kind: TileContent) {
 fn recliner(b: &mut Block, at: Vec3, s: f32, step: f32) {
     let Vec3 { x, z, .. } = at;
     let v = z - 0.882 * s;
-    let fabric = 0x456270;
+    let fabric = 0x2a4561;
     // Place a reclining chair just inside each window, with a raised
     // headrest, a foot cushion and a timber privacy screen between beds.
     b.fixtures.block([x, 0.288, v], [1.437, 0.397, 0.806], IRON);
@@ -350,13 +326,13 @@ fn recliner(b: &mut Block, at: Vec3, s: f32, step: f32) {
         IVORY,
     );
     b.walls
-        .block([x - 0.477 * s, 0.647, v], [0.469, 0.088, 0.966], 0xb55c30);
+        .block([x - 0.477 * s, 0.647, v], [0.469, 0.088, 0.966], 0x3eaf9c);
     let screen = x - step * s * 0.5;
     b.walls
         .block([screen, 0.819, v], [0.082, 1.475, 1.421], OAK);
     b.lights
         .block([screen, 1.594, v], [0.088, 0.076, 1.42], 0xffc879);
-    for k in 0..7 {
+    for k in 0..4 {
         b.walls.block(
             [x, 2.782 - 0.161 * k as f32, z - s * 0.129],
             [step - 0.073, 0.105, 0.093],
@@ -404,6 +380,17 @@ fn counter(b: &mut Block, at: Vec3, s: f32, w: f32) {
         .block([x, 0.554, z - 0.964 * s], [w - 0.101, 0.987, 0.694], OAK);
     b.fixtures
         .block([x, 1.052, z - 0.973 * s], [w - 0.064, 0.105, 0.758], IVORY);
+    b.walls
+        .block([x, 1.08, z + 0.17 * s], [w - 0.03, 0.097, 0.52], CEDAR);
+    b.fixtures
+        .block([x, 2.66, z + 0.11 * s], [w - 0.06, 0.43, 0.2], TEAL);
+    label(
+        &mut b.windows,
+        "SNACKS",
+        vec3(x, 2.66, z + s * 0.223),
+        vec2(w - 0.32, 0.26),
+        facing(s),
+    );
     b.walls.block(
         [x, 1.723, z - 1.56 * s],
         [w - 0.109, 1.291, 0.157],

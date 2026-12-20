@@ -40,9 +40,12 @@ pub(super) use burnout::wreck;
 pub(super) use power::{laminate, solar, transformer};
 
 mod amenities;
+mod booster;
+mod brand;
 mod equipment;
 pub(super) use amenities::amenity;
-pub(super) use equipment::{battery, booster, security};
+pub(super) use booster::booster;
+pub(super) use equipment::{battery, security};
 
 fn facing(side: f32) -> Quat {
     if side > 0. {

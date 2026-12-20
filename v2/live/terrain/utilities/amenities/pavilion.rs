@@ -3,11 +3,6 @@
 use super::*;
 use kilowatt_tycoon::helpers::amenity::ROOF_HEIGHT_M as DECK;
 
-const MINT: u32 = 0x6ce3b2;
-const TEAL: u32 = 0x08746f;
-const PORCELAIN: u32 = 0xfff5df;
-const CEDAR: u32 = 0xde8744;
-
 pub(super) fn build(h: &House, b: &mut Block) {
     let &House {
         x, z, w, d, trim, ..
@@ -179,13 +174,7 @@ fn lounge(h: &House, b: &mut Block, face: f32, s: f32) {
 
 fn canopy(h: &House, b: &mut Block) {
     let &House {
-        x,
-        z,
-        w,
-        d,
-        trim,
-        accent,
-        ..
+        x, z, w, d, trim, ..
     } = h;
     let span = w + 0.93;
     let depth = d + 3.45;
@@ -198,32 +187,7 @@ fn canopy(h: &House, b: &mut Block) {
         b.fixtures.block([x, 3.81, v], [w + 0.25, 0.19, 0.2], trim);
         b.lights
             .block([x, 3.704, v], [w - 0.95, 0.041, 0.123], IVORY);
-        // Sloping, pill-shaped sign on the leading edge of each canopy.
-        let q = facing(s) * Quat::from_rotation_x(-0.962);
-        let at = |u, y, f| vec3(x, DECK + 0.32, v) + q * vec3(u, y, f);
-        panel(
-            &mut b.fixtures,
-            at(0., 0., 0.),
-            vec3(6.65, 1.29, 0.18),
-            q,
-            trim,
-        );
-        for t in [-1., 1.] {
-            b.fixtures.rod(
-                at(t * 3.32, 0., -0.089),
-                at(t * 3.32, 0., 0.089),
-                0.645,
-                trim,
-            );
-        }
-        logo(b, at(-3.09, 0., 0.104), q, trim, accent);
-        label(
-            &mut b.windows,
-            h.title,
-            at(0.47, 0., 0.104),
-            vec2(5.73, 0.77),
-            q,
-        );
+        super::porches::sign(h, b, s, v, DECK + 0.32, 6.65);
         for t in [-1., 1.] {
             b.fixtures.block(
                 [x + 2.81 * t, DECK + 0.13, v - 0.19 * s],
@@ -242,31 +206,4 @@ fn canopy(h: &House, b: &mut Block) {
     b.paint
         .block([x, DECK + 0.048, z], [span, 0.026, 0.48], trim);
     roofs::medallion(h, b, vec3(x, DECK + 0.07, z), Quat::IDENTITY, 1.24);
-}
-
-// Kilowatt Tycoon's four-bolt mark (assets/ui/logo_mark.png), built into
-// the same painted mesh as the trim so it needs no extra texture or draw.
-fn logo(b: &mut Block, center: Vec3, q: Quat, ink: u32, gold: u32) {
-    let at = |u, v, f| center + q * vec3(u, v, f);
-    panel(&mut b.paint, center, vec3(0.94, 0.6, 0.028), q, gold);
-    panel(&mut b.paint, center, vec3(0.6, 0.94, 0.026), q, gold);
-    for x in [-1., 1.] {
-        for y in [-1., 1.] {
-            b.paint.rod(
-                at(x * 0.3, y * 0.3, -0.012),
-                at(x * 0.3, y * 0.3, 0.012),
-                0.17,
-                gold,
-            );
-            let bolt = at(x * 0.197, y * 0.197, 0.025);
-            for t in [-1., 1.] {
-                let half = Triangle2d::new(
-                    vec2(-0.196, -0.02) * t,
-                    vec2(0.02, -0.02) * t,
-                    vec2(0.02, 0.196) * t,
-                );
-                b.paint.add(half.into(), bolt, Vec3::ONE, q, ink);
-            }
-        }
-    }
 }
