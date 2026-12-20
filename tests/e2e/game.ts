@@ -32,6 +32,8 @@ export interface BridgeState {
   tutorial_step: string | null;
   day_number: number;
   cash: number;
+  gross_revenue: number;
+  operating_expenses: number;
   game_time: number;
   sessions_completed: number;
   energy_kwh: number;

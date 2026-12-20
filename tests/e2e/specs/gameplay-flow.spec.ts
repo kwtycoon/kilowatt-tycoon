@@ -586,6 +586,7 @@ test.describe("Full gameplay flow", () => {
     }, undefined, { timeout: 180_000 });
     const after = (await bridge(page))!;
     expect(after.perspective).toBe(true);
+    expect(after.operating_expenses).toBe(before.operating_expenses);
     expect(after.cash).toBeGreaterThanOrEqual(before.cash);
     expect(await companyCopies(page)).toEqual([null, null]);
     await snap(page, "leave-station");
@@ -611,6 +612,7 @@ test.describe("Full gameplay flow", () => {
         !!b && !b.hud_hidden && !!b.elements["Button_Hide technician progress"]?.width);
       const booked = (await bridge(page))!;
       expect(booked.elements["Button_Assist technician"]).toBeUndefined();
+      expect(booked.operating_expenses).toBe(before.operating_expenses);
       expect(booked.cash).toBe(before.cash);
       if (setup === "watch=1&") {
         // The hero is already posted. View controls the camera only.
@@ -622,9 +624,13 @@ test.describe("Full gameplay flow", () => {
         !!b && !b.elements["Button_Hide technician progress"]);
       await waitForElement(page, "Button_Dismiss service update", 150_000);
       const paid = (await bridge(page))!;
-      // The early pickup can pay $7.68 before the technician finishes.
-      expect(before.cash - paid.cash).toBeGreaterThanOrEqual(bill - 10);
-      expect(before.cash - paid.cash).toBeLessThanOrEqual(bill);
+      // This repair is the only operating expense in practice. Charging
+      // and idle fees can both post while the crew is working.
+      expect(paid.operating_expenses - before.operating_expenses).toBe(bill);
+      const sales = paid.gross_revenue - before.gross_revenue;
+      // Cash is an f32 at $650k. Check the bill exactly above and allow
+      // for rounding in the displayed balance when reconciling the sale.
+      expect(Math.abs(paid.cash - (before.cash - bill + sales))).toBeLessThan(0.10);
       expect(paid.perspective && !paid.hud_hidden).toBe(true);
       expect(paid.elements["Button_Hide technician progress"]).toBeUndefined();
       await snap(page, `${prefix}-invoice`);
@@ -632,7 +638,9 @@ test.describe("Full gameplay flow", () => {
       // both pay. Generated traffic stays off until this handback succeeds.
       await page.waitForFunction(() => (window as any).__kwtycoon_bridge?.sessions_completed >= 2,
         undefined, { timeout: 150_000 });
-      expect((await bridge(page))!.energy_kwh).toBeGreaterThanOrEqual(18.9);
+      const sold = (await bridge(page))!;
+      expect(sold.energy_kwh).toBeGreaterThanOrEqual(18.9);
+      expect(sold.operating_expenses).toBe(paid.operating_expenses);
       expect(await companyCopies(page)).toEqual(company);
     });
   }
