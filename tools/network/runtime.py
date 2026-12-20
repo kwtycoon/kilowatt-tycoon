@@ -216,7 +216,6 @@ class Runner:
             from itertools import groupby
 
             for tick, group in groupby(rows, key=lambda r: r[0]):
-                await self.replay(tick - 1, [])
                 await self.replay(tick, [json.loads(r[1]) for r in group])
             await self.replay(saved["tick"], [])
             if self.fingerprint() != saved["fingerprint"]:
@@ -226,14 +225,25 @@ class Runner:
         self.last = time.monotonic()
 
     async def replay(self, target, commands):
-        while self.tick < target:
-            end = min(target, self.tick + 9000)
-            reply = await self.exchange(
-                {"from": self.tick, "to": end, "commands": commands, "zones_at_end": True}
-            )
-            if any(reply["results"]):
-                raise RuntimeError("replay rejected a recorded input")
-            self.state, self.tick = reply["state"], end
+        """Replay empty intervals, then apply journaled inputs at their own tick."""
+        last_empty = target - 1 if commands else target
+        if last_empty < self.tick:
+            raise ValueError("replay crosses an already completed tick")
+        # Bound work per reply to the same interval as normal recovery.
+        while self.tick < last_empty:
+            await self._replay_batch(min(last_empty, self.tick + CHECKPOINT_INTERVAL), [])
+        if commands:
+            await self._replay_batch(target, commands)
+
+    async def _replay_batch(self, end, commands):
+        reply = await self.exchange(
+            {"from": self.tick, "to": end, "commands": commands, "zones_at_end": True}
+        )
+        if any(reply["results"]):
+            raise RuntimeError("replay rejected a recorded input")
+        if reply["state"]["tick"] != end:
+            raise RuntimeError("incomplete replay interval")
+        self.state, self.tick = reply["state"], end
 
     def checksum(self, blob):
         # Bind opaque bytes to the scenario and owner, including endpoint mode.

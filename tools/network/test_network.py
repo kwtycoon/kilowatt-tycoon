@@ -207,6 +207,30 @@ class Network(IsolatedAsyncioTestCase):
         self.assertEqual(resumed.anchor["tick"], first + CHECKPOINT_INTERVAL)
         self.assertEqual((await self.boot()).state, resumed.state)
 
+    async def test_long_replay_bounds_batches_and_commands_only_the_target_tick(self):
+        r = await self.boot(epoch=SHIFT_NOON)
+        calls = []
+        exchange = r.exchange
+
+        async def record(request):
+            calls.append((request["from"], request["to"], request["commands"]))
+            return await exchange(request)
+
+        interval = CHECKPOINT_INTERVAL
+        target = 2 * interval + 9
+        commands = [action("price", price=0.58)]
+        with patch.object(r, "exchange", record):
+            await r.replay(target, commands)
+        self.assertEqual(calls, [
+            (0, interval, []),
+            (interval, 2 * interval, []),
+            (2 * interval, target - 1, []),
+            (target - 1, target, commands),
+        ])
+        self.assertEqual(r.state["tick"], target)
+        with self.assertRaises(ValueError):
+            await r.replay(target, commands)
+
     async def test_observers_permissions_and_dispatch(self):
         r = await self.boot(epoch=SHIFT_NOON)
         await r.step()
