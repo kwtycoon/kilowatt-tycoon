@@ -93,6 +93,7 @@ This is the fictional game’s [Garage](../../v2/live/garage.rs), with its [work
 | Control | Object | Access | Today | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- |
 | Station and lot readings during work | Service | Read | Gap | Show the affected station, lot, load, output and in-game voltage while the rest of the network continues. | Repair.Station, Repair.Lot, Repair.Load, Repair.Output, Repair.Voltage |
+| Breaker selection and affected sessions | Service | Read | Gap | Show whether the selected circuit powers the work bay. Update the number of sessions at risk as chargers start and stop. Keep the current selection and any press in progress. | Repair.CircuitPreview, Repair.Impact |
 | Payments and available cash | Service | Read | Gap | Refresh from the company ledger as visits settle and parts are consumed. Keep other sites' receipts separate from the current task. | Repair.Payments, Repair.Cash |
 | Exit checks and resume | Service | Read | Gap | Show remaining activity, cabinet state, supply, barriers and the correct resume prompt from the same job. | Repair.ExitActivity, Repair.ExitCabinet, Repair.ExitSupply, Repair.ExitBarriers, Repair.Resume |
 | Garage practice | Campaign | Solo | Solo | The garage=1 practice route opens a temporary First Street company. Its practice shortcuts serve local rehearsal. | [Fn.rehearse](../../v2/live/garage/practice.rs) |
