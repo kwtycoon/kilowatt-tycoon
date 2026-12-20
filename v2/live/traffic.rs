@@ -580,8 +580,8 @@ fn project(
                             }
                         } else if kind == VehicleType::Snowmobile {
                             let livery = match driver.map(|d| d.vehicle_name.as_str()) {
-                                Some("Alpenglow E28") => 0,
-                                Some("Drift 137") => 1,
+                                Some("Taiga Nomad") => 0,
+                                Some("Taiga Nomad Pro") => 1,
                                 _ => id.index_u32() as usize % 3,
                             };
                             snow.spawn(&mut meshes, &parts, parent, livery);

@@ -1726,21 +1726,25 @@ fn invalid_equipment_selectors_never_become_unscoped_profiles() {
 #[test]
 fn the_csms_follows_the_cars_battery() {
     for version in BOTH {
-        let mut r = Rig::new(version);
+        let mut r = Rig::build(version, 0);
+        // Half full, and here for 80% of a 74 kWh pack.
+        let car = json!({
+            "id": "visit", "vehicle": "crossover", "vehicle_name": "Hyundai Ioniq 5",
+            "inlet": "Ccs1", "target_charger": "chg_01", "arrival_time": 0., "patience": "high",
+            "arrival_soc": 0.5, "charge_needed_kwh": 22.2,
+        });
+        let world = r.network.sites.get_mut(&1).unwrap().world_mut();
+        let mut site = world.resource_mut::<kwt_engine::headless::StationSite>();
+        site.arrivals
+            .drivers
+            .push(serde_json::from_value(car).unwrap());
         let mut battery = Vec::new();
-        for _ in 0..600 * HZ {
+        for _ in 0..1800 * HZ {
             r.network.step();
             r.flush();
             let world = r.network.sites.get_mut(&1).unwrap().world_mut();
-            let mut cars = world.query::<&mut kwt_engine::driver::Driver>();
-            let cars: Vec<_> = cars
-                .iter_mut(world)
-                .map(|mut car| {
-                    // Enough to see the battery fill.
-                    car.charge_needed_kwh = 4.;
-                    car.battery().percent()
-                })
-                .collect();
+            let mut cars = world.query::<&kwt_engine::driver::Driver>();
+            let cars: Vec<_> = cars.iter(world).map(|c| c.battery().percent()).collect();
             if let Some(percent) = r.outlet().soc_percent {
                 assert_eq!(cars, [percent]);
                 battery.push(percent);
@@ -1748,7 +1752,8 @@ fn the_csms_follows_the_cars_battery() {
                 break;
             }
         }
-        assert!(battery.is_sorted() && battery.last() > battery.first());
+        assert!(battery.is_sorted());
+        assert_eq!((battery.first(), battery.last()), (Some(&50), Some(&80)));
         let samples = r.messages.iter().flat_map(|(_, p)| {
             let points = p["meterValue"].as_array().into_iter().flatten();
             points.flat_map(|m| m["sampledValue"].as_array().unwrap())

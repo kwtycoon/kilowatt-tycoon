@@ -51,7 +51,7 @@ card lists how many customers to expect, their energy needs and the deadline.
 | --- | --- | --- | --- |
 | First Street Station and QuickCharge Express | Night Owl Cabs | 28 kWh | Taxi stand |
 | Central Fleet Plaza | Sunrise Utilities | 36 kWh | Crew stop |
-| Scooter Alley | Lotus Couriers | 4 kWh | Courier stop |
+| Scooter Alley | Lotus Couriers | 1 kWh | Courier stop |
 | Breakwater Marina, water | Harbour Water Taxi | 40 kWh | Water taxi stop |
 | Breakwater Marina, road | North Shore Campers | 32 kWh | RV stop |
 

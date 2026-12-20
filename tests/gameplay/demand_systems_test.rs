@@ -7,10 +7,10 @@
 #![allow(clippy::manual_range_contains)]
 #![allow(clippy::uninlined_format_args)]
 
-use kilowatt_tycoon::components::driver::{PatienceLevel, VehicleType};
+use kilowatt_tycoon::components::driver::PatienceLevel;
 use kilowatt_tycoon::resources::{
-    DemandState, EnvironmentState, GameState, SiteUpgrades, WeatherType, charge_needed_for_vehicle,
-    reputation_factor, time_of_day_multiplier,
+    DemandState, EnvironmentState, GameState, SiteArchetype, SiteUpgrades, WeatherType,
+    generate_procedural_driver_for_site, reputation_factor, time_of_day_multiplier,
 };
 
 use crate::test_utils::*;
@@ -99,107 +99,27 @@ fn test_reputation_factor_clamped() {
 // ============ Charge Need Generation Tests ============
 
 #[test]
-fn test_charge_needed_compact_range() {
+fn every_solo_visit_is_a_real_vehicle_with_room_for_its_charge() {
     let mut rng = rand::rng();
-    for _ in 0..100 {
-        let charge = charge_needed_for_vehicle(&mut rng, VehicleType::Compact);
-        assert!(
-            charge >= 20.0 && charge <= 50.0,
-            "Compact charge {} out of range",
-            charge
-        );
+    for site in [
+        SiteArchetype::ParkingLot,
+        SiteArchetype::ScooterHub,
+        SiteArchetype::FleetDepot,
+        SiteArchetype::Marina,
+        SiteArchetype::Dirtworks,
+        SiteArchetype::Frostpeak,
+    ] {
+        for serial in 1..500 {
+            let visit = generate_procedural_driver_for_site(&mut rng, serial, site);
+            let model = visit.port().model;
+            assert_eq!(visit.vehicle_name, model.name);
+            let arrival = visit.arrival_soc.unwrap();
+            let leaving = arrival + visit.charge_needed_kwh / model.battery_kwh;
+            let target = if model.dc_kw > 0. { 0.8 } else { 0.95 };
+            assert!((0.1..0.67).contains(&arrival), "{visit:?}");
+            assert!((leaving - target).abs() < 1e-4, "{visit:?}");
+        }
     }
-}
-
-#[test]
-fn test_charge_needed_sedan_range() {
-    let mut rng = rand::rng();
-    for _ in 0..100 {
-        let charge = charge_needed_for_vehicle(&mut rng, VehicleType::Sedan);
-        assert!(
-            charge >= 30.0 && charge <= 80.0,
-            "Sedan charge {} out of range",
-            charge
-        );
-    }
-}
-
-#[test]
-fn test_charge_needed_crossover_range() {
-    let mut rng = rand::rng();
-    for _ in 0..100 {
-        let charge = charge_needed_for_vehicle(&mut rng, VehicleType::Crossover);
-        assert!(
-            charge >= 40.0 && charge <= 100.0,
-            "Crossover charge {} out of range",
-            charge
-        );
-    }
-}
-
-#[test]
-fn test_charge_needed_suv_range() {
-    let mut rng = rand::rng();
-    for _ in 0..100 {
-        let charge = charge_needed_for_vehicle(&mut rng, VehicleType::Suv);
-        assert!(
-            charge >= 60.0 && charge <= 150.0,
-            "SUV charge {} out of range",
-            charge
-        );
-    }
-}
-
-#[test]
-fn test_charge_needed_pickup_range() {
-    let mut rng = rand::rng();
-    for _ in 0..100 {
-        let charge = charge_needed_for_vehicle(&mut rng, VehicleType::Pickup);
-        assert!(
-            charge >= 80.0 && charge <= 250.0,
-            "Pickup charge {} out of range",
-            charge
-        );
-    }
-}
-
-#[test]
-fn test_charge_needed_increases_with_vehicle_size() {
-    let mut rng = rand::rng();
-    let compact_avg: f32 = (0..100)
-        .map(|_| charge_needed_for_vehicle(&mut rng, VehicleType::Compact))
-        .sum::<f32>()
-        / 100.0;
-    let pickup_avg: f32 = (0..100)
-        .map(|_| charge_needed_for_vehicle(&mut rng, VehicleType::Pickup))
-        .sum::<f32>()
-        / 100.0;
-    assert!(
-        pickup_avg > compact_avg * 2.0,
-        "Pickups should need significantly more charge: pickup={}, compact={}",
-        pickup_avg,
-        compact_avg
-    );
-}
-
-#[test]
-fn test_charge_needed_sedan_between_compact_and_suv() {
-    let mut rng = rand::rng();
-    let compact_avg: f32 = (0..100)
-        .map(|_| charge_needed_for_vehicle(&mut rng, VehicleType::Compact))
-        .sum::<f32>()
-        / 100.0;
-    let sedan_avg: f32 = (0..100)
-        .map(|_| charge_needed_for_vehicle(&mut rng, VehicleType::Sedan))
-        .sum::<f32>()
-        / 100.0;
-    let suv_avg: f32 = (0..100)
-        .map(|_| charge_needed_for_vehicle(&mut rng, VehicleType::Suv))
-        .sum::<f32>()
-        / 100.0;
-
-    assert!(sedan_avg > compact_avg);
-    assert!(sedan_avg < suv_avg);
 }
 
 // ============ Demand State Tests ============

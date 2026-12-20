@@ -53,11 +53,12 @@ fn station() -> App {
         let (vehicle, charge_needed_kwh) = trucks[i % 4];
         site.driver_schedule.drivers.push(DriverData {
             max_charge_kw: None,
+            arrival_soc: None,
             id: format!("pit-{i:02}"),
             evcc_id: Some(format!("{:012X}", i + 1)),
             inlet: Some(ConnectorStandard::Mcs),
             vehicle,
-            vehicle_name: format!("{vehicle:?}"),
+            vehicle_name: kwt_engine::driver::Model::typical(vehicle).name.into(),
             arrival_time: hour * 3600.,
             target_charger: None,
             patience: PatienceLevel::High,

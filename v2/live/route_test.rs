@@ -151,6 +151,7 @@ fn verify(
                 .enumerate()
                 .map(|(i, id)| DriverData {
                     max_charge_kw: None,
+                    arrival_soc: None,
                     inlet: None,
                     id: id.to_string(),
                     evcc_id: Some(format!("AB00000000{i:02}")),

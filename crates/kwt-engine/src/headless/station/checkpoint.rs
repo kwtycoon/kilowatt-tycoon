@@ -572,6 +572,8 @@ impl Vehicle {
         cabinet: impl Fn(&str) -> Result<Entity, &'static str> + Copy,
     ) -> Result<(String, Entity), String> {
         let name = self.driver.id.clone();
+        // Saves from before real batteries can ask for more than one holds.
+        self.driver.fit_battery();
         self.driver.assigned_charger = self.charger.as_deref().map(cabinet).transpose()?;
         let footprint = VehicleFootprint {
             length_tiles: self.driver.vehicle_type.footprint_length_tiles(),

@@ -66,13 +66,13 @@ Use this separate functional fixture to catch interference between different sit
 | Site | Installed hardware | Initial visits |
 | --- | --- | --- |
 | Quick Charge Express, Edison | 180 kVA utility limit, 500 kVA transformer, `DC-01` with `DCFC150Mixed` and `DC-02` with `DCFC150Nacs` | A CCS1 vehicle on the first cabinet, then a NACS vehicle one second later |
-| First Street, Santa Clarita | 60 kVA utility limit, two `L2` and one `L2Nacs` at 11.5 kW each | Two compatible vehicles drawing 11.5 kW each. Leave `AC-03` idle. |
+| First Street, Santa Clarita | 60 kVA utility limit, two `L2` and one `L2Nacs` at 11.5 kW each | Two compatible vehicles drawing 10.9 and 11 kW. Leave `AC-03` idle. |
 
 These are proposed test settings. The site names and [archetype geography](../crates/kwt-company/src/resources/multi_site.rs) are familiar, while the capacities deliberately constrain one site. Use the [installed pad definitions](../crates/kwt-engine/src/grid.rs) for the leads. There are five independently usable outlets and seven physical connectors. Both DC cabinets have two leads and serve one vehicle apiece.
 
 | Step | Exercise | Pass condition |
 | --- | --- | --- |
-| E6 · Local | Script four arrivals on the flat part of the [battery curves](../crates/kwt-engine/src/driver/battery.rs). Keep weather and density neutral, with no solar, storage or random incidents. Advance at 30 Hz. | Compare steady intervals after all four vehicles have driven in and connected. Edison stays within 180 kVA. First Street supplies 23 kW. Each site matches its own run in isolation, even with site order reversed. |
+| E6 · Local | Script four arrivals on the flat part of the [battery curves](../crates/kwt-engine/src/driver/battery.rs). Keep weather and density neutral, with no solar, storage or random incidents. Advance at 30 Hz. | Compare steady intervals after all four vehicles have driven in and connected. Edison stays within 180 kVA. First Street supplies 21.9 kW. Each site matches its own run in isolation, even with site order reversed. |
 | E7 · In memory | After 60 seconds of concurrent charging cap `DC-01` at 20 kW. Withdraw idle `AC-03` and restore it. Clear the cap. | `DC-02` can use the freed capacity. The AC sessions continue unchanged. First-come order returns after clearing. Reconcile outlet Wh, vehicle energy, receipts and utility intervals including losses. |
 | E7 · Connected | Repeat with a loopback CSMS and then a test backend. Use the hybrid setup below with an availability override for `AC-03`. | Five independent sockets and four confirmed transactions. Correlate each meter and stop with its outlet transaction. Only real station traffic reaches the peer. |
 | E8 · Company | Enable the shared ledger with a positive tariff. Replay one receipt. | Four completed visits in this fixture yield four charging payments. The balance is unchanged on replay. |

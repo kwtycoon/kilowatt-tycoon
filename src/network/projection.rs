@@ -304,6 +304,8 @@ impl Projection {
             Driver {
                 id: name.to_owned(),
                 vehicle_type: v.vehicle,
+                vehicle_name: v.model.clone(),
+                arrival_soc: v.arrival_soc,
                 inlet: v.inlet,
                 mood: visit_mood(phase, v, charging),
                 charge_received_kwh: v.kwh,

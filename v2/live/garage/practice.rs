@@ -161,6 +161,7 @@ pub(super) fn handover(s: &mut Session, desk: &mut Desk, commands: &mut Commands
 pub(super) fn visit(id: &str, target: &str, at: f32, vehicle: VehicleType, kwh: f32) -> DriverData {
     DriverData {
         max_charge_kw: None,
+        arrival_soc: None,
         inlet: None,
         id: id.into(),
         vehicle,

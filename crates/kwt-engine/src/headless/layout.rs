@@ -1,7 +1,7 @@
 //! Map, installation and accelerated fixture waves for headless stations.
 use crate::{
     charger::ConnectorStandard,
-    driver::{PatienceLevel, VehicleType},
+    driver::{Model, PatienceLevel, VehicleType},
     grid::{ChargerPadType, SiteGrid, layout::SiteTemplateData, map::site_from_map},
     lifecycle::{DriverData, DriverSchedule},
     period::HZ,
@@ -417,7 +417,7 @@ impl Layout {
             evcc_id: Some(format!("{:04X}{:08X}", site.0, n + 1)),
             vehicle,
             inlet: Some(inlet),
-            vehicle_name: format!("{vehicle:?}"),
+            vehicle_name: Model::typical(vehicle).name.into(),
             arrival_time: 0.,
             target_charger: Some(format!(
                 "chg_{:02}",
@@ -428,6 +428,8 @@ impl Layout {
                 }
             )),
             patience: PatienceLevel::High,
+            // Low enough to draw the cabinet's full rating throughout.
+            arrival_soc: Some(0.2),
             charge_needed_kwh: match layout {
                 Layout::Express => 0.35,
                 Layout::Edison => 5.,

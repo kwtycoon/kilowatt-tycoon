@@ -1,6 +1,7 @@
-//! Illustrative vehicle classes. The energy requested by a visit is fixed.
-//! A different bay, connector or reroute does not roll a new pack or target.
-use super::{ChargerType, Driver, VehicleType};
+//! The battery of the car on this visit. It comes from the car's model, so a
+//! different bay, connector or reroute never changes the pack or the target.
+use super::{ChargerType, Driver, TARGET_SOC};
+use crate::charging::{AcceptanceCurve, TAPER};
 
 #[derive(Clone, Copy, Debug)]
 pub struct VehicleBattery {
@@ -35,9 +36,10 @@ impl Driver {
         limit_kw: Option<f32>,
     ) {
         let delivered_kwh = delivered_kwh.max(0.);
+        // A meter past what this model holds means the car is a larger one.
         let capacity_kwh = capacity_kwh
             .filter(|&c| c > 0.)
-            .unwrap_or_else(|| self.pack().0.max(delivered_kwh / 0.85));
+            .unwrap_or_else(|| self.model().battery_kwh.max(delivered_kwh / 0.85));
         let soc = soc
             .unwrap_or_else(|| (0.1 + delivered_kwh / capacity_kwh).min(0.95))
             .clamp(0., 1.);
@@ -56,29 +58,15 @@ impl Driver {
         self.charge_carry_kwh = 0.;
     }
 
-    fn pack(&self) -> (f32, f32) {
-        use VehicleType::*;
-        // Class capacity and start of DC taper. Long authored contracts
-        // get a pack large enough for the full request with a 10% reserve.
-        match self.vehicle_type {
-            Scooter => (8., 0.80),
-            Motorcycle => (24., 0.80),
-            Snowmobile => (28., 0.72),
-            Compact => (64., 0.48),
-            Sedan => (100., 0.55),
-            Crossover => (120., 0.55),
-            Suv => (180., 0.60),
-            Pickup => (300., 0.60),
-            CamperVan => (115., 0.62),
-            Speedboat => (180., 0.70),
-            Bus => (600., 0.72),
-            Tractor => (360., 0.67),
-            Firetruck => (400., 0.72),
-            Semi => (1100., 0.65),
-            HaulTruck => (880., 0.68),
-            Excavator => (330., 0.70),
-            WheelLoader => (280., 0.68),
-            Bulldozer => (310., 0.69),
+    /// No car takes more than its battery has room for. A visit resumed from
+    /// a reading already knows its own pack.
+    pub(crate) fn fit_battery(&mut self) {
+        if self.opening_reading.is_none() {
+            let room = self.model().battery_kwh * (1. - self.arrival_soc.unwrap_or(0.));
+            self.charge_needed_kwh = self
+                .charge_needed_kwh
+                .min(room)
+                .max(self.charge_received_kwh);
         }
     }
 
@@ -88,7 +76,8 @@ impl Driver {
 
     /// The battery once this visit had delivered `received_kwh`.
     pub fn battery_after(&self, received_kwh: f32) -> VehicleBattery {
-        let (nominal, knee) = self.pack();
+        let model = self.model();
+        let knee = model.knee;
         if let Some(reading) = self.opening_reading {
             let BatteryReading {
                 capacity_kwh,
@@ -107,16 +96,13 @@ impl Driver {
                 inlet: self.port(),
             };
         }
-        let requested = self.charge_needed_kwh.max(0.);
-        let capacity_kwh = nominal.max(requested / 0.85);
-        let span = requested / capacity_kwh;
-        // Use the vehicle identity, independent of arrival sequence or frame rate.
-        let key = self
-            .evcc_id
-            .bytes()
-            .chain(self.id.bytes())
-            .fold(0u32, |h, b| h.wrapping_mul(16777619) ^ u32::from(b));
-        let arrival_soc = (0.10 + 0.46 * (key % 1009) as f32 / 1008.).min(0.95 - span);
+        let capacity_kwh = model.battery_kwh;
+        let span = (self.charge_needed_kwh / capacity_kwh).clamp(0., 1.);
+        // A visit that only states its energy ends at the usual target. One
+        // asking for more than that arrived nearly empty.
+        let arrival_soc = self
+            .arrival_soc
+            .unwrap_or_else(|| (TARGET_SOC - span).max((1. - span).min(0.1)));
         let target_soc = (arrival_soc + span).min(1.);
         let soc = (arrival_soc + received_kwh / capacity_kwh).clamp(arrival_soc, target_soc);
         VehicleBattery {
@@ -136,25 +122,30 @@ impl VehicleBattery {
         (self.soc * 100.).round() as u8
     }
 
-    fn curve(self, mode: ChargerType) -> crate::charging::AcceptanceCurve {
-        crate::charging::AcceptanceCurve {
-            peak_kw: self.inlet.max_kw(mode),
-            knee: if mode == ChargerType::AcLevel2 {
-                0.90
+    /// What the cells accept. An onboard charger or a smaller cable only
+    /// cuts the top off this. A pack that never fast charges takes its
+    /// onboard charger's full rating to the end.
+    fn curve(self) -> AcceptanceCurve {
+        let model = self.inlet.model;
+        AcceptanceCurve {
+            peak_kw: if model.dc_kw > 0. {
+                model.dc_kw
             } else {
-                self.knee
+                model.ac_kw / (1. - TAPER)
             },
+            knee: self.knee,
             capacity_kwh: self.capacity_kwh,
             soc: self.soc,
         }
     }
 
     pub fn acceptance_kw(self, mode: ChargerType) -> f32 {
-        self.curve(mode).acceptance_kw()
+        self.curve().acceptance_kw().min(self.inlet.max_kw(mode))
     }
 
     pub fn average_kw(self, mode: ChargerType, offer: f32, seconds: f32) -> f32 {
-        self.curve(mode).average_kw(offer, seconds)
+        self.curve()
+            .average_kw(offer.min(self.inlet.max_kw(mode)), seconds)
     }
 }
 
@@ -169,7 +160,10 @@ mod tests {
             ..Default::default()
         };
         let a = d.battery();
-        assert!((a.soc - 0.30).abs() < 1e-5);
+        // 20 of 40 kWh into a 74 kWh pack, on the way to 80%.
+        assert_eq!(a.capacity_kwh, 74.);
+        assert!((a.target_soc - 0.8).abs() < 1e-5);
+        assert!((a.soc - (0.8 - 20. / 74.)).abs() < 1e-5);
         assert_eq!(d.charge_progress(), 0.5);
         d.assigned_bay = Some((7, 9));
         d.charge_received_kwh = 40.;
@@ -178,6 +172,67 @@ mod tests {
         assert_eq!(b.capacity_kwh, a.capacity_kwh);
         assert!(b.soc < 1.);
     }
+    #[test]
+    fn a_pack_never_grows_to_fit_the_request() {
+        for (kwh, arrival, target) in [(40., 0.8 - 40. / 74., 0.8), (66.6, 0.1, 1.), (500., 0., 1.)]
+        {
+            let b = Driver {
+                charge_needed_kwh: kwh,
+                ..Default::default()
+            }
+            .battery();
+            assert_eq!(b.capacity_kwh, 74.);
+            assert!((b.arrival_soc - arrival).abs() < 1e-5, "{b:?}");
+            assert!((b.target_soc - target).abs() < 1e-5, "{b:?}");
+        }
+        let d = Driver {
+            arrival_soc: Some(0.35),
+            charge_needed_kwh: 37.,
+            ..Default::default()
+        };
+        assert_eq!(
+            (d.battery().arrival_soc, d.battery().target_soc),
+            (0.35, 0.85)
+        );
+    }
+
+    /// An onboard charger stays within reach of even a full pack, so a slow
+    /// one is never mistaken for a charger that stopped.
+    #[test]
+    fn small_chargers_finish_and_a_cable_only_clips_the_peak() {
+        use crate::{connector::ConnectorStandard, driver::VehicleType};
+        for (kind, name, kw) in [
+            (VehicleType::Scooter, "Ather 450X", 0.65),
+            (VehicleType::Motorcycle, "Harley LiveWire", 1.4),
+        ] {
+            let mut d = Driver {
+                vehicle_type: kind,
+                vehicle_name: name.into(),
+                charge_needed_kwh: 100.,
+                ..Default::default()
+            };
+            d.fit_battery();
+            assert_eq!(d.charge_needed_kwh, d.model().battery_kwh);
+            d.charge_received_kwh = d.charge_needed_kwh;
+            assert!((d.battery().acceptance_kw(ChargerType::AcLevel2) - kw).abs() < 0.001);
+        }
+        let at = |soc, inlet| {
+            let d = Driver {
+                vehicle_name: "Tesla Model 3".into(),
+                inlet: Some(inlet),
+                arrival_soc: Some(soc),
+                ..Default::default()
+            };
+            d.battery().acceptance_kw(ChargerType::DcFast)
+        };
+        assert_eq!(at(0., ConnectorStandard::Ccs1), 230.);
+        assert_eq!(at(0., ConnectorStandard::Nacs), 250.);
+        assert_eq!(
+            at(0.5, ConnectorStandard::Ccs1),
+            at(0.5, ConnectorStandard::Nacs)
+        );
+    }
+
     #[test]
     fn resuming_a_visit_keeps_the_reading_and_advances_only_new_energy() {
         let mut d = Driver::default();
@@ -196,8 +251,10 @@ mod tests {
     #[test]
     fn taper_crosses_the_knee_independently_of_tick_size() {
         let mut d = Driver {
-            charge_needed_kwh: 80.,
-            charge_received_kwh: 42.,
+            vehicle_name: "Lucid Air".into(),
+            arrival_soc: Some(0.1),
+            charge_needed_kwh: 60.,
+            charge_received_kwh: 15.,
             ..Default::default()
         };
         let kw = |d: &Driver, dt| d.battery().average_kw(ChargerType::DcFast, 350., dt);
@@ -205,7 +262,7 @@ mod tests {
         for _ in 0..300 {
             d.receive_energy(kw(&d, 1.) / 3600.);
         }
-        assert!((d.charge_received_kwh - 42. - one).abs() < 0.0001);
+        assert!((d.charge_received_kwh - 15. - one).abs() < 0.0001);
         assert!(kw(&d, 1.) < 200.);
         assert_eq!(d.battery().average_kw(ChargerType::DcFast, 50., 1.), 50.);
     }

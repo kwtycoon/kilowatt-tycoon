@@ -65,7 +65,7 @@ impl Test {
         self.c.sync(&self.n).unwrap();
     }
     fn until(&mut self, f: impl Fn(&Self) -> bool) {
-        for _ in 0..HZ * 90 {
+        for _ in 0..HZ * 1800 {
             if f(self) {
                 return;
             }
@@ -242,15 +242,22 @@ fn an_offline_charger_is_unknown_and_hears_no_commands() {
 
 #[test]
 fn a_session_shows_the_cars_battery_and_its_bill_does_not() {
-    let mut t = Test::new(true);
+    let mut t = Test::new(false);
+    // Half full, and here for 80% of a 74 kWh pack.
+    let car = json!({
+        "id": "visit", "vehicle": "crossover", "vehicle_name": "Hyundai Ioniq 5",
+        "inlet": "Ccs1", "target_charger": "chg_01", "arrival_time": 0., "patience": "high",
+        "arrival_soc": 0.5, "charge_needed_kwh": 22.2,
+    });
+    let world = t.n.sites.get_mut(&1).unwrap().world_mut();
+    let mut site = world.resource_mut::<StationSite>();
+    site.arrivals
+        .drivers
+        .push(serde_json::from_value(car).unwrap());
     t.start();
     let id = t.c.sessions().next().unwrap().id.clone();
-    let opening = t.outlet().soc_percent.unwrap();
-    // Enough to see the battery fill.
-    let world = t.n.sites.get_mut(&1).unwrap().world_mut();
-    let mut cars = world.query::<&mut kwt_engine::driver::Driver>();
-    cars.single_mut(world).unwrap().charge_needed_kwh = 2.;
-    t.until(|t| t.outlet().soc_percent.is_some_and(|n| n > opening));
+    assert_eq!(t.outlet().soc_percent, Some(50));
+    t.until(|t| t.outlet().soc_percent == Some(60));
     t.restore();
     let battery = |t: &Test| {
         let periods = &t.c.session(&id).unwrap().charging_periods;
@@ -260,7 +267,7 @@ fn a_session_shows_the_cars_battery_and_its_bill_does_not() {
     };
     assert_eq!(battery(&t), f64::from(t.outlet().soc_percent.unwrap()));
     t.until(|t| t.c.cdr(&id).is_some());
-    assert!(battery(&t) > f64::from(opening));
+    assert_eq!(battery(&t), 80.);
     let mut billed = t.c.cdr(&id).unwrap().charging_periods.iter();
     assert!(billed.all(|p| p.dimensions.len() == 1));
     t.restore();

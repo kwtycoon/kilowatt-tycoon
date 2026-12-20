@@ -82,8 +82,7 @@ pub fn fleet_spawn_system(
     }
 
     // Find first contract + window that needs a spawn
-    let mut spawn_request: Option<(usize, usize, crate::components::driver::VehicleType, f32)> =
-        None;
+    let mut spawn_request: Option<(usize, usize, crate::components::driver::VehicleType)> = None;
 
     for (ci, contract) in fleet_mgr.active.iter().enumerate() {
         if contract.terminated || contract.def.site_archetype != site_state.archetype {
@@ -110,8 +109,7 @@ pub fn fleet_spawn_system(
                     contract.def.vehicle_types
                         [rng.random_range(0..contract.def.vehicle_types.len())]
                 };
-                let charge = crate::resources::demand::charge_needed_for_vehicle(&mut rng, vt);
-                spawn_request = Some((ci, wi, vt, charge));
+                spawn_request = Some((ci, wi, vt));
                 break;
             }
         }
@@ -120,7 +118,7 @@ pub fn fleet_spawn_system(
         }
     }
 
-    let Some((contract_idx, window_idx, vehicle_type, charge_kwh)) = spawn_request else {
+    let Some((contract_idx, window_idx, vehicle_type)) = spawn_request else {
         return;
     };
 
@@ -144,8 +142,6 @@ pub fn fleet_spawn_system(
 
     let mut rng = rand::rng();
     let evcc_id = crate::resources::demand::generate_evcc_mac(&mut rng);
-    let vehicle_name =
-        crate::resources::demand::random_vehicle_name_for_type(&mut rng, vehicle_type);
 
     let fleet_marker = FleetVehicle {
         contract_id,
@@ -160,15 +156,17 @@ pub fn fleet_spawn_system(
     };
 
     let port = crate::components::VehiclePort::variant(vehicle_type, fleet_id_counter);
+    let need = crate::resources::demand::charge_need(&mut rng, port.model);
     let driver = Driver {
         inlet: Some(port.inlet),
         id: driver_id,
         evcc_id,
-        vehicle_name,
+        vehicle_name: port.model.name.into(),
         vehicle_type,
         patience_level: PatienceLevel::High,
         patience: PatienceLevel::High.initial_patience(),
-        charge_needed_kwh: charge_kwh,
+        arrival_soc: Some(need.arrival_soc),
+        charge_needed_kwh: need.kwh,
         state: DriverState::Arriving,
         ..default()
     };
@@ -1260,6 +1258,7 @@ mod tests {
         site.demand_state.enabled = false;
         site.driver_schedule.drivers.push(DriverData {
             max_charge_kw: None,
+            arrival_soc: None,
             inlet: None,
             id: "scheduled".into(),
             vehicle: VehicleType::Sedan,

@@ -136,7 +136,7 @@ Choose the cables on the charger card before placing it. The total includes the 
 
 **Operations** counts scheduled and walk-in visits by vehicle inlet. Dedicated fleet contracts and return bookings have their own reports. **No match** counts arrivals without a compatible cable and bay. A customer who can queue for a busy charger has a match. A CCS1 car can use a J1772 lead. NACS cars use NACS for both AC and DC. A reroute keeps the vehicle's original inlet.
 
-At Dirtworks, leave room for both CCS1 and MCS equipment. The preview opens with six pull-through bays and a 2,500 kVA connection. MCS haul trucks and semis can request 1,000 kW. The excavator, loader and bulldozer peak at 600, 500 and 450 kW respectively. The CCS1 versions top out at 350 kW. Conversion losses also draw on the grid connection.
+At Dirtworks, leave room for both CCS1 and MCS equipment. The preview opens with six pull-through bays and a 2,500 kVA connection. Haul trucks peak at 350 kW, the excavator at 250 kW, loaders at 165 or 290 kW and bulldozers at 120 or 300 kW, on either connector. Only the Tesla Semi can use the full 1,000 kW. Conversion losses also draw on the grid connection.
 
 Press **F** to follow a customer. During handling, the whole simulation slows to walking pace. Watch the driver step out or dismount, walk to the cabinet, release the plug, pull out the cable, open the flap and connect. The reel and overhead support respond to the grip. Watch the driver's thumb press the release as the other hand steadies a heavy plug. The driver checks the latch with a short pull before the station can supply power. The amber lights on the plug and inlet turn green together. During charging, time returns to the chosen speed. After disconnection the bay stays reserved until the customer stows the lead and gets back in. **Space** freezes the action, including hand position and cable motion.
 
@@ -325,7 +325,7 @@ The top bar shows active-site load in kVA. Open [Energy](live/energy.rs) to trac
 
 The utility view compares apparent grid import against the site's dispatch limit. The chart tracks the rolling meter average. The estimate combines energy and demand charges less export credits. **Controls** opens **Manage → Power controls**. Resume time to see the next dispatch.
 
-**Reading a visit.** Select a bay to see the vehicle’s battery percentage and target. The progress bar tracks this visit’s requested kWh. The [battery model](../crates/kwt-engine/src/driver/battery.rs) uses illustrative pack sizes and charging curves by vehicle class. Power falls as the pack fills. The vehicle keeps its pack and target when it changes bays. L2, CCS1, NACS and MCS all use the same settlement path.
+**Reading a visit.** Select a bay to see the vehicle’s battery percentage and target. The progress bar tracks this visit’s requested kWh. Each vehicle is a real model with its published battery and charging speed, from one [vehicle table](../crates/kwt-engine/src/driver/model.rs). Power falls as the pack fills. The vehicle keeps its pack and target when it changes bays. L2, CCS1, NACS and MCS all use the same settlement path.
 
 **Reading the bill.** The chart shows the running average. The billed peak uses complete 15-minute windows, or 30 minutes at Scooter Hub. Until the first window fills, the estimate treats its remaining minutes as zero load. An import spanning a rate change is split across the two prices. A retail rate change applies to new delivery. A fleet visit keeps its contract price.
 

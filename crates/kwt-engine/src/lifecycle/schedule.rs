@@ -1,6 +1,6 @@
 use crate::{
     charger::FaultType,
-    driver::{ChargePlan, PatienceLevel, VehiclePort, VehicleType},
+    driver::{ChargePlan, Model, PatienceLevel, VehiclePort, VehicleType},
 };
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -80,6 +80,9 @@ pub struct DriverData {
     pub target_charger: Option<String>,
     #[serde(default)]
     pub patience: PatienceLevel,
+    /// Battery level on arrival, from 0 to 1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival_soc: Option<f32>,
     #[serde(default = "default_charge_needed")]
     pub charge_needed_kwh: f32,
     /// Optional vehicle-side request. Limits the session even after a reroute.
@@ -115,6 +118,6 @@ pub struct ScriptedEvent {
 
 impl DriverData {
     pub fn port(&self) -> VehiclePort {
-        VehiclePort::new(self.vehicle, self.inlet)
+        VehiclePort::of(Model::named(self.vehicle, &self.vehicle_name), self.inlet)
     }
 }

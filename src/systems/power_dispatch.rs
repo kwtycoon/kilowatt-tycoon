@@ -161,10 +161,7 @@ mod tests {
             .resource_mut::<GameClock>()
             .set_speed(GameSpeed::Normal);
         let mut units = Vec::new();
-        for (index, kind) in [Bulldozer, HaulTruck, HaulTruck, HaulTruck]
-            .into_iter()
-            .enumerate()
-        {
+        for (index, kind) in [Bulldozer, Semi, Semi, Semi].into_iter().enumerate() {
             let mut c = Charger {
                 leads: Some(LeadSet::single(Mcs)),
                 tier: crate::components::ChargerTier::Premium,
@@ -177,8 +174,15 @@ mod tests {
             let mut d = Driver {
                 inlet: Some(Mcs),
                 vehicle_type: kind,
+                vehicle_name: if kind == Semi {
+                    "Tesla Semi"
+                } else {
+                    "Lumina ML6"
+                }
+                .into(),
+                arrival_soc: Some(0.1),
                 state: DriverState::Charging,
-                charge_needed_kwh: 500.,
+                charge_needed_kwh: 300.,
                 ..default()
             };
             c.mate_connector(0, 10.);
@@ -190,7 +194,7 @@ mod tests {
         }
         app.update();
         let read = |i: usize| app.world().get::<Charger>(units[i]).unwrap();
-        assert_eq!(read(0).allocated_power_kw, 450.);
+        assert_eq!(read(0).allocated_power_kw, 300.);
         assert_eq!(read(1).allocated_power_kw, 1000.);
         assert!(read(2).allocated_power_kw < 1000.);
         assert!(read(3).allocated_power_kw < 0.01);

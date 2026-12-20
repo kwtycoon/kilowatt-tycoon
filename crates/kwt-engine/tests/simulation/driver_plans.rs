@@ -1,10 +1,12 @@
 #![cfg(feature = "northstar")]
-//! Drivers with a target, a time budget and a 400 V or 800 V car, on a
+//! Drivers with a target, a time budget and a car of a known model, on a
 //! running station.
 use kwt_engine::{
     charger::{Charger, ConnectorStandard, OutletReceipt},
     control::{ImportLimit, PowerConstraint},
-    driver::{Architecture, ChargePlan, Driver, DriverState, PatienceLevel, VehicleType},
+    driver::{
+        Architecture, ChargePlan, Driver, DriverState, PatienceLevel, TARGET_SOC, VehicleType,
+    },
     handling::{ConnectorOperation, PlugPhase},
     headless::{Layout, Maps, Station, StationCheckpoint, TrafficProfile},
     lifecycle::{DriverData, TrafficLevel},
@@ -32,6 +34,7 @@ fn arrive(s: &mut Station, kwh: f32, plan: Option<ChargePlan>) {
         patience: PatienceLevel::High,
         charge_needed_kwh: kwh,
         max_charge_kw: None,
+        arrival_soc: None,
         notes: String::new(),
     });
 }
@@ -74,7 +77,7 @@ fn visit(s: &mut Station, mut each: impl FnMut(&mut Station)) -> Driver {
 #[test]
 fn running_out_of_time_is_a_paid_sale_for_the_energy_received() {
     let mut s = station(Layout::Express);
-    arrive(&mut s, 60., Some(ChargePlan::new(Architecture::V400, 10.)));
+    arrive(&mut s, 60., Some(ChargePlan::new(10.)));
     let last = visit(&mut s, |_| {});
     let receipt = &receipts(&mut s)[0];
     assert!(!receipt.interrupted);
@@ -96,7 +99,7 @@ fn running_out_of_time_is_a_paid_sale_for_the_energy_received() {
 fn a_throttled_driver_pays_for_part_of_the_charge_and_frees_the_bay() {
     let mut s = station(Layout::Express);
     limit(&mut s, 20.);
-    arrive(&mut s, 60., Some(ChargePlan::new(Architecture::V400, 30.)));
+    arrive(&mut s, 60., Some(ChargePlan::new(30.)));
     let last = visit(&mut s, |_| {});
     assert_eq!(last.state, DriverState::LeftAngry);
     let receipt = &receipts(&mut s)[0];
@@ -119,7 +122,7 @@ fn a_throttled_driver_pays_for_part_of_the_charge_and_frees_the_bay() {
 fn deep_cold_does_not_drive_customers_away_from_a_healthy_charger() {
     use kwt_engine::weather::WeatherType;
     let mut s = station(Layout::Express);
-    arrive(&mut s, 60., Some(ChargePlan::new(Architecture::V400, 30.)));
+    arrive(&mut s, 60., Some(ChargePlan::new(30.)));
     let last = visit(&mut s, |s| {
         let mut site = s.site_mut();
         site.weather.current_weather = WeatherType::Cold;
@@ -133,7 +136,7 @@ fn deep_cold_does_not_drive_customers_away_from_a_healthy_charger() {
 #[test]
 fn a_plan_continues_from_a_checkpoint() {
     let mut s = station(Layout::Express);
-    arrive(&mut s, 60., Some(ChargePlan::new(Architecture::V800, 10.)));
+    arrive(&mut s, 60., Some(ChargePlan::new(10.)));
     // Once while the visit is pending, and again halfway through the charge.
     s.step();
     let copy = |s: &mut Station| {
@@ -146,7 +149,6 @@ fn a_plan_continues_from_a_checkpoint() {
         if tick == 300 * HZ {
             let d = driver(&mut s).unwrap();
             let plan = d.plan.unwrap();
-            assert_eq!(plan.architecture, Architecture::V800);
             assert!(plan.elapsed_seconds > 200. && d.charge_received_kwh > 5.);
             twin = copy(&mut twin);
         }
@@ -162,7 +164,7 @@ fn a_plan_continues_from_a_checkpoint() {
 /// Every generated car must fit something installed, and only ever charge
 /// from a plug of its own type, within its own voltage and cable limits.
 #[test]
-fn generated_cars_use_only_their_own_connector_and_architecture() {
+fn generated_cars_are_real_models_on_their_own_connector() {
     let watch = |layout| {
         let mut s = station(layout);
         let mut cars = std::collections::BTreeMap::new();
@@ -178,16 +180,22 @@ fn generated_cars_use_only_their_own_connector_and_architecture() {
                 let c = w.get::<Charger>(op.charger).unwrap();
                 let plan = d.plan.expect("a generated visit has a plan");
                 let inlet = d.inlet.unwrap();
-                assert!(d.vehicle_type.inlets().contains(&inlet));
-                assert!(Architecture::options(d.vehicle_type).contains(&plan.architecture));
+                let model = d.model();
+                assert_eq!((d.vehicle_name.as_str(), inlet), (model.name, model.inlet));
+                let battery = d.battery();
+                assert_eq!(battery.capacity_kwh, model.battery_kwh);
+                assert!((battery.target_soc - TARGET_SOC).abs() < 1e-4);
                 let plug = c.lead_set().standard(c.connectors.engaged.unwrap());
                 assert!(plug.fits(inlet), "{plug:?} in {inlet:?}");
                 assert!(c.allocated_power_kw <= d.port().max_kw(c.charger_type) + 1e-3);
                 assert!(plan.elapsed_seconds <= plan.budget_seconds + 1.);
-                cars.insert(d.id.clone(), (inlet, plan.architecture));
+                cars.insert(d.id.clone(), model);
             }
         }
-        let high = cars.values().filter(|c| c.1 == Architecture::V800).count();
+        let high = cars
+            .values()
+            .filter(|c| c.architecture == Architecture::V800)
+            .count();
         println!("{layout:?}: {} cars, {high} at 800 V", cars.len());
         assert!(!cars.is_empty());
     };

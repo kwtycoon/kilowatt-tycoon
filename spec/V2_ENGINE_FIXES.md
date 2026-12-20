@@ -273,16 +273,7 @@ These change how the game plays, so they need your decision.
 
 Built in [`plan.rs`](../crates/kwt-engine/src/driver/plan.rs), for `realistic` traffic in connected play. Custom, scripted and host-booked visits, and solo play, have no plan and behave as before.
 
-**Voltage.** Each car has a 400 V or 800 V pack. Its fastest DC rate is the smaller of what the pack accepts and voltage × cable current. About 30% of cars in classes sold with both are 800 V.
-
-| Car | 400 V on CCS1 (500 A) | 400 V on NACS (625 A) | 800 V |
-| --- | ---: | ---: | ---: |
-| Sedan | 200 kW | 200 kW | 270 kW |
-| Crossover | 200 kW | 225 kW | 250 kW |
-| SUV | 200 kW | 250 kW | 300 kW |
-| Pickup | 200 kW | 250 kW | 350 kW |
-
-These are illustrative figures, and every DC cabinet is assumed to reach 1000 V. AC charging does not depend on pack voltage.
+**Voltage.** Every vehicle is a real model from one [table](../crates/kwt-engine/src/driver/model.rs), with a 400 V or 800 V pack. Its fastest DC rate is the smaller of its published peak and voltage × cable current. Every DC cabinet is assumed to reach 1000 V. AC charging does not depend on pack voltage.
 
 **Time budget.** A driver arrives with a target charge and a number of minutes.
 

@@ -82,7 +82,8 @@ fn one_clock_two_grids_and_both_update_orders() {
     }
     let kw = |s: &Station, i: usize| s.observations().outlets[i].kw;
     assert!(
-        (b.site().grid_import.vehicle_kw - 23.).abs() < 0.01,
+        // An EV9 and an Ioniq 6, each on its own onboard charger.
+        (b.site().grid_import.vehicle_kw - 21.9).abs() < 0.01,
         "{:?}",
         b.observations().outlets
     );
@@ -116,7 +117,7 @@ fn one_clock_two_grids_and_both_update_orders() {
     .unwrap();
     b.step();
     assert!(!b.observations().outlets[2].disabled);
-    assert!((b.site().grid_import.vehicle_kw - 23.).abs() < 0.01);
+    assert!((b.site().grid_import.vehicle_kw - 21.9).abs() < 0.01);
     for _ in 0..3 {
         a.step();
     }

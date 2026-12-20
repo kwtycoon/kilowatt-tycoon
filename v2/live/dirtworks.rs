@@ -63,10 +63,16 @@ pub(super) fn first_shift(start: f32) -> DriverSchedule {
     use kilowatt_tycoon::components::{PatienceLevel, VehicleType};
     let drivers = VehicleType::QUARRY_FLEET
         .into_iter()
-        .zip(["Haul 86", "Loader 42", "Excavator 38", "Dozer 60"])
+        .zip([
+            "Volvo A40 Electric",
+            "Volvo L120 Electric",
+            "Volvo EC230 Electric",
+            "Lumina ML6",
+        ])
         .enumerate()
         .map(|(i, (vehicle, name))| DriverData {
             max_charge_kw: None,
+            arrival_soc: None,
             inlet: (i == 0).then_some(kilowatt_tycoon::components::ConnectorStandard::Mcs),
             vehicle,
             id: format!("PitSix-{i}"),

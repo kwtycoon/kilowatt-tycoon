@@ -298,6 +298,7 @@ fn check(
         site.driver_schedule = DriverSchedule {
             drivers: vec![DriverData {
                 max_charge_kw: None,
+                arrival_soc: None,
                 inlet: mixed().then_some(workshop::Family::Nacs),
                 id: "Last session".into(),
                 vehicle: VehicleType::Compact,

@@ -49,7 +49,7 @@ The live [reports](../../v2/live/dashboard.rs), [records](../../v2/live/records.
 | Show a recovery target | Returns | Local | Gap | NET-008 | Locate the affected cabinet or empty pad after a fault or removal. Focus does not pay for a repair or replacement. | Return.Restore, [Ui.RecoveryFocus](../../src/returns.rs) |
 | Reopen or first full charge goal | Returns | Auto | Gap | NET-008 | Evaluate the actual usable bay or completed request. Show result, shortfall, future invitation or earned stand. | Return.Reopen, Return.Welcome |
 | Night Owl Cabs | Returns | Auto | Gap | NET-008 | Sedans seeking 28 kWh each. Match car bays and preserve progress at the correct station. | Regular.Cabs |
-| Lotus Couriers | Returns | Auto | Gap | NET-008 | Scooters seeking 4 kWh each. Respect compatible equipment and the cutoff. | Regular.Couriers |
+| Lotus Couriers | Returns | Auto | Gap | NET-008 | Scooters seeking 1 kWh each. Respect compatible equipment and the cutoff. | Regular.Couriers |
 | Sunrise Utilities | Returns | Auto | Gap | NET-008 | Pickups seeking 36 kWh each. Check commercial fleet commitments before offering capacity. | Regular.Crew |
 | North Shore Campers | Returns | Auto | Gap | NET-008 | Camper vans seeking 32 kWh each. Use compatible road bays. | Regular.Campers |
 | Harbour Water Taxi | Returns | Auto | Gap | NET-008 | Speedboats seeking 40 kWh each. Use the appropriate marina slips. | Regular.Launches |

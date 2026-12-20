@@ -1,7 +1,7 @@
 //! Admission and routing for scheduled, generated and contracted traffic.
 use super::*;
 use crate::{
-    driver::{ConnectorOperation, DriverMood, VehicleMovement, VehicleType},
+    driver::{ConnectorOperation, DriverMood, Model, VehicleMovement, VehicleType},
     traffic::VehicleFootprint,
 };
 use bevy::ecs::system::SystemParam;
@@ -277,6 +277,7 @@ impl<O: Send + Sync + 'static> Entrance<'_, '_, O> {
             inlet: Some(port.inlet),
             patience_level: data.patience,
             patience: data.patience.initial_patience(),
+            arrival_soc: data.arrival_soc,
             charge_needed_kwh: data.charge_needed_kwh,
             max_charge_kw: data.max_charge_kw,
             plan,
@@ -287,6 +288,7 @@ impl<O: Send + Sync + 'static> Entrance<'_, '_, O> {
             is_roaming: !through && draw() < 0.25,
             ..default()
         };
+        driver.fit_battery();
         if through {
             driver.state = if angry {
                 DriverState::LeftAngry
@@ -324,7 +326,8 @@ impl<O: Send + Sync + 'static> Entrance<'_, '_, O> {
         Admission::Spawned
     }
 
-    /// Contracts can dispatch another inlet before the vehicle leaves the depot.
+    /// Contracts can dispatch another vehicle, or another inlet, before it
+    /// leaves the depot.
     pub fn convoy(
         &mut self,
         lot: &Lot,
@@ -336,11 +339,10 @@ impl<O: Send + Sync + 'static> Entrance<'_, '_, O> {
         let Some(root) = lot.root else { return false };
         let kind = driver.vehicle_type;
         let Some((port, bays)) = std::iter::once(driver.port())
-            .chain(
-                kind.inlets()
-                    .iter()
-                    .map(|&i| VehiclePort::new(kind, Some(i))),
-            )
+            .chain(kind.inlets().iter().map(|&i| {
+                let sold = Model::all(kind).find(|m| m.inlet == i);
+                VehiclePort::of(sold.unwrap_or(driver.model()), Some(i))
+            }))
             .find_map(|port| {
                 let bays = lot.parking.compatible(&lot.bays, port);
                 (!bays.is_empty()).then_some((port, bays))
@@ -348,6 +350,12 @@ impl<O: Send + Sync + 'static> Entrance<'_, '_, O> {
         else {
             return false;
         };
+        let sent = driver.model();
+        if port.model != sent {
+            // The same stop, in the battery of the vehicle that goes.
+            driver.charge_needed_kwh *= port.model.battery_kwh / sent.battery_kwh;
+            driver.vehicle_name = port.model.name.into();
+        }
         driver.inlet = Some(port.inlet);
         let grid = lot.parking.grid;
         let candidates = bays

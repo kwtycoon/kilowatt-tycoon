@@ -1,6 +1,7 @@
 //! Exogenous inputs for reproducible experiments. The host owns decisions.
 //! Ticks name the completed interval that should first show the input.
 use super::*;
+use kwt_engine::driver::Model;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -14,6 +15,10 @@ pub struct Arrival {
     pub patience: PatienceLevel,
     #[serde(default)]
     pub vehicle: VehicleType,
+    /// A model of that class, such as "Tesla Model Y". Its battery limits
+    /// the energy. Without one, the class's most typical vehicle comes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model: Option<String>,
     pub inlet: Option<ConnectorStandard>,
 }
 
@@ -45,6 +50,15 @@ pub struct Scenario {
     pub arrivals: VecDeque<Arrival>,
     pub faults: VecDeque<ScheduledFault>,
     pub technician: Option<TechnicianPlan>,
+}
+
+impl Arrival {
+    fn car(&self) -> Option<&'static Model> {
+        match &self.model {
+            Some(name) => Model::find(self.vehicle, name),
+            None => Some(Model::typical(self.vehicle)),
+        }
+    }
 }
 
 impl Scenario {
@@ -109,6 +123,17 @@ impl Network {
         plan.arrivals.make_contiguous().sort_by_key(|a| a.tick);
         plan.faults.make_contiguous().sort_by_key(|f| f.tick);
         plan.validate(&self.sites, 0)?;
+        for a in &plan.arrivals {
+            let car = a
+                .car()
+                .ok_or_else(|| format!("unknown {:?} model for arrival {}", a.vehicle, a.visit))?;
+            if a.energy_kwh > car.battery_kwh {
+                return Err(format!(
+                    "arrival {} asks for {} kWh, but a {} holds {}",
+                    a.visit, a.energy_kwh, car.name, car.battery_kwh
+                ));
+            }
+        }
         for s in self.sites.values_mut() {
             s.config.arrivals_until = 0;
             s.engine.site_mut().fixed_repair_ticks = plan.technician.map(|t| t.repair_ticks);
@@ -130,8 +155,10 @@ impl Network {
                 .sites
                 .get_mut(&a.location.0)
                 .expect("validated location");
+            let car = a.car().unwrap_or(Model::typical(a.vehicle));
             s.engine.site_mut().arrivals.drivers.push(DriverData {
                 max_charge_kw: None,
+                arrival_soc: None,
                 evcc_id: Some(format!(
                     "{:04X}{:08X}",
                     a.location.0 as u16,
@@ -140,7 +167,7 @@ impl Network {
                 id: a.visit,
                 vehicle: a.vehicle,
                 inlet: a.inlet,
-                vehicle_name: "Scheduled".into(),
+                vehicle_name: car.name.into(),
                 arrival_time: 0.,
                 target_charger: None,
                 patience: a.patience,

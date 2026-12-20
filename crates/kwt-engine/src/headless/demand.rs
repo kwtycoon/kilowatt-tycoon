@@ -2,7 +2,8 @@
 //! selection. A scenario or a fleet booking can supply its own drivers.
 use super::{Layout, StationSite};
 use crate::{
-    driver::{Architecture, ChargePlan, PatienceLevel, VehicleType},
+    connector::ChargerType,
+    driver::{ChargePlan, Model, Need, PatienceLevel, VehiclePort, VehicleType},
     lifecycle::{DriverData, TrafficLevel},
     period::{HZ, local_ticks},
 };
@@ -22,7 +23,8 @@ pub enum TrafficProfile {
 }
 
 /// Expected arrivals per local day, relative weights from midnight to
-/// 23:00, and inclusive bounds on requested energy and charging time.
+/// 23:00, and inclusive bounds on requested energy and charging time. In the
+/// realistic profile the energy follows from each car's battery instead.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -97,6 +99,7 @@ impl TrafficProfile {
             Self::Realistic => &TrafficSettings::default(),
             Self::Custom(settings) => settings,
         };
+        let custom = matches!(self, Self::Custom(_));
         let hour = (local_ticks(tick, start) / (3600 * HZ)) as usize;
         let probability = settings.probability(layout, hour)
             * f64::from(level.factor())
@@ -112,15 +115,13 @@ impl TrafficProfile {
         if rng.random::<f64>() >= probability {
             return;
         }
-        if let Some((mut visit, minutes)) = settings.visit(site, second, &mut rng) {
+        if let Some((mut visit, minutes)) = settings.visit(site, second, custom, &mut rng) {
             // A custom profile fixes how long each charge takes. Otherwise the
             // car charges as fast as it can within the driver's time.
-            if matches!(self, Self::Custom(_)) {
+            if custom {
                 visit.max_charge_kw = Some(60. * visit.charge_needed_kwh / minutes);
             } else {
-                // The last draw of this second, so it moves no earlier one.
-                let architecture = Architecture::sample(visit.vehicle, &mut rng);
-                let plan = ChargePlan::new(architecture, minutes);
+                let plan = ChargePlan::new(minutes);
                 site.arrivals.plans.insert(visit.id.clone(), plan);
             }
             site.arrivals.drivers.push(visit);
@@ -145,6 +146,7 @@ impl TrafficSettings {
         &self,
         site: &StationSite,
         second: u64,
+        custom: bool,
         rng: &mut ChaCha12Rng,
     ) -> Option<(DriverData, f32)> {
         let vehicle = match rng.random_range(0..3) {
@@ -152,20 +154,25 @@ impl TrafficSettings {
             1 => VehicleType::Crossover,
             _ => VehicleType::Suv,
         };
-        // Sample the installed mix, including refits. Busy, limited or
-        // broken cabinets do not reduce demand. Admission chooses the bay.
-        let models: Vec<_> = site
-            .pads
-            .iter()
-            .filter_map(|&(x, y)| site.grid.get_tile(x, y)?.charger_type)
-            .filter(|p| p.accepts_vehicle(vehicle))
+        // Every driver here chose a station their car can use, so draw the car
+        // among the models with a connector for it. Sample the installed mix,
+        // including refits. Busy, limited or broken cabinets do not reduce
+        // demand. Admission chooses the bay.
+        let pads = || {
+            site.pads
+                .iter()
+                .filter_map(|&(x, y)| site.grid.get_tile(x, y)?.charger_type)
+        };
+        let ports: Vec<_> = Model::all(vehicle)
+            .map(|m| VehiclePort::of(m, Some(m.inlet)))
+            .filter(|&port| pads().any(|p| p.accepts_port(port)))
             .collect();
-        if models.is_empty() {
+        if ports.is_empty() {
             return None;
         }
+        let port = ports[rng.random_range(0..ports.len())];
+        let models: Vec<_> = pads().filter(|p| p.accepts_port(port)).collect();
         let pad = models[rng.random_range(0..models.len())];
-        let leads = pad.lead_set();
-        let inlet = vehicle.inlet_for(leads.standard(rng.random_range(0..leads.count())))?;
         let ([low, high], [short, long], nominal) = if pad.is_dcfc() {
             (
                 self.dc_kwh,
@@ -175,19 +182,42 @@ impl TrafficSettings {
         } else {
             (self.ac_kwh, self.ac_minutes, pad.power_kw())
         };
-        // A 50 kW cabinet cannot deliver 60 kWh in 45 minutes. Sample
-        // feasible requests when possible. Explicit higher minima survive
-        // as demand, and the actual session takes as long as physics needs.
-        let upper = high.min(nominal * long / 60.).max(low);
-        let energy = low + rng.random::<f32>() * (upper - low);
-        let earliest = short.max(60. * energy / nominal);
+        let mode = if pad.is_dcfc() {
+            ChargerType::DcFast
+        } else {
+            ChargerType::AcLevel2
+        };
+        let Need { arrival_soc, kwh } = if custom {
+            // A 50 kW cabinet cannot deliver 60 kWh in 45 minutes. Sample
+            // feasible requests when possible. Explicit higher minima survive
+            // as demand. Arrive with room for the energy, low enough to hold
+            // the pace, and the session takes as long as physics needs.
+            let upper = high.min(nominal * long / 60.).max(low);
+            Need {
+                arrival_soc: 0.1,
+                kwh: (low + rng.random::<f32>() * (upper - low)).min(0.9 * port.model.battery_kwh),
+            }
+        } else {
+            port.model.need(mode, rng)
+        };
+        let pace = if custom {
+            nominal
+        } else {
+            nominal.min(port.max_kw(mode))
+        };
+        // A driver stays at least as long as their car needs at full speed,
+        // when they have that much time at all.
+        let mut earliest = short.max(60. * kwh / pace);
+        if !custom {
+            earliest = earliest.min(long);
+        }
         let minutes = earliest + rng.random::<f32>() * (long - earliest).max(0.);
         let visit = DriverData {
             id: format!("visit-{second:05}"),
             evcc_id: Some(format!("{:04X}{:08X}", site.id.0, second + 1)),
             vehicle,
-            inlet: Some(inlet),
-            vehicle_name: format!("{vehicle:?}"),
+            inlet: Some(port.inlet),
+            vehicle_name: port.model.name.into(),
             arrival_time: 0.,
             target_charger: None,
             patience: if rng.random() {
@@ -195,7 +225,8 @@ impl TrafficSettings {
             } else {
                 PatienceLevel::Medium
             },
-            charge_needed_kwh: energy,
+            arrival_soc: Some(arrival_soc),
+            charge_needed_kwh: kwh,
             max_charge_kw: None,
             notes: String::new(),
         };

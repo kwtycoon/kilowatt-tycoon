@@ -1,72 +1,14 @@
-//! What a driver wants from a stop, and how fast their car can charge.
-//! A driver plugs in with a target charge and a time they are willing to
+//! How long a driver stays. They plug in with a target charge and a time they are willing to
 //! spend. They leave at whichever comes first, and sooner when the outlet
 //! clearly will not deliver what its rating promised.
-use super::{Driver, VehicleType};
-use crate::{
-    connector::ConnectorStandard,
-    session::{ChargeStep, MIN_USEFUL_KW, ZERO_POWER_TOLERANCE_GAME_SECONDS},
-};
-use rand::Rng;
+use super::Driver;
+use crate::session::{ChargeStep, MIN_USEFUL_KW, ZERO_POWER_TOLERANCE_GAME_SECONDS};
 use serde::{Deserialize, Serialize};
-
-/// Nominal pack voltage. A real pack moves around this as it fills. Fast
-/// chargers here are assumed to reach 1000 V, so either car can use them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum Architecture {
-    V400,
-    V800,
-}
-
-impl Architecture {
-    /// Illustrative share of 800 V cars in classes sold with both packs.
-    const HIGH_VOLTAGE_SHARE: f32 = 0.3;
-
-    pub fn volts(self) -> f32 {
-        match self {
-            Self::V400 => 400.,
-            Self::V800 => 800.,
-        }
-    }
-
-    pub fn options(kind: VehicleType) -> &'static [Self] {
-        use VehicleType::*;
-        match kind {
-            Sedan | Crossover | Suv | Pickup => &[Self::V400, Self::V800],
-            Bus | Tractor | Firetruck | Semi | HaulTruck | Excavator | WheelLoader | Bulldozer => {
-                &[Self::V800]
-            }
-            _ => &[Self::V400],
-        }
-    }
-
-    pub fn sample(kind: VehicleType, rng: &mut impl Rng) -> Self {
-        match *Self::options(kind) {
-            [only] => only,
-            _ if rng.random::<f32>() < Self::HIGH_VOLTAGE_SHARE => Self::V800,
-            _ => Self::V400,
-        }
-    }
-
-    /// Peak DC power, from the pack and the current its inlet can carry.
-    pub(super) fn peak_kw(self, kind: VehicleType, inlet: ConnectorStandard, class: f32) -> f32 {
-        use VehicleType::*;
-        let pack = match (self, kind) {
-            (Self::V800, Crossover) => 250.,
-            (Self::V800, Sedan) => 270.,
-            (Self::V800, Suv) => 300.,
-            (Self::V800, Pickup) => 350.,
-            _ => class,
-        };
-        pack.min(self.volts() * inlet.dc_amps() / 1000.)
-    }
-}
 
 /// Carried by the driver between chargers. Absent for authored visits and
 /// hosts that set their own pace, which charge until they have their energy.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct ChargePlan {
-    pub architecture: Architecture,
     /// Time the driver will spend charging, from the first session.
     pub budget_seconds: f64,
     #[serde(default)]
@@ -90,9 +32,8 @@ const SLOW: f32 = 0.5;
 const WORTHWHILE: f32 = 0.75;
 
 impl ChargePlan {
-    pub fn new(architecture: Architecture, minutes: f32) -> Self {
+    pub fn new(minutes: f32) -> Self {
         Self {
-            architecture,
             budget_seconds: f64::from(minutes) * 60.,
             elapsed_seconds: 0.,
             slow_seconds: 0.,
@@ -136,100 +77,20 @@ impl Driver {
 mod tests {
     use super::*;
     use crate::{
-        connector::ChargerType::{AcLevel2, DcFast},
-        driver::{DriverState, VehiclePort},
+        connector::ChargerType::DcFast,
+        driver::{DriverState, VehicleType},
         session::{Delivery, Progress},
     };
-    use Architecture::*;
-    use ConnectorStandard::*;
-
-    fn peak(kind: VehicleType, inlet: ConnectorStandard, architecture: Architecture) -> f32 {
-        VehiclePort {
-            architecture: Some(architecture),
-            ..VehiclePort::new(kind, Some(inlet))
-        }
-        .max_kw(DcFast)
-    }
-
-    #[test]
-    fn voltage_and_cable_current_set_the_peak() {
-        use VehicleType::*;
-        for (kind, ccs, nacs, high) in [
-            (Sedan, 200., 200., 270.),
-            (Crossover, 200., 225., 250.),
-            (Suv, 200., 250., 300.),
-            (Pickup, 200., 250., 350.),
-        ] {
-            assert_eq!(peak(kind, Ccs1, V400), ccs, "{kind:?}");
-            assert_eq!(peak(kind, Nacs, V400), nacs, "{kind:?}");
-            assert_eq!(peak(kind, Ccs1, V800), high, "{kind:?}");
-            assert_eq!(peak(kind, Nacs, V800), high, "{kind:?}");
-        }
-        assert_eq!(peak(Compact, Ccs1, V400), 120.);
-        assert_eq!(peak(Semi, Mcs, V800), 1000.);
-        assert_eq!(peak(Semi, Ccs1, V800), 350.);
-    }
-
-    /// The onboard charger limits AC, whatever the pack voltage.
-    #[test]
-    fn every_car_stays_within_its_cable_and_keeps_its_ac_rate() {
-        use VehicleType::*;
-        for kind in [
-            Compact,
-            Sedan,
-            Suv,
-            Crossover,
-            Pickup,
-            Bus,
-            Semi,
-            Tractor,
-            Firetruck,
-            Motorcycle,
-            Scooter,
-            Speedboat,
-            CamperVan,
-            Snowmobile,
-            HaulTruck,
-            Excavator,
-            WheelLoader,
-            Bulldozer,
-        ] {
-            let plain = VehiclePort::new(kind, None);
-            for &inlet in kind.inlets() {
-                for &a in Architecture::options(kind) {
-                    let port = VehiclePort {
-                        architecture: Some(a),
-                        ..VehiclePort::new(kind, Some(inlet))
-                    };
-                    assert_eq!(port.max_kw(AcLevel2), plain.max_kw(AcLevel2));
-                    let amps = port.max_kw(DcFast) * 1000. / a.volts();
-                    assert!(amps <= inlet.dc_amps(), "{port:?}: {amps} A");
-                }
-            }
-        }
-    }
-
-    #[cfg(feature = "northstar")]
-    #[test]
-    fn the_mix_offers_only_real_options() {
-        use rand::SeedableRng;
-        let mut rng = rand_chacha::ChaCha12Rng::seed_from_u64(1);
-        let mut high = |kind| {
-            (0..10_000)
-                .filter(|_| Architecture::sample(kind, &mut rng) == V800)
-                .count()
-        };
-        assert!((2_800..3_200).contains(&high(VehicleType::Sedan)));
-        assert_eq!(high(VehicleType::Compact), 0);
-        assert_eq!(high(VehicleType::Semi), 10_000);
-    }
-
     fn driver(kwh: f32, minutes: f32) -> Driver {
         Driver {
             id: "visit".into(),
+            // Large enough to hold 150 kW for the whole visit.
+            vehicle_type: VehicleType::Pickup,
+            vehicle_name: "GMC Hummer EV".into(),
+            arrival_soc: Some(0.1),
             state: DriverState::Charging,
             charge_needed_kwh: kwh,
-            plan: Some(ChargePlan::new(V400, minutes)),
+            plan: Some(ChargePlan::new(minutes)),
             ..Default::default()
         }
     }

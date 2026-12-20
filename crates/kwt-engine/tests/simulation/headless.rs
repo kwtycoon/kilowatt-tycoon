@@ -245,13 +245,17 @@ fn realistic_demand_obeys_the_installed_hardware_seed_and_local_hour() {
                 assert_eq!(d.max_charge_kw, None);
                 let plan = s.site_mut().arrivals.plans.remove(&d.id).unwrap();
                 let minutes = (plan.budget_seconds / 60.) as f32;
-                let (energy, duration) = if layout == Layout::FirstStreet {
-                    (10.0..=50.0, 59.999..=480.001)
+                // A real battery, filled from its arrival level to 80%.
+                let battery = d.port().model.battery_kwh;
+                let target = d.arrival_soc.unwrap() + kwh / battery;
+                assert!((target - 0.8).abs() < 1e-4, "{d:?}");
+                let duration = if layout == Layout::FirstStreet {
+                    59.999..=480.001
                 } else {
-                    (20.0..=60.0, 9.999..=45.001)
+                    9.999..=45.001
                 };
                 assert!(
-                    energy.contains(&kwh) && duration.contains(&minutes),
+                    duration.contains(&minutes),
                     "{layout:?}: {kwh} in {minutes}"
                 );
                 requests.push((second, kwh, minutes));

@@ -44,15 +44,16 @@ pub(super) fn equipment() -> Vec<(BuildTool, (i32, i32))> {
 pub(super) fn first_lift(start: f32) -> DriverSchedule {
     use VehicleType::*;
     let drivers = [
-        (Suv, "Summit AWD", 3, 44., 0.),
-        (Snowmobile, "Alpenglow E28", 8, 14., 0.),
-        (Snowmobile, "Drift 137", 9, 12., 2250.),
-        (Crossover, "Nord Tour", 4, 42., 3100.),
+        (Suv, "Kia EV9", 3, 44., 0.),
+        (Snowmobile, "Taiga Nomad", 8, 14., 0.),
+        (Snowmobile, "Taiga Nomad Pro", 9, 12., 2250.),
+        (Crossover, "Hyundai Ioniq 5", 4, 42., 3100.),
     ]
     .into_iter()
     .enumerate()
     .map(|(i, (vehicle, name, pad, kwh, delay))| DriverData {
         max_charge_kw: None,
+        arrival_soc: None,
         vehicle,
         vehicle_name: name.into(),
         inlet: Some(kilowatt_tycoon::components::ConnectorStandard::Ccs1),

@@ -8,6 +8,7 @@ use rand::Rng;
 
 use crate::components::driver::{PatienceLevel, VehicleType};
 use crate::resources::site_config::DriverData;
+use kwt_engine::driver::{Model, Need};
 
 /// Base demand configuration (customers per game hour before multipliers)
 pub const DEFAULT_CUSTOMERS_PER_HOUR: f32 = 3.0;
@@ -65,8 +66,8 @@ fn inlet_demand_counts_unmatched_visits_even_without_a_compatible_bay() {
             counts.record(port, L2.accepts_port(port) || DCFC150.accepts_port(port));
         }
     }
-    assert_eq!(counts.arrivals, [10, 12, 3, 5]);
-    assert_eq!(counts.missed, [0, 0, 3, 5]);
+    assert_eq!(counts.arrivals, [10, 10, 5, 5]);
+    assert_eq!(counts.missed, [0, 0, 5, 5]);
     let saved = serde_json::to_string(&counts).unwrap();
     assert_eq!(
         serde_json::from_str::<ConnectorDemand>(&saved).unwrap(),
@@ -316,23 +317,30 @@ pub fn time_of_day_multiplier_for_archetype(
 
 pub use kwt_engine::lifecycle::generate_evcc_mac;
 
+fn procedural_visit(rng: &mut impl Rng, id_counter: u32, vehicle: VehicleType) -> DriverData {
+    let port = crate::components::VehiclePort::variant(vehicle, id_counter);
+    let need = charge_need(rng, port.model);
+    DriverData {
+        max_charge_kw: None,
+        inlet: Some(port.inlet),
+        id: format!("proc_{id_counter}"),
+        evcc_id: Some(generate_evcc_mac(rng)),
+        vehicle,
+        vehicle_name: port.model.name.into(),
+        arrival_time: 0.0, // Spawn immediately
+        target_charger: None,
+        patience: random_patience(rng),
+        arrival_soc: Some(need.arrival_soc),
+        charge_needed_kwh: need.kwh,
+        notes: String::new(),
+    }
+}
+
 /// Generate a procedural driver with randomized attributes
 pub fn generate_procedural_driver(rng: &mut impl Rng, id_counter: u32) -> DriverData {
     let vehicle = random_vehicle_type(rng);
 
-    DriverData {
-        max_charge_kw: None,
-        inlet: Some(crate::components::VehiclePort::variant(vehicle, id_counter).inlet),
-        id: format!("proc_{id_counter}"),
-        evcc_id: Some(generate_evcc_mac(rng)),
-        vehicle,
-        vehicle_name: random_vehicle_name(rng, vehicle),
-        arrival_time: 0.0, // Spawn immediately
-        target_charger: None,
-        patience: random_patience(rng),
-        charge_needed_kwh: charge_needed_for_vehicle(rng, vehicle),
-        notes: String::new(),
-    }
+    procedural_visit(rng, id_counter, vehicle)
 }
 
 /// Generate a procedural driver with site-aware traffic mix.
@@ -356,44 +364,13 @@ pub fn generate_procedural_driver_for_site(
         _ => random_vehicle_type_for_site(rng, archetype),
     };
 
-    DriverData {
-        max_charge_kw: None,
-        inlet: Some(crate::components::VehiclePort::variant(vehicle, id_counter).inlet),
-        id: format!("proc_{id_counter}"),
-        evcc_id: Some(generate_evcc_mac(rng)),
-        vehicle,
-        vehicle_name: random_vehicle_name(rng, vehicle),
-        arrival_time: 0.0, // Spawn immediately
-        target_charger: None,
-        patience: random_patience(rng),
-        charge_needed_kwh: charge_needed_for_vehicle(rng, vehicle),
-        notes: String::new(),
-    }
+    procedural_visit(rng, id_counter, vehicle)
 }
 
-/// Generate realistic charge needs based on vehicle type (2-900 kWh range)
-pub fn charge_needed_for_vehicle(rng: &mut impl Rng, vehicle: VehicleType) -> f32 {
-    match vehicle {
-        VehicleType::Snowmobile => rng.random_range(7.0..20.0),
-        VehicleType::Speedboat => rng.random_range(50.0..145.0),
-        VehicleType::CamperVan => rng.random_range(34.0..86.0),
-        // Opportunity charges between quarry runs, not full pack sizes.
-        VehicleType::HaulTruck => rng.random_range(205.0..385.0),
-        VehicleType::WheelLoader => rng.random_range(75.0..155.0),
-        VehicleType::Excavator => rng.random_range(105.0..195.0),
-        VehicleType::Bulldozer => rng.random_range(92.0..185.0),
-        VehicleType::Compact => rng.random_range(20.0..50.0), // Small battery (Bolt, Leaf)
-        VehicleType::Sedan => rng.random_range(30.0..80.0),   // Mid-size (Model 3, Ioniq 6)
-        VehicleType::Crossover => rng.random_range(40.0..100.0), // Crossover (Ioniq 5, EV6)
-        VehicleType::Suv => rng.random_range(60.0..150.0),    // Large SUV (iX, EQS SUV)
-        VehicleType::Pickup => rng.random_range(80.0..250.0), // Trucks (F-150 Lightning, Cybertruck)
-        VehicleType::Scooter => rng.random_range(2.0..6.0),   // Small battery (Vespa, NIU)
-        VehicleType::Motorcycle => rng.random_range(10.0..20.0), // Mid-size (Zero SR/F, LiveWire)
-        VehicleType::Bus => rng.random_range(200.0..500.0),   // Transit bus (BYD K9, Proterra)
-        VehicleType::Semi => rng.random_range(400.0..900.0),  // Semi truck (Tesla Semi, eCascadia)
-        VehicleType::Tractor => rng.random_range(100.0..300.0), // Farm tractor (Monarch, John Deere)
-        VehicleType::Firetruck => rng.random_range(132.0..327.0), // Electric Firetrucks (Rosenbauer RTX, E-ONE Vector)
-    }
+/// What a solo visit needs. Drivers come for fast charging when their
+/// vehicle has it, before anyone knows their bay.
+pub fn charge_need(rng: &mut impl Rng, model: &Model) -> Need {
+    model.need(model.kind.preferred_charger_type(), rng)
 }
 
 /// Randomly select a vehicle type with realistic distribution
@@ -463,102 +440,6 @@ fn random_vehicle_type_for_site(
         },
         _ => random_vehicle_type(rng),
     }
-}
-
-/// Public wrapper for fleet systems that need a random vehicle name.
-pub fn random_vehicle_name_for_type(rng: &mut impl Rng, vehicle: VehicleType) -> String {
-    random_vehicle_name(rng, vehicle)
-}
-
-fn random_vehicle_name(rng: &mut impl Rng, vehicle: VehicleType) -> String {
-    let names = match vehicle {
-        VehicleType::HaulTruck => vec!["Talon H90 haul truck", "Talon H96 haul truck"],
-        VehicleType::WheelLoader => vec!["Scoop L42 wheel loader", "Scoop L46 wheel loader"],
-        VehicleType::Excavator => vec!["Strata E38 excavator", "Strata E40 excavator"],
-        VehicleType::Bulldozer => vec!["Ridge D60 bulldozer", "Ridge D65 bulldozer"],
-        VehicleType::Snowmobile => vec!["Alpenglow E28", "Drift 137", "Lynx Pass 28"],
-        VehicleType::Speedboat => vec!["Skerry 22", "Wake 21", "Aster Runabout"],
-        VehicleType::CamperVan => vec!["Tamarack RV", "Boreal Tourer", "Horizon Camper"],
-        VehicleType::Compact => vec![
-            "Chevy Bolt",
-            "Nissan Leaf",
-            "Mini Cooper SE",
-            "Fiat 500e",
-            "Honda e",
-        ],
-        VehicleType::Sedan => vec![
-            "Tesla Model 3",
-            "BMW i4",
-            "Hyundai Ioniq 6",
-            "Polestar 2",
-            "Mercedes EQE",
-        ],
-        VehicleType::Crossover => vec![
-            "Hyundai Ioniq 5",
-            "Kia EV6",
-            "Volkswagen ID.4",
-            "Ford Mustang Mach-E",
-            "Nissan Ariya",
-        ],
-        VehicleType::Suv => vec![
-            "Tesla Model X",
-            "BMW iX",
-            "Mercedes EQS SUV",
-            "Audi e-tron",
-            "Cadillac Lyriq",
-        ],
-        VehicleType::Pickup => vec![
-            "Ford F-150 Lightning",
-            "Rivian R1T",
-            "Tesla Cybertruck",
-            "Chevy Silverado EV",
-            "GMC Hummer EV",
-        ],
-        VehicleType::Scooter => vec![
-            "Vespa Elettrica",
-            "NIU NQi GT",
-            "Gogoro Viva",
-            "Super Soco CPx",
-            "Ather 450X",
-        ],
-        VehicleType::Motorcycle => vec![
-            "Zero SR/F",
-            "Energica Ego",
-            "Harley LiveWire",
-            "Lightning Strike",
-            "Damon Hypersport",
-        ],
-        VehicleType::Bus => vec![
-            "BYD K9",
-            "Proterra ZX5",
-            "New Flyer Xcelsior",
-            "Gillig Electric",
-            "Lion Electric LionC",
-        ],
-        VehicleType::Semi => vec![
-            "Tesla Semi",
-            "Freightliner eCascadia",
-            "Volvo VNR Electric",
-            "Nikola Tre",
-            "Peterbilt 579EV",
-        ],
-        VehicleType::Tractor => vec![
-            "Monarch MK-V",
-            "John Deere SESAM",
-            "Fendt e100 Vario",
-            "Solectrac e70N",
-            "Rigitrac SKE 40",
-        ],
-        VehicleType::Firetruck => vec![
-            "Rosenbauer RTX",
-            "Pierce Volterra",
-            "E-ONE Vector",
-            "Magirus M-Case",
-        ],
-    };
-
-    let idx = (rng.random::<f32>() * names.len() as f32) as usize % names.len();
-    names[idx].to_string()
 }
 
 /// Randomly select a patience level with realistic distribution

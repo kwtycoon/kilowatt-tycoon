@@ -1,10 +1,12 @@
 //! Driver component and related types
 
 mod battery;
+mod model;
 mod plan;
 pub use battery::{BatteryReading, VehicleBattery};
+pub use model::{Architecture, Model, Need, TARGET_SOC};
+pub use plan::ChargePlan;
 pub(crate) use plan::Verdict;
-pub use plan::{Architecture, ChargePlan};
 
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -264,13 +266,11 @@ impl ConnectorDemand {
 }
 
 /// One physical car has one inlet across waiting, reroutes and departure.
-/// These acceptance limits are game balance values for our vehicle variants.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct VehiclePort {
     pub kind: VehicleType,
     pub inlet: crate::connector::ConnectorStandard,
-    /// None keeps the power of the vehicle class alone.
-    pub architecture: Option<Architecture>,
+    pub model: &'static Model,
 }
 
 impl From<VehicleType> for VehiclePort {
@@ -281,7 +281,17 @@ impl From<VehicleType> for VehiclePort {
 
 impl VehiclePort {
     pub fn new(kind: VehicleType, requested: Option<crate::connector::ConnectorStandard>) -> Self {
+        Self::of(Model::typical(kind), requested)
+    }
+
+    /// An owner can fit another inlet of the class. Without a request, keep
+    /// the one that visits had before connector variants.
+    pub fn of(
+        model: &'static Model,
+        requested: Option<crate::connector::ConnectorStandard>,
+    ) -> Self {
         use crate::connector::ConnectorStandard::*;
+        let kind = model.kind;
         let legacy = if kind.inlets().contains(&Ccs1) {
             Ccs1
         } else {
@@ -290,71 +300,28 @@ impl VehiclePort {
         let inlet = requested
             .filter(|s| kind.inlets().contains(s))
             .unwrap_or(legacy);
-        Self {
-            kind,
-            inlet,
-            architecture: None,
-        }
+        Self { kind, inlet, model }
     }
 
-    /// Roll before looking at installed cables. A lot with no NACS outlets
-    /// must still see the NACS demand it turned away.
+    /// Choose the car before looking at installed cables. A lot with no NACS
+    /// outlets must still see the NACS demand it turned away.
     pub fn variant(kind: VehicleType, serial: u32) -> Self {
         use crate::connector::ConnectorStandard::*;
-        let slot = serial.wrapping_mul(7) % 10;
-        let inlet = if kind.is_quarry() {
-            // The first shift introduces both fleets. Alternate the mix
-            // on subsequent visits so every machine comes in both trims.
-            if serial == 1 || (serial > 4 && slot < 5) {
-                Mcs
-            } else {
-                Ccs1
-            }
-        } else if kind == VehicleType::Semi && slot < 4 {
+        let model = Model::nth(kind, serial);
+        // Real machines ship with CCS. The quarry also runs an MCS fleet, at
+        // the same power. Its first shift introduces both, then they mix.
+        let inlet = if kind.is_quarry()
+            && (serial == 1 || (serial > 4 && serial.wrapping_mul(7) % 10 < 5))
+        {
             Mcs
-        } else if slot < 3 {
-            Nacs
         } else {
-            Ccs1
+            model.inlet
         };
-        Self::new(kind, Some(inlet))
+        Self::of(model, Some(inlet))
     }
 
     pub fn max_kw(self, mode: ChargerType) -> f32 {
-        use VehicleType::*;
-        if !self.kind.is_compatible_with(mode) {
-            return 0.;
-        }
-        if mode == ChargerType::AcLevel2 {
-            return match self.kind {
-                Scooter => 3.6,
-                Motorcycle | Snowmobile => 7.2,
-                Compact => 9.6,
-                _ => 11.5,
-            };
-        }
-        let capacity: f32 = match self.kind {
-            HaulTruck | Semi => 1000.,
-            Excavator => 600.,
-            WheelLoader => 500.,
-            Bulldozer => 450.,
-            Bus | Firetruck | Tractor => 350.,
-            Pickup => 300.,
-            Suv => 250.,
-            Crossover => 225.,
-            Sedan => 200.,
-            Compact => 120.,
-            Snowmobile => 40.,
-            _ => 150.,
-        };
-        let capacity = self
-            .architecture
-            .map_or(capacity, |a| a.peak_kw(self.kind, self.inlet, capacity));
-        if self.inlet == crate::connector::ConnectorStandard::Mcs {
-            capacity
-        } else {
-            capacity.min(350.)
-        }
+        self.model.max_kw(mode, self.inlet)
     }
 }
 
@@ -389,11 +356,15 @@ pub struct Driver {
     pub patience: f32,
     /// Present only when this visit started before the simulation.
     pub opening_reading: Option<BatteryReading>,
+    /// Battery level on arrival, from 0 to 1. None for a visit that only
+    /// states its energy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival_soc: Option<f32>,
     pub charge_needed_kwh: f32,
     /// The EV's requested ceiling, independent of operator and grid limits.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub max_charge_kw: Option<f32>,
-    /// The car's voltage and the time its driver will spend charging.
+    /// The time this driver will spend charging.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub plan: Option<ChargePlan>,
     /// Fraction smaller than one f32 step during real-time service.
@@ -432,6 +403,7 @@ impl Default for Driver {
             patience_level: PatienceLevel::Medium,
             patience: 75.0,
             opening_reading: None,
+            arrival_soc: None,
             charge_needed_kwh: 30.0,
             max_charge_kw: None,
             plan: None,
@@ -458,11 +430,12 @@ pub trait Outlet {
 }
 
 impl Driver {
+    pub fn model(&self) -> &'static Model {
+        Model::named(self.vehicle_type, &self.vehicle_name)
+    }
+
     pub fn port(&self) -> VehiclePort {
-        VehiclePort {
-            architecture: self.plan.map(|p| p.architecture),
-            ..VehiclePort::new(self.vehicle_type, self.inlet)
-        }
+        VehiclePort::of(self.model(), self.inlet)
     }
 
     pub fn requested_kw(&self, unit: &impl Outlet) -> f32 {

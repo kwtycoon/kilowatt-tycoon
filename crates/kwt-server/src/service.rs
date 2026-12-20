@@ -1,5 +1,6 @@
 //! Supply booked rates and authorize a local dispatch after network travel.
 use super::*;
+use kwt_engine::driver::Model;
 use kwt_engine::{
     headless::{AgreedRate, LabourPercent, StationPhase},
     technician::{RepairRequest, Technician},
@@ -33,6 +34,11 @@ fn bind_contracts(
     }
 }
 
+/// The car that serves every booking and contract.
+pub(super) fn fleet_car() -> &'static Model {
+    Model::typical(VehicleType::Sedan)
+}
+
 impl Station {
     pub(super) fn fleet(&mut self, id: String, rate: f32, kwh: f32) {
         let world = self.engine.world_mut();
@@ -43,11 +49,12 @@ impl Station {
             .drivers
             .push(DriverData {
                 max_charge_kw: None,
+                arrival_soc: None,
                 evcc_id: Some(format!("ABCD{:08X}", crc32fast::hash(id.as_bytes()))),
                 id,
                 vehicle: VehicleType::Sedan,
                 inlet: Some(ConnectorStandard::Ccs1),
-                vehicle_name: "Fleet".into(),
+                vehicle_name: fleet_car().name.into(),
                 arrival_time: 0.,
                 target_charger: None,
                 patience: PatienceLevel::High,

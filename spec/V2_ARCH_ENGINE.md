@@ -113,7 +113,7 @@ A further state, `WaitingForCharger`, covers drivers parked at a charger that is
 
 **Patience.** A driver waits 75 seconds to 20 minutes, depending on their type. Heat and cold make it shorter. Patience does not fall while a driver waits for authorization, so use the server's admission timeout there.
 
-**Charging speed.** Each car has a battery that accepts full power up to a point, then tapers to 15% when full. The calculation is exact for any step size. Cars in realistic connected traffic are also 400 V or 800 V, which caps their DC power at voltage × cable current.
+**Charging speed.** Each car has a battery that accepts full power up to a point, then tapers to 5% when full. The calculation is exact for any step size. Both come from the [vehicle table](../crates/kwt-engine/src/driver/model.rs) of real models. Each is also 400 V or 800 V, which caps its DC power at voltage × cable current.
 
 **Time budget.** Those same drivers have a target charge and a limited number of minutes, kept in a [`ChargePlan`](../crates/kwt-engine/src/driver/plan.rs). They leave at whichever comes first. They give up after two minutes on a charger delivering far below its rating, unless they will still get most of the energy they expected. Custom, scripted and host-booked visits, and solo play, have no plan. See [V2_ENGINE_FIXES.md](V2_ENGINE_FIXES.md#driver-plans-and-car-voltage).
 

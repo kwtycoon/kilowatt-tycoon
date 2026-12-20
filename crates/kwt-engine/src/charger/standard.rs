@@ -78,7 +78,7 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(dispenser.head_for(car.port()), Some(1));
-        assert_eq!(car.requested_kw(&dispenser), 200.);
+        assert_eq!(car.requested_kw(&dispenser), 233.);
         assert!(!ChargerPadType::L2.accepts_port(car.port()));
         assert!(ChargerPadType::L2Nacs.accepts_port(car.port()));
         assert!(!ChargerPadType::DCFC350.accepts_port(car.port()));
@@ -90,15 +90,16 @@ mod tests {
         assert!(ChargerPadType::L2.accepts_port(car.port()));
         assert!(!ChargerPadType::L2Nacs.accepts_port(car.port()));
         for (kind, limit) in [
-            (Semi, 1000.),
-            (HaulTruck, 1000.),
-            (WheelLoader, 500.),
-            (Excavator, 600.),
-            (Bulldozer, 450.),
+            (Semi, 180.),
+            (HaulTruck, 350.),
+            (WheelLoader, 165.),
+            (Excavator, 250.),
+            (Bulldozer, 120.),
         ] {
             let mcs = VehiclePort::new(kind, Some(Mcs));
             assert_eq!(mcs.max_kw(DcFast), limit);
-            assert_eq!(VehiclePort::from(kind).max_kw(DcFast), 350.);
+            // The machine sets its power, whichever connector it carries.
+            assert_eq!(VehiclePort::from(kind).max_kw(DcFast), limit);
             assert!(!ChargerPadType::DCFC350.accepts_port(mcs));
             assert!(!ChargerPadType::MCS1000.accepts_port(kind.into()));
         }

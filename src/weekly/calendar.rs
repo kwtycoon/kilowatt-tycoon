@@ -394,6 +394,7 @@ impl Challenge {
                 };
                 schedule.drivers.push(DriverData {
                     max_charge_kw: None,
+                    arrival_soc: None,
                     inlet: None,
                     id,
                     evcc_id: Some(format!("02{:06X}{day:02X}{number:02X}", self.seed())),
@@ -416,28 +417,29 @@ impl Challenge {
         let variation = ((self.seed() + number * 3 + day) % 7) as f32;
         let even = slot.is_multiple_of(2);
         match self.archetype {
-            Frostpeak if even => (Suv, "Summit AWD", 32. + variation),
-            Frostpeak => (Snowmobile, "Alpenglow E28", 10. + variation),
+            Frostpeak if even => (Suv, "Kia EV9", 32. + variation),
+            Frostpeak => (Snowmobile, "Taiga Nomad", 10. + variation),
             Dirtworks => match (number - 1) % 4 {
-                0 => (HaulTruck, "Talon H90 haul truck", 170. + variation * 5.),
-                1 => (WheelLoader, "Scoop L42 wheel loader", 82. + variation * 4.),
-                2 => (Excavator, "Strata E38 excavator", 105. + variation * 5.),
-                _ => (Bulldozer, "Ridge D60 bulldozer", 116. + variation * 3.),
+                0 => (HaulTruck, "Volvo A40 Electric", 170. + variation * 5.),
+                1 => (WheelLoader, "Volvo L120 Electric", 82. + variation * 4.),
+                2 => (Excavator, "Volvo EC230 Electric", 105. + variation * 5.),
+                _ => (Bulldozer, "Lumina ML6", 116. + variation * 3.),
             },
-            Marina if even => (Speedboat, "Skerry 22", 48. + variation * 2.),
-            Marina => (CamperVan, "Boreal Tourer", 36. + variation * 2.),
+            Marina if even => (Speedboat, "Arc Sport", 48. + variation * 2.),
+            Marina => (CamperVan, "Volkswagen ID. Buzz", 36. + variation * 2.),
             // Café regulars top up between errands, leaving time to unplug
             // and clear the narrow street before the next group pulls in.
-            Curbside if even => (Compact, "Nissan Leaf", 8. + variation),
+            Curbside if even => (Compact, "Hyundai Kona Electric", 8. + variation),
             Curbside => (Sedan, "Hyundai Ioniq 6", 10. + variation),
             ParkingLot if even => (Compact, "Mini Cooper SE", 14. + variation),
             ParkingLot => (Sedan, "Hyundai Ioniq 6", 18. + variation),
-            GasStation if even => (Suv, "Kia EV9", 67. + variation * 3.),
-            GasStation => (Pickup, "Ford F-150 Lightning", 82. + variation * 3.),
-            FleetDepot if even => (Bus, "Transit bus", 164. + variation * 6.),
-            FleetDepot => (Tractor, "Electric tractor", 112. + variation * 4.),
-            ScooterHub if slot % 3 == 2 => (Motorcycle, "Zero SR/F", 8. + variation),
-            ScooterHub => (Scooter, "Vespa Elettrica", 2.4 + variation * 0.5),
+            GasStation if even => (Suv, "Kia EV9", 48. + variation * 3.),
+            GasStation => (Pickup, "Ford F-150 Lightning", 68. + variation * 3.),
+            FleetDepot if even => (Bus, "New Flyer Xcelsior", 164. + variation * 6.),
+            FleetDepot => (Tractor, "Fendt e107 Vario", 46. + variation * 3.),
+            ScooterHub if slot % 3 == 2 => (Motorcycle, "Zero SR/F", 5. + variation),
+            // A scooter takes about 1 kW, so riders top up a third of the pack.
+            ScooterHub => (Scooter, "Vespa Elettrica", 1.2 + variation * 0.1),
         }
     }
 }

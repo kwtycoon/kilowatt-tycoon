@@ -34,7 +34,7 @@ impl Network {
             || def.id.len() > 36
             || def.id.contains('/')
             || def.vehicle_types != [VehicleType::Sedan]
-            || !(0.01..=100.).contains(&kwh)
+            || !(0.01..=crate::service::fleet_car().battery_kwh).contains(&kwh)
             || !(0.1..=2.).contains(&def.contracted_price_per_kwh)
             || ![
                 def.daily_payment,

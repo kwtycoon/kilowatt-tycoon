@@ -168,6 +168,7 @@ fn play(
         site.driver_schedule = DriverSchedule {
             drivers: vec![DriverData {
                 max_charge_kw: None,
+                arrival_soc: None,
                 inlet: None,
                 id: "Cable assistance".into(),
                 vehicle: VehicleType::Compact,

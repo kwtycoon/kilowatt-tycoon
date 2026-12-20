@@ -254,6 +254,9 @@ mod tests {
         let customer = world
             .spawn((
                 Driver {
+                    // A pack that takes well over 80 kW for the whole visit.
+                    vehicle_type: crate::components::VehicleType::Pickup,
+                    vehicle_name: "GMC Hummer EV".into(),
                     assigned_charger: Some(charger),
                     state: DriverState::Charging,
                     ..default()

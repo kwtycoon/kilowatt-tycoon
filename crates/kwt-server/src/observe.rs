@@ -9,6 +9,11 @@ pub struct Visit {
     pub heading: f32,
     #[serde(default)]
     pub vehicle: VehicleType,
+    /// Make and model, which sets the battery and charging power.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub model: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival_soc: Option<f32>,
     #[serde(default)]
     pub target_kwh: f32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -241,6 +246,8 @@ fn observe(
             position: pos.translation.truncate().to_array(),
             heading: motion.target_rotation,
             vehicle: d.vehicle_type,
+            model: d.model().name.into(),
+            arrival_soc: d.arrival_soc,
             target_kwh: d.charge_needed_kwh,
             max_charge_kw: d.max_charge_kw,
             inlet: d.inlet,

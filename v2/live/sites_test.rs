@@ -1061,6 +1061,7 @@ fn drive(
                         });
                         DriverData {
                             max_charge_kw: None,
+                            arrival_soc: None,
                             inlet: None,
                             id: format!("Visit-{}-{i}", test.day),
                             evcc_id: Some(format!("AC{:010}", test.day * 100 + i)),

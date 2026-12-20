@@ -36,6 +36,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             energy_kwh: 0.35,
             patience: PatienceLevel::High,
             vehicle: Default::default(),
+            model: None,
             inlet: None,
         }]
         .into(),

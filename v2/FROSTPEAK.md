@@ -7,7 +7,7 @@ At first chair, an SUV pulls in under the timber canopy while a snowmobile comes
 In a regular company, open the station picker and rent **Frostpeak Resort** for $30,000. This adds a station to your existing save. A single 800 kVA utility connection serves six road bays and four pull-through lanes on packed snow. The two queues have separate entrances and exits.
 
 - Put a transformer on the west utility pad. Install one charger by a paved bay and another by a blue-marked trail lane. The canopy roofs lift out of the way in Build and from above.
-- A trail lane accepts Level 2 or CCS1. The sled carries 28 kWh and draws up to 7.2 kW on AC or 40 kW on DC. A 50 kW cabinet covers its full DC rate. Cold weather can slow a charge further.
+- A trail lane accepts Level 2 or CCS1. The Taiga Nomad carries 23 kWh and draws up to 6.6 kW on AC or 40 kW on DC. The Nomad Pro carries 24 kWh and peaks at 60 kW on DC, a little more than a 50 kW cabinet supplies. Cold weather can slow a charge further.
 - Watch for a morning rush around 7–9 AM, top-ups at lunch and the last run around 3–5 PM. A reliable host can earn a recurring visit from Frostpeak Ski Patrol. The weekly **First chair** challenge starts with one road charger and one trail charger, with an expansion due on each of the next two days.
 
 For a quick playtest with Mallard and ten paid-for chargers, use the preview. It starts at 8 AM. Press **Start day**, then **Follow** to watch a customer. The preview runs in a temporary company with saves disabled. Returning to the normal game restores access to your company.

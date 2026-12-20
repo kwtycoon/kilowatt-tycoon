@@ -111,7 +111,10 @@ fn add_mcs(app: &mut App, kwh: f32, i: i32) -> (Entity, Entity) {
         evcc_id: "000000000009".into(),
         assigned_charger: Some(unit),
         state: DriverState::Charging,
-        vehicle_type: VehicleType::HaulTruck,
+        // Takes the full megawatt until it is 70% charged.
+        vehicle_type: VehicleType::Semi,
+        vehicle_name: "Tesla Semi".into(),
+        arrival_soc: Some(0.2),
         inlet: Some(ConnectorStandard::Mcs),
         charge_needed_kwh: kwh,
         ..default()

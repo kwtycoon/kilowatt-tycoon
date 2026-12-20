@@ -18,6 +18,7 @@ fn driver(site: u32, tick: u64) -> Arrival {
         energy_kwh: 0.5,
         patience: PatienceLevel::Low,
         vehicle: VehicleType::Sedan,
+        model: None,
         inlet: Some(ConnectorStandard::Ccs1),
     }
 }
@@ -209,4 +210,28 @@ fn mid_charge_fault_counts_the_attempt_and_preserves_the_physical_meter() {
     assert_eq!((c.successful_attempts, c.failed_attempts), (0, 1));
     assert_eq!(s.served + s.abandoned, 1);
     assert_eq!(c.fault_ticks, 180 * HZ);
+}
+
+#[test]
+fn an_arrival_is_a_known_model_with_room_for_its_energy() {
+    let plan = |model: Option<&str>, energy_kwh| {
+        let mut n = Network::new(vec![Config {
+            random_faults: false,
+            ..Config::accelerated(1, Layout::Express)
+        }])
+        .unwrap();
+        n.configure_scenario(Scenario {
+            arrivals: [Arrival {
+                model: model.map(Into::into),
+                energy_kwh,
+                ..driver(1, 2)
+            }]
+            .into(),
+            ..Default::default()
+        })
+    };
+    plan(None, 74.).unwrap();
+    plan(Some("Tesla Model S"), 90.).unwrap();
+    assert!(plan(None, 90.).unwrap_err().contains("Ioniq 6 holds 74"));
+    assert!(plan(Some("Batmobile"), 1.).unwrap_err().contains("unknown"));
 }

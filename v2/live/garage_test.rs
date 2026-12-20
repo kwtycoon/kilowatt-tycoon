@@ -999,6 +999,7 @@ fn observe(
         site.driver_schedule = DriverSchedule {
             drivers: vec![DriverData {
                 max_charge_kw: None,
+                arrival_soc: None,
                 inlet: None,
                 id: "First customer".into(),
                 vehicle: VehicleType::Compact,

@@ -36,7 +36,7 @@ This site is overwhelmingly dominated by electric scooters and motorcycles:
 | Motorcycle | 23% | 19% |
 | All others combined | 3% | 3% |
 
-Typical battery sizes are 1.5 - 3.0 kWh with charge sessions completing in minutes rather than hours. Expect extremely high turnover and constant queue pressure.
+Scooters carry about 4 kWh and take 0.65 to 1 kW, so a typical charge lasts two to three hours. Motorcycles carry 14 to 19 kWh and take 1.4 to 6.6 kW. Expect long stays and constant queue pressure.
 
 ## Recommended Chargers
 
@@ -91,7 +91,7 @@ Earn $15,000 while maintaining 85%+ rating with Driver Rest Lounge built
 
 ## Strategy Tips
 
-- **Volume is king**: Scooter batteries are tiny (1.5 - 3 kWh) so sessions finish fast. Pack as many L2 chargers as you can afford. Every empty dock is lost revenue.
+- **Volume is king**: Each scooter draws about 1 kW and stays for hours. Pack as many L2 chargers as you can afford. Every empty dock is lost revenue.
 - **Load balancing matters**: 20+ chargers pulling simultaneously can stress even the 800 kVA connection. The power dispatch system rotates full power to nearly-empty scooters and trickle-charges the rest. Watch the transformer temperature.
 - **Tropical heat**: The +15 F climate offset means transformer thermal limits are reached sooner than on other sites. Consider battery storage to buffer peak load and keep the transformer cool.
 - **Monsoon faults**: Scripted events simulate monsoon-like conditions (simultaneous ground faults, capacity reduction). IP67-rated reliability upgrades and quick remote reboots are essential.

@@ -219,7 +219,7 @@ impl Network {
                     || id.len() > 64
                     || id.contains('/')
                     || !(0.1..=2.).contains(&price)
-                    || !(0.01..=100.).contains(&kwh)
+                    || !(0.01..=crate::service::fleet_car().battery_kwh).contains(&kwh)
                 {
                     return Err("invalid booking");
                 }

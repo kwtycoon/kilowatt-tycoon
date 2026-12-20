@@ -513,8 +513,7 @@ pub fn ambient_to_customer_system(
         occupied_bays.push((bay_x, bay_y));
         let is_roaming = rng.random::<f32>() < 0.25;
         let evcc_id = crate::resources::generate_evcc_mac(&mut rng);
-        let energy =
-            crate::resources::demand::charge_needed_for_vehicle(&mut rng, ambient.vehicle_type);
+        let need = crate::resources::demand::charge_need(&mut rng, port.model);
         commands.entity(entity).try_remove::<AmbientVehicle>();
         divert_vehicle(
             &mut commands,
@@ -524,11 +523,12 @@ pub fn ambient_to_customer_system(
             Driver {
                 id: format!("ambient_{}", entity.index_u32()),
                 evcc_id,
-                vehicle_name: format!("{:?}", ambient.vehicle_type),
+                vehicle_name: port.model.name.into(),
                 vehicle_type: ambient.vehicle_type,
                 patience_level: PatienceLevel::Medium,
                 patience: PatienceLevel::Medium.initial_patience(),
-                charge_needed_kwh: energy,
+                arrival_soc: Some(need.arrival_soc),
+                charge_needed_kwh: need.kwh,
                 is_roaming,
                 inlet: Some(port.inlet),
                 ..default()
@@ -676,7 +676,8 @@ mod tests {
             .set_tile_content(4, 5, TileContent::ParkingBaySouth);
         site.grid.set_tile_content(4, 6, TileContent::Lot);
         site.grid
-            .place_charger(4, 5, ChargerPadType::DCFC50)
+            // A lead for either connector, so only its condition matters.
+            .place_charger(4, 5, ChargerPadType::DCFC150Mixed)
             .unwrap();
         let entry = site.grid.entry_pos;
         let mut sites = MultiSiteManager::default();

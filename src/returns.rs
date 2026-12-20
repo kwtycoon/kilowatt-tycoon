@@ -64,7 +64,7 @@ impl Customer {
     fn target(self) -> u32 {
         match self {
             Self::Cabs => 28,
-            Self::Couriers => 4,
+            Self::Couriers => 1,
             Self::Crew => 36,
             Self::Campers => 32,
             Self::Launches => 40,

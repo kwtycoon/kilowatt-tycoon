@@ -297,6 +297,13 @@
         "location": {
           "$ref": "#/definitions/SiteId"
         },
+        "model": {
+          "description": "A model of that class, such as \"Tesla Model Y\". Its battery limits\nthe energy. Without one, the class's most typical vehicle comes.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "patience": {
           "$ref": "#/definitions/PatienceLevel"
         },
@@ -3738,7 +3745,7 @@
     },
     "TrafficSettings": {
       "additionalProperties": false,
-      "description": "Expected arrivals per local day, relative weights from midnight to\n23:00, and inclusive bounds on requested energy and charging time.",
+      "description": "Expected arrivals per local day, relative weights from midnight to\n23:00, and inclusive bounds on requested energy and charging time. In the\nrealistic profile the energy follows from each car's battery instead.",
       "properties": {
         "ac_kwh": {
           "default": [

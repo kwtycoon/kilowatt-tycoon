@@ -39,6 +39,9 @@ pub fn session_demand(kw: f32, remaining_kwh: Option<f32>, seconds: f32) -> f32 
     kw
 }
 
+/// Share of its peak a pack gives up between the knee and full.
+pub(crate) const TAPER: f32 = 0.95;
+
 /// Linear taper above the knee. State of charge and knee are fractions.
 #[derive(Clone, Copy, Debug)]
 pub struct AcceptanceCurve {
@@ -50,7 +53,7 @@ pub struct AcceptanceCurve {
 
 impl AcceptanceCurve {
     pub fn acceptance_kw(self) -> f32 {
-        let (knee, slope) = (self.knee, 0.85 / (1. - self.knee));
+        let (knee, slope) = (self.knee, TAPER / (1. - self.knee));
         self.peak_kw * (1. - slope * (self.soc - knee).max(0.)).max(0.)
     }
 
@@ -62,7 +65,7 @@ impl AcceptanceCurve {
         if supply <= 0. || seconds <= 0. {
             return 0.;
         }
-        let (knee, slope) = (self.knee, 0.85 / (1. - self.knee));
+        let (knee, slope) = (self.knee, TAPER / (1. - self.knee));
         let cross = knee + (1. - supply / peak) / slope;
         let hours = seconds / 3600.;
         let flat = ((cross - self.soc).max(0.) * self.capacity_kwh / supply).min(hours);
