@@ -305,7 +305,7 @@ impl Style<'_> {
         ))
         .with_child(self.label(label, 13., if selected { INK } else { PAPER }));
     }
-    fn leave_button(&self, parent: &mut ChildSpawnerCommands, s: &Session, compact: bool) {
+    fn leave_button(&self, parent: &mut ChildSpawnerCommands, compact: bool, shortcut: bool) {
         let fill = Color::srgb_u8(22, 57, 63);
         parent
             .spawn((
@@ -335,8 +335,7 @@ impl Style<'_> {
                     if compact { 14. } else { 16. },
                     PAPER,
                 ));
-                if !compact && !s.wide && s.detail.is_none() && !s.breaker_close && s.tool.is_none()
-                {
+                if shortcut {
                     r.spawn(self.label("Esc", 13., MINT));
                 }
             });
@@ -1671,9 +1670,11 @@ pub(super) fn refresh(
     window: Single<&Window>,
     scale: Res<UiScale>,
     mut prior: Local<String>,
+    mut mounted: Local<Option<MountedHeader>>,
 ) {
     let Some(s) = garage.active.as_ref() else {
         prior.clear();
+        *mounted = None;
         return;
     };
     let w = s.work();
@@ -1737,19 +1738,153 @@ pub(super) fn refresh(
     let small = compact || window.height() / scale.0 < 690.;
     let width = card_width(&window, scale.0);
     let show = !s.paused && !s.incident() && !w.complete() && w.status != Status::Warning;
-    commands
-        .entity(s.ui_root)
-        .despawn_related::<Children>()
-        .with_children(|root| {
-            toolbar(root, &ui, s, compact, show, window.width() / scale.0);
-            work_card(root, &ui, s, compact, small, width);
-            if !compact {
-                actions::dock(root, &ui, s, window.width() / scale.0);
-            }
-            if show && !s.leaving() && !s.briefing && s.tool.is_none() && w.remaining <= 0. {
-                targets(root, &ui, s, compact);
-            }
+    let hints = s.can_guide() && w.remaining <= 0. && !s.travelling();
+    let body = Header::new(s, compact, show).refresh(&mut commands, &ui, &mut mounted, hints);
+    commands.entity(body).with_children(|root| {
+        toolbar(root, &ui, s, compact, show, window.width() / scale.0);
+        work_card(root, &ui, s, compact, small, width);
+        if !compact {
+            actions::dock(root, &ui, s, window.width() / scale.0);
+        }
+        if show && !s.leaving() && !s.briefing && s.tool.is_none() && w.remaining <= 0. {
+            targets(root, &ui, s, compact);
+        }
+    });
+}
+
+// A work animation can finish on the frame that receives a press. Keep
+// Leave and sound mounted while the actions and guide availability change.
+#[derive(PartialEq)]
+struct Header {
+    root: Entity,
+    compact: bool,
+    leave: bool,
+    shortcut: bool,
+    practice: bool,
+    guided: bool,
+    title: String,
+}
+
+pub(super) struct MountedHeader {
+    header: Header,
+    hints: Entity,
+    body: Entity,
+}
+
+impl Header {
+    fn new(s: &Session, compact: bool, show: bool) -> Self {
+        let w = s.work();
+        let title = if compact {
+            format!("BAY {:02}", s.number)
+        } else if w.power.task == ServiceTask::Filter {
+            format!("BAY {:02}    /    FILTER", s.number)
+        } else if w.power.task == ServiceTask::Power {
+            format!("BAY {:02}    /    RACK", s.number)
+        } else {
+            format!("BAY {:02}   /   {}", s.number, HEAD[w.quote.target])
+        };
+        let leave = show && !s.briefing && !s.leaving();
+        Self {
+            root: s.ui_root,
+            compact,
+            leave,
+            shortcut: leave
+                && !compact
+                && !s.wide
+                && s.detail.is_none()
+                && !s.breaker_close
+                && s.tool.is_none(),
+            practice: s.practice,
+            guided: s.guided,
+            title,
+        }
+    }
+
+    fn refresh(
+        self,
+        commands: &mut Commands,
+        ui: &Style,
+        mounted: &mut Option<MountedHeader>,
+        hints: bool,
+    ) -> Entity {
+        if mounted.as_ref().is_some_and(|m| m.header != self) {
+            *mounted = None;
+        }
+        let view = mounted.get_or_insert_with(|| self.mount(commands, ui));
+        commands.entity(view.hints).insert(Node {
+            display: if hints { Display::Flex } else { Display::None },
+            ..default()
         });
+        commands.entity(view.body).despawn_children();
+        view.body
+    }
+
+    fn mount(self, commands: &mut Commands, ui: &Style) -> MountedHeader {
+        let compact = self.compact;
+        commands.entity(self.root).despawn_children();
+        let row = commands
+            .spawn((
+                ChildOf(self.root),
+                Node {
+                    border_radius: BorderRadius::all(px(12.)),
+                    position_type: PositionType::Absolute,
+                    left: px(if compact { 8. } else { 16. }),
+                    top: px(14.),
+                    padding: UiRect::axes(px(if compact { 5. } else { 10. }), px(4.)),
+                    width: auto(),
+                    height: px(48.),
+                    align_items: AlignItems::Center,
+                    border: UiRect::all(px(1.)),
+                    column_gap: px(if compact { 6. } else { 11. }),
+                    ..default()
+                },
+                badge(),
+            ))
+            .with_children(|r| {
+                if self.leave {
+                    ui.leave_button(r, compact, self.shortcut);
+                } else if !compact {
+                    r.spawn(ui.icon("wrench", 20., GOLD));
+                }
+                if !compact || !self.leave {
+                    r.spawn(ui.label(if self.practice { "PRACTICE" } else { "GARAGE" }, 15., GOLD));
+                }
+                r.spawn(ui.label(&self.title, 14., PAPER));
+                crate::live::deck::speaker(r, ui.assets);
+            })
+            .id();
+        let hints = commands
+            .spawn((ChildOf(row), Node::default()))
+            .with_children(|r| {
+                ui.small(
+                    r,
+                    match (self.guided, compact) {
+                        (_, true) => "Hints",
+                        (true, false) => "Hints on   G",
+                        (false, false) => "Show hints   G",
+                    },
+                    Guidance,
+                    self.guided,
+                );
+            })
+            .id();
+        let body = commands
+            .spawn((
+                ChildOf(self.root),
+                Node {
+                    position_type: PositionType::Absolute,
+                    width: percent(100.),
+                    height: percent(100.),
+                    ..default()
+                },
+            ))
+            .id();
+        MountedHeader {
+            header: self,
+            hints,
+            body,
+        }
+    }
 }
 
 fn toolbar(
@@ -1761,56 +1896,6 @@ fn toolbar(
     view_width: f32,
 ) {
     let w = s.work();
-    let title = if compact {
-        format!("BAY {:02}", s.number)
-    } else if w.power.task == ServiceTask::Filter {
-        format!("BAY {:02}    /    FILTER", s.number)
-    } else if w.power.task == ServiceTask::Power {
-        format!("BAY {:02}    /    RACK", s.number)
-    } else {
-        format!("BAY {:02}   /   {}", s.number, HEAD[w.quote.target])
-    };
-    root.spawn((
-        Node {
-            border_radius: BorderRadius::all(px(12.)),
-            position_type: PositionType::Absolute,
-            left: px(if compact { 8. } else { 16. }),
-            top: px(14.),
-            padding: UiRect::axes(px(if compact { 5. } else { 10. }), px(4.)),
-            width: auto(),
-            height: px(48.),
-            align_items: AlignItems::Center,
-            border: UiRect::all(px(1.)),
-            column_gap: px(if compact { 6. } else { 11. }),
-            ..default()
-        },
-        badge(),
-    ))
-    .with_children(|r| {
-        let active = show && !s.briefing && !s.leaving();
-        if active {
-            ui.leave_button(r, s, compact);
-        } else if !compact {
-            r.spawn(ui.icon("wrench", 20., GOLD));
-        }
-        if !compact || !active {
-            r.spawn(ui.label(if s.practice { "PRACTICE" } else { "GARAGE" }, 15., GOLD));
-        }
-        r.spawn(ui.label(title, 14., PAPER));
-        crate::live::deck::speaker(r, ui.assets);
-        if s.can_guide() && w.remaining <= 0. && !s.travelling() {
-            ui.small(
-                r,
-                match (s.guided, compact) {
-                    (_, true) => "Hints",
-                    (true, false) => "Hints on   G",
-                    (false, false) => "Show hints   G",
-                },
-                Guidance,
-                s.guided,
-            );
-        }
-    });
     // On phones the raised guard sits just under the toolbar. The rear
     // inspection card already reports rack capacity, so leave the grip clear.
     let single_row = !s.wide && (w.location == Location::Panel || compact && s.behind());
@@ -2662,6 +2747,53 @@ fn test_meter(p: &mut ChildSpawnerCommands, ui: &Style, w: &Work) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[cfg(not(target_arch = "wasm32"))]
+    fn finishing_a_stroke_keeps_the_pressed_leave_button_until_confirmation() {
+        let mut app = App::new();
+        crate::live::register_assets(&mut app);
+        app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+            .init_asset::<Image>()
+            .init_asset::<Font>();
+        let world = app.world_mut();
+        let root = world.spawn(Node::default()).id();
+        let assets = world.resource::<AssetServer>().clone();
+        let ui = Style {
+            font: default(),
+            assets: &assets,
+        };
+        let mut mounted = None;
+        let mut redraw = |world: &mut World, leave, hints| {
+            let header = Header {
+                root,
+                compact: false,
+                leave,
+                shortcut: leave,
+                practice: true,
+                guided: false,
+                title: "BAY 04".into(),
+            };
+            header.refresh(&mut world.commands(), &ui, &mut mounted, hints);
+            world.flush();
+            world
+                .query::<(Entity, &ButtonAction)>()
+                .iter(world)
+                .filter_map(|(id, a)| (*a == Leave).then_some(id))
+                .collect::<Vec<_>>()
+        };
+        let buttons = redraw(world, true, false);
+        assert_eq!(buttons.len(), 1);
+        let button = buttons[0];
+        world.entity_mut(button).insert(Interaction::Pressed);
+        assert_eq!(redraw(world, true, true), buttons);
+        assert_eq!(
+            world.get::<Interaction>(button),
+            Some(&Interaction::Pressed)
+        );
+        assert!(redraw(world, false, false).is_empty());
+        assert!(world.get_entity(button).is_err());
+    }
 
     #[test]
     fn the_spare_label_points_to_the_right_shelf_position_on_both_screen_shapes() {
