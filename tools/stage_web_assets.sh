@@ -3,6 +3,7 @@
 # source tree, node_modules, or playtest recordings.
 set -eu
 stage=${TRUNK_STAGING_DIR:?Run this hook through Trunk}
+cp LICENSE NOTICE.md "$stage/"
 find "$stage/assets" \( -name 'asset_preview.html' -o -name '*.tiled-session' -o -name '*.tiled-project' -o -name '*.svg' -o -name '*.hash' -o -name '.DS_Store' \) -delete
 
 # Both views use the launch screen. Keep it independent of the 3D asset path.

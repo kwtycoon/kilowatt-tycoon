@@ -14,6 +14,9 @@ trap 'rm -rf "$check"' EXIT
 cd "$check"
 printf '{"name":"kwt-integration-check","private":true,"type":"module"}\n' > package.json
 npm install --offline --ignore-scripts --no-audit --no-fund --no-save "$archive"
+for file in LICENSE NOTICE.md; do
+    cmp "$checks/../../$file" "node_modules/@kwt/host/$file"
+done
 node --input-type=module <<'JS'
 import assert from 'node:assert/strict'
 // A location picker can use the contract before the simulation is loaded.
@@ -86,6 +89,7 @@ import { initSync, release_manifest } from '@kwt/host'
 const manifestUrl = new URL(import.meta.resolve('@kwt/host/manifest.json'))
 const { bindings, ...compatibility } = JSON.parse(readFileSync(manifestUrl))
 const pkg = JSON.parse(readFileSync(new URL('package.json', manifestUrl)))
+assert.equal(pkg.license, 'GPL-3.0-only')
 for (const guide of ['README.md', 'PROTOCOL_SUPPORT.md', 'EMBEDDING.md']) {
   const text = readFileSync(new URL(guide, manifestUrl), 'utf8')
   if (guide === 'EMBEDDING.md' && pkg.gitHead) {

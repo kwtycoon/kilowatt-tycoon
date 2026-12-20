@@ -6,6 +6,7 @@ resolver = "3"
 [workspace.package]
 version = "2.0.0-alpha.0"
 rust-version = "1.97.1"
+license = "GPL-3.0-only"
 
 [workspace.dependencies]
 schemars = { version = "1.2.1", features = ["chrono04"] }
@@ -19,7 +20,7 @@ version.workspace = true
 edition = "2024"
 rust-version.workspace = true
 description = "A charging network tycoon game with 2D and 3D views on desktop and WebAssembly"
-license = "MIT"
+license.workspace = true
 
 [[bin]]
 name = "kilowatt_tycoon"

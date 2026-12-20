@@ -1,6 +1,7 @@
 {
   "name": "kilowatt-tycoon-e2e",
   "private": true,
+  "license": "GPL-3.0-only",
   "scripts": {
     "test": "npx playwright test",
     "test:headed": "npx playwright test --headed",

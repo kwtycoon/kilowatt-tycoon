@@ -4,14 +4,14 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
-| [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 3 / 5 | A new contributor can build, test and launch from a clean checkout. |
+| [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 4 / 5 | A new contributor can build, test and launch from a clean checkout. |
 | [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 16 / 17 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 6 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 1 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 1 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Twenty-eight of 50 tasks have passed every check. All six milestones remain open. The count includes 49 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Twenty-nine of 50 tasks have passed every check. All six milestones remain open. The count includes 49 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -19,7 +19,7 @@ Twenty-eight of 50 tasks have passed every check. All six milestones remain open
 
 | Next decision | Evidence and action |
 | --- | --- |
-| Can we close M1? | The [root guide](../README.md) covers players and integrators. The Linux and macOS builds passed. Complete the contributor walkthrough and licensing review. |
+| Can we close M1? | The [root guide](../README.md) covers players and integrators. The Linux and macOS builds passed. [First-party licensing](#repo-004-resolve-first-party-licensing) is settled. Complete the [contributor walkthrough](#doc-001-verify-the-clean-checkout). |
 | Can another application run the game? | [Rust embedding examples](../tools/network/README.md#embed-the-simulation-in-rust) run independently. [The installed example](CONNECTED_PLAY.md#try-the-installed-host) served the regular game to two tabs. The [handoff and recovery checks](#net-003-verify-two-tab-control-and-recovery) passed. The [local workerd test](#sdk-005-verify-the-installed-host-in-workerd) restored both adapters mid-charge. The [SDK catalog](EMBEDDING.md#campaign-locations-and-installed-layouts) exposes all eight properties and the layouts each can host. [Verify all five Rust examples](#srv-002-exercise-external-rust-consumers) against the candidate tag. |
 | Can an external system operate the network? | The installed host passed [independent tests](../tools/network/interop/README.md#m2-trace) with EVerest for OCPP 1.6J and 2.0.1 and ocpi-kit for OCPI 2.3.0. Repeat the [interoperability gate](#protocol-interoperability-gate) for the candidate. |
 | Is the shared HUD ready? | Both connected roles opened all six Manage entries. [Compare solo and connected play](#hud-001-verify-the-shared-game-hud), verify the effects of each setting and test feedback during recovery. The [visual comparison](#3d-002-verify-rendering-and-interaction) remains open. |
@@ -62,7 +62,7 @@ Copy these lines under a task as needed. Keep large logs and captures in linked 
 - **Game.** The root Bevy game and [live 3D view](../v2/live/mod.rs) are the production path. Reuse the regular HUD for solo, controller and observer play. Launch in 3D by default. Retain explicit 2D launch and F6 switching in the same company.
 - **Rust.** `kwt-engine` owns station rules. `kwt-server` coordinates stations. [`kwt-company`](../crates/kwt-company/src/company.rs) owns finances, progression, player commands and gameplay snapshots. Station observations alone cannot populate the game. Keep rendering and input in the game.
 - **Embedding.** Ship Rust dependencies by Git tag and a downloadable private `@kwt/host` package. Keep `kwt-ocpp` and `kwt-ocpi` independent. The host owns credentials, transport, authorization, scheduling and persistence. One Company clock advances the network. Each `?network` tab renders confirmed state and sends player intents through the embedding page.
-- **Support.** Require core operations in connected play. Test the full solo game on desktop and web. Keep the existing native in-process demo. Use `GPL-3.0-only` for first-party code once provenance is verified.
+- **Support.** Require core operations in connected play. Test the full solo game on desktop and web. Keep the existing native in-process demo. Relion Inc. releases its original work under [`GPL-3.0-only`](../README.md#license). Keep the [third-party notices](../NOTICE.md) with the packages.
 
 ## Protocol interoperability gate
 
@@ -105,10 +105,12 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### REPO-004 Resolve first-party licensing
 
-- [ ] **Open** · Unassigned
-  - [ ] Review provenance and redistribution rights for first-party code, art and audio. Record exceptions and preserve vendor and third-party notices.
-  - [ ] Reconcile the MIT declarations in the root and crate manifests with the [GPLv3 license](../LICENSE) and [README](../README.md#license). Verify first-party `GPL-3.0-only` metadata and package notices before distribution.
-  - Release blocker — The root and five workspace crate manifests still declare `MIT`. The repository [license](../LICENSE) and [README](../README.md#license) say GPLv3. Resolve provenance and [music exceptions](../assets/sounds/README.md) before changing package metadata.
+- [x] **Done** · Codex · `v2` · 2026-12-20
+  - [x] Review provenance and redistribution rights for first-party code, art and audio. Record [exceptions](../assets/sounds/README.md#reuse) and preserve [vendor and third-party notices](../NOTICE.md).
+  - [x] Reconcile the MIT declarations in the root and crate manifests with the [GPLv3 license](../LICENSE) and [README](../README.md#license). Verify first-party `GPL-3.0-only` metadata and package notices before distribution.
+  - Decision — Relion Inc. confirmed `GPL-3.0-only` for its original game, five crates, tools, host, artwork and locally synthesized audio. `aae6a2e` records the original MIT grant and `60e7375` selected GPL version 3 only.
+  - Music — The maintainer opted to keep all 19 tracks. The [score inventory](../assets/sounds/README.md#how-the-music-was-made) identifies the four local loops and the 15 Eleven Music recordings excluded from Relion's GPL grant.
+  - Evidence — `9eb21f2` plus REPO-004 · `cargo metadata --locked --no-deps` reported GPL-3.0-only for all six packages. `sh tools/network/test-package.sh` verified the installed host's license and both notices. Web staging preserved all 19 recordings byte for byte. [Web packaging](../tools/package_game.sh) checks the GPL text, notices and asset credits before archiving.
 
 ### DOC-001 Verify the clean checkout
 

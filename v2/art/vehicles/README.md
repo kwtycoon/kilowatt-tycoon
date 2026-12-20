@@ -12,7 +12,7 @@ The [Motorcycles collection](https://vinish.dev/free-3d-models/motorcycles) is a
 - [Street Motorcycle](https://models.vinish.dev/motorcycles/street-motorcycle.glb)
 - [Scooter](https://models.vinish.dev/motorcycles/scooter.glb)
 
-Kilowatt Tycoon distributes the GLBs unchanged. At runtime [vehicle.rs](../../bevy/vehicle.rs) reorients and scales each car and changes the paint, glass and lamp materials. The live version omits the mirrored fuel filler outlines and partitions the original driver’s door, window, mirror and interior trim into a separate moving assembly. [traffic.rs](../../live/traffic.rs) animates steering and wheel rotation using the model pivots.
+The source tree and full-quality builds use the original GLBs. The compact web build reduces texture sizes and removes unused texture maps and tangents while preserving the vehicle geometry. At runtime [vehicle.rs](../../bevy/vehicle.rs) reorients and scales each car and changes the paint, glass and lamp materials. The live version omits the mirrored fuel filler outlines and partitions the original driver’s door, window, mirror and interior trim into a separate moving assembly. [traffic.rs](../../live/traffic.rs) animates steering and wheel rotation using the model pivots.
 
 [Bikes](../../live/traffic/bikes.rs) preserves the fork and swingarm transforms, rotates each side stand at its original hinge, fits lights and applies fleet paint for contracted deliveries. Rider anchors are measured on the imported seats, grips, pegs and floorboard. [Access](../../live/traffic/access.rs) locates the hinged charge covers and inlets on all six models.
 

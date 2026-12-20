@@ -3,7 +3,7 @@ name = "kwt-company"
 version.workspace = true
 edition = "2024"
 rust-version.workspace = true
-license = "MIT"
+license.workspace = true
 publish = false
 
 [features]

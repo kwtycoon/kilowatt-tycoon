@@ -8,6 +8,10 @@ For v2 work, start with the [v2 release tracker](spec/V2_RELEASE_PLAN.md). Contr
 
 Follow the [setup guide](README.md#quick-start) and choose a [short test loop](spec/ARCHITECTURE.md#small-verification-loops). The [architecture guide](spec/ARCHITECTURE.md) maps the simulation, company, UI and renderer to their owners. For an integration, start with the [embedding examples](spec/EMBEDDING.md).
 
+## Licensing contributions
+
+Submit original work under [GPL-3.0-only](LICENSE) and identify any third-party material and its license. Contributors keep their copyright. Before including a contribution in a [separately licensed release](README.md#license), Relion Inc. must have permission for those terms from the rights holder. Record that permission with the contribution. A pull request alone does not grant it.
+
 ## Changing a public API
 
 Add a test for the behavior you change and update the guide that callers use. Use a Rust enum for a closed set of choices and a tagged variant for a choice with a payload. Give callers named values such as `Layout.Express` and `OcppVersion.V201`. Keep site IDs, URLs and messages as data.

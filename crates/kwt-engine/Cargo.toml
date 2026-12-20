@@ -3,7 +3,7 @@ name = "kwt-engine"
 version.workspace = true
 edition = "2024"
 rust-version.workspace = true
-license = "MIT"
+license.workspace = true
 publish = false
 
 # The game opts into Northstar debug drawing separately.

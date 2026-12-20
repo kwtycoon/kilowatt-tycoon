@@ -127,6 +127,8 @@ The [Cargo shortcuts](.cargo/config.toml) cover local iteration. `npm run game:b
 
 ## License
 
-[GNU General Public License v3](LICENSE) · [Music terms and credits](assets/sounds/README.md) · [Audio tools](tools/audio/README.md)
+Copyright © 2026 Relion Inc. Relion licenses its original game code, workspace crates, tools, host, artwork and locally synthesized audio under the [GNU General Public License version 3 only](LICENSE) (`GPL-3.0-only`).
 
-No audio service account or API key is required to build or play.
+Relion Inc. may also offer work it owns or has permission to relicense under separate terms, including proprietary terms. Existing GPL grants remain in effect under their terms.
+
+The [15 Eleven Music recordings](assets/sounds/README.md#reuse) and [third-party materials](NOTICE.md) are outside this grant. Their own terms apply. No audio service account or API key is required to build or play.

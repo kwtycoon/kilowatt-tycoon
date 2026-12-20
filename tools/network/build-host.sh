@@ -29,6 +29,7 @@ cat > "$package/package.json" <<'JSON'
 {
   "name": "@kwt/host",
   "private": true,
+  "license": "GPL-3.0-only",
   "version": "0.0.0",
   "type": "module",
   "main": "./index.mjs",
@@ -46,6 +47,7 @@ cat > "$package/package.json" <<'JSON'
 JSON
 printf 'declare const module: WebAssembly.Module;\nexport default module;\n' > "$package/module.d.ts"
 cp tools/network/sdk/*.mjs tools/network/sdk/sdk.d.mts "$package/"
+cp LICENSE NOTICE.md "$package/"
 cp "$package/index.mjs" "$package/index.d.mts"
 mkdir "$package/examples"
 cp examples/connected/node.mjs examples/connected/node.d.mts \

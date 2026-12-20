@@ -32,7 +32,7 @@ try {
   await mkdir(game)
   // The ordinary optimized 3D assets, local feeds and F6 art are sufficient.
   // No marketing, CDN-backed analysis, duplicate gzip files or HD copies.
-  for (const path of [...runtime, ...files.filter(name => name === 'snippets'), 'v2', 'assets']) {
+  for (const path of [...runtime, ...files.filter(name => name === 'snippets'), 'LICENSE', 'NOTICE.md', 'v2', 'assets']) {
     await copy(path, file => {
       if (!plain(file)) return false
       if (path !== 'assets') return true
