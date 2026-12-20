@@ -134,6 +134,19 @@ function checkDrake(g, binary, head, plumes) {
   }
   const webCount = plumes.reduce((count, p) => count + g.accessors[p.indices].count / 3, 0)
   assert(webCount > 200000, 'missing close-up feather geometry')
+  // Head and Plumes share a pivot. Check the actual silhouette across the
+  // crown, since a dense layer of flat feathers can pass the triangle test.
+  const crown = parts => parts.find(p => g.materials[p.material].name === 'Midnight blue crown')
+  const cap = g.accessors[crown(head).attributes.POSITION].max[1]
+  const feathers = crown(plumes)
+  assert(feathers, 'missing close-up crown feathers')
+  const tips = array(g, binary, feathers.attributes.POSITION, 'VEC3')
+  const lifted = new Set()
+  for (let i = 0; i < tips.length; i += 3) {
+    if (tips[i+1] <= cap + 0.010) continue
+    lifted.add(tips[i] < -0.03 ? 'left' : tips[i] > 0.03 ? 'right' : 'centre')
+  }
+  assert.equal(lifted.size, 3, 'expected raised feathers across both sides and centre of crown')
   for (const p of plumes) {
     const mat = g.materials[p.material]
     const tex = mat.pbrMetallicRoughness?.baseColorTexture

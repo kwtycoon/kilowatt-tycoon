@@ -123,16 +123,25 @@ fn ant_finish(name: &str, surface: &mut StandardMaterial) {
 }
 
 fn drake_finish(name: &str, surface: &mut StandardMaterial) {
+    // The WebGL forward shader clips the unlit side of anisotropic feathers
+    // and wool to black. Keep the maps and use isotropic highlights there.
+    let sheen = |strength| {
+        if cfg!(target_arch = "wasm32") {
+            0.
+        } else {
+            strength
+        }
+    };
     match name {
         "Midnight blue crown" | "Bottle green plumage" | "Iridescent drake barbs" => {
             surface.reflectance = 0.235;
             surface.specular_tint = Color::srgb(0.60, 0.93, 0.84);
-            surface.anisotropy_strength = 0.58;
+            surface.anisotropy_strength = sheen(0.58);
             surface.anisotropy_rotation = std::f32::consts::FRAC_PI_2;
         }
         "Soft cheek down" | "Chestnut mantle" | "Ivory neck ring" => {
             surface.reflectance = 0.24;
-            surface.anisotropy_strength = 0.29;
+            surface.anisotropy_strength = sheen(0.29);
             surface.anisotropy_rotation = std::f32::consts::FRAC_PI_2;
         }
         "Ochre keratin"
@@ -144,7 +153,7 @@ fn drake_finish(name: &str, surface: &mut StandardMaterial) {
             surface.reflectance = 0.32;
         }
         "Aubergine worsted" | "Plum grosgrain" => {
-            surface.anisotropy_strength = 0.27;
+            surface.anisotropy_strength = sheen(0.27);
             surface.reflectance = 0.37;
         }
         "Espresso nappa" | "Burnished calfskin" | "Chestnut bridle leather" => {

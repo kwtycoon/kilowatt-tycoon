@@ -121,22 +121,22 @@ def palette():
     global pine, spruce, jade, collar, bib, beak, amber, ink, rim, glass, brass
     global patina, horn, iris, pupil, down, gleam, suede, naris
     global suit, facing, chalk, seam, shirt, silk, oxblood, gloves, calf, sole, hide, piping, cup
-    pine = material('Midnight blue crown', '0B3040', .65, 'feathers', .015)
-    spruce = material('Bottle green plumage', '104937', .60, 'feathers', .022)
-    jade = material('Iridescent drake barbs', '135744', .60, 'feathers', .034)
-    down = material('Soft cheek down', '175643', .64, 'feathers', .025)
+    pine = material('Midnight blue crown', '152E34', .74, 'feathers', .015)
+    spruce = material('Bottle green plumage', '184034', .70, 'feathers', .022)
+    jade = material('Iridescent drake barbs', '2D5843', .68, 'feathers', .034)
+    down = material('Soft cheek down', '7D877A', .80, 'feathers', .025)
     collar = material('Ivory neck ring', 'DEDAC7', .66, 'feathers')
     bib = material('Chestnut mantle', '533332', .59, 'feathers')
-    beak = material('Ochre keratin', 'D4A429', .69, 'keratin')
-    amber = material('Warm lower mandible', 'A0753D', .69, 'keratin')
-    patina = material('Olive freckles', '78623D', .72, 'keratin')
-    horn = material('Pale worn horn', 'D4AE5E', .63, 'keratin')
+    beak = material('Ochre keratin', 'BE8D2B', .73, 'keratin')
+    amber = material('Warm lower mandible', '754628', .79, 'keratin')
+    patina = material('Olive freckles', '5E4828', .77, 'keratin')
+    horn = material('Pale worn horn', 'DBC08D', .68, 'keratin')
     ink = material('Orbital margin', '211C1B', .47, 'plain')
     naris = material('Narial lining', '160E08', .94, 'plain')
-    rim = material('Espresso acetate', '251D1B', .22, 'plastic')
-    glass = material('Smoky polarised glass', '18232A', .117, 'plain', .24)
+    rim = material('Espresso acetate', '38251D', .36, 'plastic')
+    glass = material('Smoky polarised glass', '18232A', .117, 'plain', .04)
     glass.surface_render_method = 'BLENDED'
-    glass.node_tree.nodes.get('Principled BSDF').inputs['Alpha'].default_value = .399
+    glass.node_tree.nodes.get('Principled BSDF').inputs['Alpha'].default_value = .226
     iris = hazel()
     pupil = material('Corneal reflections', '0B0809', .085, 'plain')
     gleam = material('Corneal catchlight', 'E0E4D7', .075, 'plain')
@@ -269,6 +269,128 @@ def vane(batch, rng, p, d, w, n, length, width, lift, ruff):
             faces.append((i,i+1,i+2))
 
 
+# Direction and lift of the short overlapping facial tracts.
+FEATHER_LIFT = .92
+
+
+def bell(x):
+    return math.exp(-x*x)
+
+
+def dome(p):
+    # Leave room for the free ends of the crown inside the height limit.
+    h = min(1.,max(0.,(p.z-1.732)/.068))
+    p.z -= .012*h*h*(3.-2.*h)
+    return p
+
+
+def comb(p, a, z, u, v, angle, length, lift):
+    # Neighbouring feathers lift and part together.
+    cheek = bell((abs(a)-1.36)/.81)*bell((z-1.603)/.058)
+    high = bell((z-1.76)/.05)
+    curl = .65*sin(18*a+z*203+1.36*sin(a*5+z*71))+.35*sin(33*a-z*361)
+    wake = FEATHER_LIFT*(1.13*cheek+.97*high+.21)
+    angle += .44*curl*wake
+    # The part runs from forehead to nape, so the tip direction
+    # remains continuous across the pole of the head.
+    d = u*cos(angle)+v*sin(angle)
+    if z > 1.73:
+        wind = Vector((-.38+.16*curl,1.,.14))
+        flow = u*wind.dot(u)+v*wind.dot(v)
+        sweep = min(1.,(z-1.73)/.062)
+        d = d.lerp(flow.normalized(),sweep*sweep).normalized()
+        wave = sin(263*p.x+87*p.y+2.*sin(p.y*54-p.x*42))*.5+.5
+        tuft = bell((z-1.789)/.037)*(.27+.73*wave)
+        d = (d+u.cross(v)*tuft*.43).normalized()
+        lift += FEATHER_LIFT*tuft*(.0032+.0021*curl)
+        length += FEATHER_LIFT*tuft*.010
+    return d,length*(1.+.45*wake),lift*(1.+wake*(.96+.96*curl))
+
+
+def coverts(batches):
+    """Grouped low fans of split vanes. All fine detail fades with Plumes."""
+    rng = Random(71372)
+
+    def fan(a,z,slope,length,lift,count,grey=0,spread=.0034):
+        p,u,v,n = head_frame(a,z)
+        flow = (u*(1 if a>0 else -1)+v*slope).normalized()
+        across = n.cross(flow)
+        base = rng.choice((pine,spruce,spruce,jade))
+        for j in range(count):
+            delta = (j+.5)/count-.5
+            q = p+across*(delta*2*spread)+flow*rng.uniform(-.002,.002)
+            q += n*rng.uniform(-.0006,.00075)
+            d = (flow+across*(delta*.31+rng.uniform(-.08,.08))).normalized()
+            colour = down if rng.random()<grey else base
+            width = rng.uniform(.00064,.00157)*(1.-.55*abs(delta))
+            size = length*(.7+.35*FEATHER_LIFT)*rng.uniform(.75,1.16)
+            tip = lift*(.26+.80*FEATHER_LIFT)*(1.-.56*abs(delta))*rng.uniform(.85,1.20)
+            vane(batches[colour],rng,q,d,n.cross(d),n,size,width,tip,.93)
+
+    for side in (-1,1):
+        # The outer brow sweeps past the hinge, with a break on the
+        # coffee side. Keep the ends clear of the moving eyelids.
+        for _ in range(27):
+            a=side*rng.uniform(.51,1.13)
+            h=brow(a)+rng.uniform(.002,.010)+.002*sin(17*a)
+            if side<0 and .864<abs(a)<.904:
+                continue
+            fan(a,h,.13+.16*cos(8*a),.023,.011,4,.16,.0025)
+
+        # Longer, swept cheek tips and patches of winter down.
+        for _ in range(68):
+            a=side*rng.uniform(.57,2.33)
+            z=rng.uniform(1.55,1.666)
+            flank=bell((abs(a)-1.45)/.80)*bell((z-1.616)/.051)
+            ruffle=sin(22*a+173*z+sin(5*a+47*z))
+            stripe=bell((z-1.651+.031*(abs(a)-.78)-.004*sin(a*7))/.012)
+            salt=.014+.54*stripe*bell((abs(a)-1.22)/.56)
+            fan(a,z,-.55+.39*ruffle,.019+.019*flank,
+                .004+(.011+.004*ruffle)*flank,3,salt)
+
+        # Follow the beak down into the throat. Short feathers soften the
+        # otherwise straight cut where the bill meets the face.
+        for _ in range(18):
+            z=rng.uniform(1.577,1.639)
+            a=side*rng.uniform(.48,.70)
+            fan(a,z,-1.05+.27*sin(z*200),.015,.0065,3,.19,.0018)
+
+    crown(batches)
+
+
+def crown(batches):
+    """Stacked, swept groups with free ends at staggered heights."""
+    rng=Random(27136)
+    for _ in range(86):
+        a=rng.uniform(-3.14,3.14)
+        h=rng.uniform(1.739,1.799)
+        p,u,v,n=head_frame(a,h)
+        p=dome(p)
+        side=1 if a>0 else -1
+        wind=Vector((-.48+side*.27+.24*sin(12*a),1.,.74))
+        flow=(wind-n*wind.dot(n)).normalized()
+        across=n.cross(flow)
+        fall=bell((h-1.78)/.038)
+        amount=(.74+.26*sin(11*a+h*178))*(.66+.34*fall)
+        layer=rng.choice((pine,pine,pine,spruce))
+        length=(.023+.023*fall)*rng.uniform(.81,1.09)
+        bank=rng.uniform(.32,.91)*amount
+        for i in range(7):
+            sway=(i-3.)/3.
+            group=1.-.41*abs(sway)
+            root=p+across*(.0062*sway)+flow*rng.uniform(-.004,.004)
+            root-=n*rng.uniform(.0004,.0023)
+            d=(flow+n*bank*group+across*(sway*.22+rng.uniform(-.09,.09))).normalized()
+            scale=length*(.82+.18*group)*rng.uniform(.79,1.16)
+            # Separate each tier, keeping space for the loose barbs.
+            reach=1.806+.006*amount-root.z
+            if d.z*scale*.716>reach:
+                scale=reach/(d.z*.716)
+            tone=jade if rng.random()<.064 else layer
+            vane(batches[tone],rng,root,d,n.cross(d).normalized(),n,scale,
+                   rng.uniform(.0013,.0029)*group,rng.uniform(.0023,.0049),.87)
+
+
 def plumage(pivot):
     rng = Random(231)
     def boundary(a):
@@ -282,7 +404,7 @@ def plumage(pivot):
             z = lo+(hi-lo)*i/cuts
             def vertex(a):
                 dz = (boundary(a)-1.483)*min(1,max(0.,(1.54-z)*38))
-                return skull(a,z+dz)
+                return dome(skull(a,z+dz))
             rings.append([vertex(-pi+tau*k/segments) for k in range(segments)])
         surface('Contour plumage',rings,color)
 
@@ -311,8 +433,6 @@ def plumage(pivot):
             slope=high*(1.03*cos(a)-.05) - (1.-high)*(.91+.07*cos(a))
             slope+=.12*sin(a*5+h*56) - .14*ruff - .43*ridge
             angle=math.atan2(slope, long)+rng.uniform(-.12,.12)
-            d = u*cos(angle)+v*sin(angle)
-            w = n.cross(d)
             ring = h-boundary(a)
             if ring<.002:
                 color=bib
@@ -332,11 +452,16 @@ def plumage(pivot):
             length=rng.uniform(.011,.021)*size*(1.-.22*forehead)
             width=rng.uniform(.00176,.00317)*(1.-.32*forehead)
             lift=rng.uniform(.00086,.00206)*size+.00140*ruff+.00072*ridge
+            if h>1.51:
+                p=dome(p)
+                d,length,lift=comb(p,a,h,u,v,angle,length,lift)
+            else:
+                d=u*cos(angle)+v*sin(angle)
+            w=n.cross(d)
             vane(batches[color],rng,p,d,w,n,length,width,lift,ruff)
         z+=step
-    # Individual loose-edged coverts. Longer ones break the nape silhouette
-    # where the dark green drake hood crosses the pale band at the neck.
-    for j in range(2380):
+    # Short loose tips along the boundary of the ivory neck ring.
+    for j in range(1060):
         a=rng.uniform(-pi,pi)
         if j<670:
             if abs(a)>2.72:
@@ -344,35 +469,16 @@ def plumage(pivot):
             z=boundary(a)+rng.uniform(.002,.015)
             color=collar
             length=rng.uniform(.0056,.0155)
-        elif j<1060:
+        else:
             z=boundary(a)+rng.uniform(.018,.027)
             color=rng.choice((spruce,pine,jade,spruce))
             length=rng.uniform(.005,.013)
-        elif j<1660:
-            a=math.copysign(rng.uniform(1.08,pi),a)
-            z=rng.uniform(1.532,1.657)
-            color=rng.choice((spruce,pine,jade,spruce))
-            length=rng.uniform(.012,.026)
-        elif j<1940:
-            a=math.copysign(rng.uniform(1.41,pi),a)
-            z=rng.uniform(1.748,1.796)
-            color=rng.choice((pine,pine,spruce))
-            length=rng.uniform(.007,.018)
-        else:
-            z=rng.uniform(1.745,1.7995)
-            color=rng.choice((pine,pine,pine,spruce))
-            length=rng.uniform(.0055,.014)
         p,u,v,n=head_frame(a,z)
-        theta=(.61 if z>1.53 else .28)*sin(a)+rng.uniform(-.25,.25)
-        if z>1.74:
-            theta=math.atan2(sin(a),-cos(a))+rng.uniform(-.17,.17)
+        theta=.28*sin(a)+rng.uniform(-.25,.25)
         d=u*sin(theta)-v*cos(theta)
         w=n.cross(d)
         width=rng.uniform(.00050,.00182)
         lift=rng.uniform(.0023,.0064)
-        if z>1.74:
-            width*=.54
-            lift*=.76
         verts,faces,uv=batches[color]
         lane=(rng.randrange(8)+.5)*.008
         row=rng.randrange(4)*.016+.001
@@ -387,6 +493,7 @@ def plumage(pivot):
                        (lane+.00083*k+.00057,row+.0058),(lane+.00139*k,row+.014)))
             faces.extend(((i,i+1,i+2),(i+1,i+3,i+2)))
     gape_fringe(batches,rng)
+    coverts(batches)
     # The silhouette, white collar and underlying coat belong to Head.
     # Parent the individual webs separately to hide subpixel geometry
     # from the wide station camera without cutting holes in the drake.
@@ -424,8 +531,16 @@ def gape_fringe(batches,rng):
                 a=side*(left+.022*j+rng.uniform(-.029,.013))
                 p,u,v,n=head_frame(a,h+rng.uniform(-.0008,.0008))
                 d=(side*u-v*rng.uniform(.26,.95)).normalized()
-                w=n.cross(d)
                 p+=n*(.0013+corner*.0015)
+                # The innermost pinfeathers point across the seam. Their
+                # roots trace the actual bill intersection on either side.
+                if j==0:
+                    ripple=.5+.5*sin(h*613+side+1.45*sin(h*279))
+                    d=(-side*u*(.32+.44*ripple)-v).normalized()
+                    p+=n*(.0028+.0017*ripple)+side*.0012*u
+                elif j==1:
+                    p+=n*.0022
+                w=n.cross(d)
                 color=rng.choice((pine,spruce,spruce,down))
                 vane(batches[color],rng,p,d,w,n,rng.uniform(.0051,.0106),
                      rng.uniform(.00059,.00195),rng.uniform(.0009,.00198),.61)
@@ -596,7 +711,28 @@ def keratin():
         mesh('Bill freckles',verts,faces,m)
 
 
+def wear_rim(objects):
+    # Shared displacement along the jaw keeps the nail and seam closed.
+    for obj in objects:
+        for v in obj.data.vertices:
+            x,y,_ = v.co
+            y=-y
+            span=sample(BILL,y)[0]
+            rim=bell((abs(x)-span)/.009)
+            # A slight lift at one corner, echoed by the lower jaw.
+            lift=(.0028 if x<0 else -.001)*bell((y-.155)/.034)
+            v.co.z += lift*bell((abs(x)-span)/.016)
+            if y<.176:
+                continue
+            nick=bell((y-(.272 if x<0 else .306))/.009)
+            weather=sin(262*y+.7)*.00036+sin(400*y)*.00015-.0016*nick
+            v.co.x += (1 if x>0 else -1)*rim*weather
+            v.co.z += rim*(.0007*sin(146*y+38*x)+.00048*nick)
+        obj.data.update()
+
+
 def bill():
+    start=set(bpy.context.scene.objects)
     top, bite, lower=[],[],[]
     stations=[]
     for a,b in zip(BILL,BILL[1:]):
@@ -637,6 +773,12 @@ def bill():
             seamline('Lamella',[(sign*w*.964,-y,z-.002),(sign*w*.95,-y-.0014,z-.004)],
                      .00029,beak)
     keratin()
+    wear_rim(set(bpy.context.scene.objects)-start)
+
+
+def upper_lid(s):
+    # Use the same opening for the fixed rim and both blink morphs.
+    return .00835 if s<0 else .00988
 
 
 def eye(s):
@@ -646,7 +788,7 @@ def eye(s):
     pill('Orbital globe',p,eye_radius,ink,n=32)
     # The orbits sit on the sides of the skull. Aim the irises a little
     # forwards, with the corneal cap following the curvature of the eye.
-    aim=Vector((s*.473,-.881,.012)).normalized()
+    aim=Vector((s*.379,-.881,.018)).normalized()
     h=Vector((-aim.y,aim.x,0.)).normalized()
     up=aim.cross(h)
     for name,m,r,offset in (('Hazel iris',iris,.0117,.00023),
@@ -665,10 +807,13 @@ def eye(s):
         if m==iris:
             lay(obj,[(.5+.46*(q-p).dot(h)/r,.5+.46*(q-p).dot(up)/r)
                      for q in vertices],'Complexion')
-    pill('Wet eye',p+(aim-h*.26+up*.34).normalized()*.01536,.00117,gleam,n=10)
+    # The small secondary glint stays visible as the upper lid lowers.
+    for x,z,r in ((-.21,.21,.00117),(-.36,.18,.00047)):
+        at=p+(aim+h*x+up*z).normalized()*.01556
+        pill('Wet eye',at,r,gleam,n=10)
     def lid(t,scale,lift):
         side=cos(t)*.01535
-        z=sin(t)*(.0093 if sin(t)>0 and s<0 else .0116)+.12*s*side
+        z=sin(t)*(upper_lid(s) if sin(t)>0 else .0116)+.12*s*side
         depth=math.sqrt(max(.000009,eye_radius**2-side**2-z**2))
         return p+(u*side+v*z)*scale+n*(depth+lift)
     eyelid=[[lid(tau*i/40,k,d) for i in range(40)] for k,d in
@@ -714,7 +859,7 @@ def eyelids(eyes,pose,pivot):
                     x=.01535*sin(a)
                     span=cos(a)
                     slope=side*.12*x
-                    boundary=((.0093 if side<0 else .0116) if upper else -.0116)
+                    boundary=upper_lid(side) if upper else -.0116
                     start=boundary*span+slope
                     contact=span*.00152+slope
                     margin=start+(contact-start)*at
@@ -761,6 +906,7 @@ def eyelids(eyes,pose,pivot):
 
 
 def shades():
+    before=set(bpy.context.scene.objects)
     def face(x,z):
         return -.187+2.58*x*x+328*x**4+.08*(z-1.691)
     for s in (-1,1):
@@ -802,6 +948,16 @@ def shades():
         pill('Nose pad',(s*.020,-.170,1.671),(.005,.008,.009),rim)
     tube('Saddle bridge',[(-.024,-.185,1.693),(-.012,-.190,1.698),
          (0,-.191,1.699),(.012,-.190,1.698),(.024,-.185,1.693)],.0031,rim)
+
+    # Settle the bridge a little lower on the bill. Move both lenses,
+    # nose pads, temples and hardware as one solid assembly.
+    pivot = (0.,-.180,1.687)
+    pose = Matrix.Translation((0.,0.,-.0055))
+    pose @= Matrix.Translation(pivot) @ Matrix.Rotation(-.027,4,'Y')
+    pose @= Matrix.Translation(tuple(-c for c in pivot))
+    bpy.context.view_layer.update()
+    for obj in set(bpy.context.scene.objects)-before:
+        obj.matrix_world = pose @ obj.matrix_world
 
 
 def head():

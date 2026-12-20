@@ -67,11 +67,11 @@ const SHOTS: [(Shot, &str); 5] = [
 
 pub(super) fn install(app: &mut App) {
     assert_eq!(STOPS.len(), SiteArchetype::all_variants().len());
-    Recording::install(app);
     if std::env::args().any(|s| s == "--verify-mallard") {
         mallard::install(app);
         return;
     }
+    Recording::install(app);
     let fps = if app.world().resource::<Recording>().active() {
         30.
     } else {

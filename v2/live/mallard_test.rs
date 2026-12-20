@@ -10,6 +10,7 @@ struct Turn {
     ticks: usize,
     elapsed: usize,
     saved: usize,
+    target: Handle<Image>,
 }
 
 const FRAMES: usize = 390;
@@ -25,13 +26,35 @@ const STILL: &[(usize, &str)] = &[
 ];
 
 pub(super) fn install(app: &mut App) {
-    app.init_resource::<Turn>()
-        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
-            1. / 30.,
-        )))
-        .add_systems(OnEnter(AppState::Loading), setup)
-        .add_systems(Update, turn.before(photo::toggle))
-        .add_systems(Last, capture);
+    // A hidden window can return solid black on Metal. Use one physical
+    // render target for both stills and the moving portrait.
+    let size = UVec2::new(1920, 1080);
+    let target = app
+        .world_mut()
+        .resource_mut::<Assets<Image>>()
+        .add(Image::new_target_texture(
+            size.x,
+            size.y,
+            bevy::render::render_resource::TextureFormat::Rgba8UnormSrgb,
+            None,
+        ));
+    Recording::install_at(app, "KW_TOUR_FRAMES", size, Some(target.clone()));
+    app.insert_resource(Turn {
+        target,
+        ..default()
+    })
+    .add_systems(
+        PostStartup,
+        |mut lens: Single<&mut bevy::camera::RenderTarget, With<Orbit>>, tour: Res<Turn>| {
+            **lens = tour.target.clone().into();
+        },
+    )
+    .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
+        1. / 30.,
+    )))
+    .add_systems(OnEnter(AppState::Loading), setup)
+    .add_systems(Update, turn.before(photo::toggle))
+    .add_systems(Last, capture);
 }
 
 fn ease(t: f32) -> f32 {
@@ -151,13 +174,26 @@ fn capture(
             "crown or cheeks unavailable at frame {f}"
         );
         assert!((lens.0.focal_distance - lens.1.distance).abs() < 0.012);
-        let id = frame.unwrap_or_else(|| commands.spawn(Screenshot::primary_window()).id());
+        let id =
+            frame.unwrap_or_else(|| commands.spawn(Screenshot::image(tour.target.clone())).id());
         commands
             .entity(id)
             .observe(crate::live::verify::save_still(
                 "mallard",
                 format!("{label}.png"),
             ))
-            .observe(|_: On<ScreenshotCaptured>, mut tour: ResMut<Turn>| tour.saved += 1);
+            .observe(
+                move |shot: On<ScreenshotCaptured>, mut tour: ResMut<Turn>| {
+                    let pixels = shot.image.data.as_deref().expect("portrait readback");
+                    assert!(
+                        pixels
+                            .chunks_exact(4)
+                            .step_by(97)
+                            .any(|p| p[1].abs_diff(pixels[1]) > 24),
+                        "empty Mallard portrait at {label}"
+                    );
+                    tour.saved += 1;
+                },
+            );
     }
 }

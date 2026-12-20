@@ -135,15 +135,26 @@ def bill(x, y, grain, dye, noise):
               + .08*cloud-.31*ridges-.34*wear+.15*noise(115,130)
               + .36*edge_lip-.40*grooves-.71*scuff+.38*ridge)
     rough = .858+.071*growth+.059*dye+.063*grainline+.09*freckle+.094*pits-.12*polish+.042*wear+.131*scuff
+    # UVs follow the keratin. Tarnish collects at the soft base and
+    # around the nares, while travel across the rim polishes bare horn.
+    stain = .052*olive+.22*freckle+.09*ridge+.11*ridges+.127*grooves
+    fracture = _ease(.60,1.42, -growth+.35*cloud)*(.47*base+.34*sides)
+    buff = (.34*wear+.41*scuff+.24*edge_lip)*(1.-.76*base)
+    light = buff-stain-.23*fracture+.04*grainline+.064*cloud
+    pigment += np.stack((light+.052*base,light-.025*base,light+.41*buff),axis=2)
+    height += (.26*growth-.60*scuff-.84*ridges-.47*freckle-.34*fracture)
+    rough += (.065*cloud-.18*buff+.08*fracture)
     # One continuous nail. Follow the curved tip over both faces and
     # let a narrow, irregular transition show the softened horn beneath.
     ridge = (u/13.2)**2 + ((v-264.)/12.8)**2
     ridge += .036*cloud+.051*noise(53)+.025*growth
+    ridge += (.094*cloud+.047*grainline+.18*wear-.083*scuff)
     nail = _ease(1.075,.85,ridge)
     boundary = _falloff((ridge-.94)/.155)
     patina = .82+.16*growth+.18*grainline+.24*cloud+.08*grain+.39*rim
     tip = np.stack((.033*patina+.016*rim, .051*patina+.02*boundary,
                     .187*patina+.065*rim),axis=2)
+    tip += (.26*boundary+.22*scuff+.084*wear)[:,:,None]
     pigment = (1.-nail[:,:,None])*pigment + nail[:,:,None]*tip
     height += .05*nail*growth-.17*boundary
     rough = (1.-nail)*rough+nail*(.712+.058*grainline+.042*growth+.028*cloud)

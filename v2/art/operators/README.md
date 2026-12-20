@@ -29,7 +29,7 @@ KW_HERO=ant v2/tools/verify-live.sh hero
 KW_HERO=mallard v2/tools/verify-live.sh hero
 ```
 
-The [offline file check](../../tools/operators/check.mjs) reads the GLB buffers, triangle indices, normals, tangents, texture references, vertex shading, joint hierarchy, blinks, speech shapes and sole contacts. The native checks drive the picker with mouse events, capture the actual Bevy render targets in `v2/captures/details/`, zoom into the pause card and check the portraits under two lighting conditions at all six entrances. The in-world images are named `host-*.png`, `host-photo-*.png` and `host-alternate-*.png` in `v2/captures/`.
+The [offline file check](../../tools/operators/check.mjs) reads the GLB buffers, triangle indices, normals, tangents, texture references, vertex shading, joint hierarchy, blinks, speech shapes and sole contacts. The native checks drive the picker with mouse events, capture the actual Bevy render targets in `v2/captures/details/`, zoom into the pause card and check the portraits under two lighting conditions at every site entrance. The in-world images are named `host-*.png`, `host-photo-*.png` and `host-alternate-*.png` in `v2/captures/`.
 
 Run `v2/tools/record-route.sh mallard` to film the live materials at varying angles. The orbit uses the same **O** and **F8** camera as normal play. Look under `v2/captures/mallard/` for the seven inspection frames and `v2/captures/mallard.mp4` for the 13-second move.
 
@@ -44,6 +44,10 @@ The orange suede pads share edges with the glove fingers. The cable hand follows
 [Drake](../../tools/operators/drake.py) generates two 1,024-pixel maps for each material channel. The sculpt assigns each feather to a vane in an eight-column, four-row sheet, using its own root, shaft and tip. Fine grooves in the colour, roughness and normal maps follow the direction of growth. The collar retains the vane detail with a neutral tint. [Plumage](plumage.wesl) shifts only the pigmented head feathers between blue and green with the angle of view. The shader runs with the portrait lights and the station's outdoor lighting.
 
 The two halves of the bill share a 280 mm square surface, with distance measured along each curved section. The dark nail crosses the edge of the bill in one piece. The openings at the base are part of the mesh. The [male mallard in profile](https://commons.wikimedia.org/wiki/File:Mallard_(Anas_platyrhynchos)_male_head.jpg) and [Cornell's portrait](https://cdn.download.ams.birds.cornell.edu/api/v1/asset/80406401/640) were visual references. All texture fields and geometry for Mallard are generated locally.
+
+The crown sits on a lower undercoat. Overlapping groups of swept feathers give it a broken outline while the base keeps its shape when the game hides individual feathers at a distance. The [browser build](../../tools/web-assets.mjs) preserves extra crown feathers to cover the join above the glasses. The [material setup](../../live/operators/finishes.rs) uses isotropic highlights on the web because directional highlights can leave black patches on the feathers and suit. Check both browser settings with **O**, **F8**, then **C** at First Street after dark.
+
+After exporting Mallard, run `cargo v2-dev --verify-3d --verify-mallard` to check seven angles. Run `cargo v2-dev --verify-3d --verify-operators` and inspect `v2/captures/details/mallard-portrait.jpg`. Copy that portrait into `v2/art/operators/` so the web picker shows the same model while its meshes load.
 
 ## Edit and export
 

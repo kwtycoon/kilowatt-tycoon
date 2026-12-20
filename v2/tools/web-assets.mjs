@@ -6,7 +6,7 @@ import { simplifyPrimitive } from "@gltf-transform/functions";
 import { read as readKtx, write as writeKtx } from "ktx-parse";
 import { MeshoptSimplifier } from "meshoptimizer";
 import { readFile, readdir, realpath, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import sharp from "sharp";
 
 const stage = process.env.TRUNK_STAGING_DIR;
@@ -26,8 +26,16 @@ async function smallerTexture(bytes, limit) {
   return (format === "png" ? image.png() : image.jpeg({ quality: 85 })).toBuffer();
 }
 
+// The front rims, their worn edges and the irises share the same tight
+// curves. Leave the larger masses of the face on the normal operator LOD.
+const eyeSurfaces = new Set([
+  "Smoky polarised glass", "Espresso acetate", "Espresso nappa",
+  "Deep hazel iris", "Corneal reflections",
+]);
+
 async function model(path, group) {
   const operator = group === "operators";
+  const mallard = operator && basename(path) === "mallard.glb";
   const vehicle = group === "vehicles";
   const document = await io.read(path);
   const root = document.getRoot();
@@ -49,7 +57,10 @@ async function model(path, group) {
   }
   for (const texture of root.listTextures()) {
     if (texture.listParents().length === 1) texture.dispose();
-    else texture.setImage(await smallerTexture(texture.getImage(), vehicle ? 64 : 128));
+    else {
+      const detail = mallard && /^(feathers|keratin)-albedo$/.test(texture.getName());
+      texture.setImage(await smallerTexture(texture.getImage(), detail ? 256 : vehicle ? 64 : 128));
+    }
   }
   // Vehicles use baked per-vertex AO and face numbers for moving doors.
   // Only reduce their embedded maps. Keep every primitive and index.
@@ -58,11 +69,20 @@ async function model(path, group) {
     for (const prim of mesh.listPrimitives()) {
       // Leave tiny details and blinking eyelid morph targets intact.
       if (prim.listTargets().length || (prim.getIndices()?.getCount() ?? 0) < 600) continue;
-      simplifyPrimitive(prim, {
-        simplifier: MeshoptSimplifier,
-        ratio: operator ? 0.055 : 0.25,
-        error: operator ? 0.009 : 0.004,
-      });
+      let ratio = operator ? 0.055 : 0.25;
+      let error = operator ? 0.009 : 0.004;
+      if (mallard) {
+        const surface = prim.getMaterial()?.getName();
+        if (mesh.getName() === "Plumes" && surface === "Midnight blue crown") {
+          // Preserve enough overlapping tips to cover the join between
+          // the dark undercoat and green forehead when the camera turns.
+          ratio = 0.14;
+        } else if (mesh.getName() === "Head" && eyeSurfaces.has(surface)) {
+          ratio = 0.2;
+          error = 0.0015;
+        }
+      }
+      simplifyPrimitive(prim, { simplifier: MeshoptSimplifier, ratio, error });
     }
   }
   // Simplification can leave tiny disconnected submeshes empty. A missing
