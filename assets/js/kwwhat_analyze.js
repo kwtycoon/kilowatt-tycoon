@@ -89,7 +89,7 @@ async function analyze(conn) {
   return metrics;
 }
 
-window.kwwhatAnalyze = async function (messages, ports) {
+export async function analyzeOcpp(messages, ports) {
   try {
     const metrics = await snapshot(messages, ports, analyze);
     metrics.skipped = messages.length - metrics.messagesAnalyzed;
@@ -97,11 +97,11 @@ window.kwwhatAnalyze = async function (messages, ports) {
   } catch (error) {
     return { ok: false, error: error.message || String(error) };
   }
-};
+}
 
 // Match the filenames and column order consumed by kwwhat's DuckDB demo.
 // Only fixed filenames and queries reach SQL. Message text is input data.
-window.kwwhatExport = (messages, ports) => snapshot(messages, ports, async (conn, db) => {
+export const exportOcpp = (messages, ports) => snapshot(messages, ports, async (conn, db) => {
   const { zipSync } = await import("https://cdn.jsdelivr.net/npm/fflate@0.8.2/+esm");
   const files = {};
   for (const table of ["ocpp_logs", "chargers", "ports", "connectors"]) {

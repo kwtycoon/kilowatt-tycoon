@@ -46,6 +46,19 @@ async function send(page: Page, protocol: string, records: unknown[]) {
   await page.waitForFunction(id => (window as any)[`__kwtycoon_${id}_feed`] === null, protocol);
 }
 
+// The feed must offer analysis before its first request for the module.
+// Provide the report at that boundary without downloading DuckDB in CI.
+async function mockReport(page: Page, metrics: object) {
+  await expect(button(page, "Analyze OCPP reliability with kwwhat")).toBeEnabled();
+  await page.route("**/assets/js/kwwhat_analyze.js", route => route.fulfill({
+    contentType: "text/javascript",
+    body: `export async function analyzeOcpp() {
+      window.analyses = (window.analyses || 0) + 1;
+      return ${JSON.stringify({ ok: true, metrics })};
+    }`,
+  }));
+}
+
 async function download(page: Page, label: string) {
   await button(page, "Export").click();
   const [file] = await Promise.all([page.waitForEvent("download"), button(page, label).click()]);
@@ -124,26 +137,53 @@ test("an OCPI damage report opens only the affected site's chargers and their fa
   await expect(page.locator(".pf-detail")).toContainText("Vendor code");
 });
 
+test("OCPP still exports CSV when the analytics engine is offline", async ({ page }) => {
+  const blocked: string[] = [];
+  const origin = new URL(page.url()).origin;
+  await page.route(url => url.origin !== origin, route => {
+    blocked.push(route.request().url());
+    return route.abort();
+  });
+  await send(page, "ocpp", [call, reply]);
+  const analyze = button(page, "Analyze OCPP reliability with kwwhat");
+  const [script] = await Promise.all([
+    page.waitForResponse("**/assets/js/kwwhat_analyze.js"),
+    analyze.click(),
+  ]);
+  expect(script.ok()).toBe(true);
+  await expect(button(page, "Try again")).toBeVisible();
+  expect(blocked.some(url => url.includes("duckdb-wasm"))).toBe(true);
+  await page.keyboard.press("Escape");
+  await button(page, "Export").click();
+  await Promise.all([
+    page.waitForRequest("**/assets/analytics/game.sql"),
+    button(page, "kwwhat inputs · ZIP").click(),
+  ]);
+  await expect(page.locator(".pf-notice")).toContainText("Couldn’t build the ZIP");
+  await expect(analyze).toBeEnabled();
+  const csv = await download(page, "Matching messages · CSV");
+  expect(csv.content).toContain("StartTransaction");
+  expect(csv.content).toContain('""transactionId"":73');
+});
+
 test("reliability links open the fault and the last call before a gap", async ({ page }) => {
   const fault = frame("chg_01", 5, [2, "fault", "StatusNotification", {
     status: "Faulted", errorCode: "ReaderFailure", info: "Payment error",
   }]);
   const beat = frame("chg_02", 2, [2, "gap", "Heartbeat", {}]);
   await send(page, "ocpp", [call, reply, beat, meter, stop, fault]);
-  // The display can be tested without downloading DuckDB on every device.
-  await page.evaluate(outages => {
-    (window as any).kwwhatAnalyze = async () => ({ ok: true, metrics: {
-      messagesAnalyzed: 6, portsCount: 2, attemptTotal: 1, attemptSuccess: 1, attemptSuccessRate: "100%",
-      visitTotal: 1, visitSuccess: 1, visitSuccessRate: "100%", transactions: 1, statusChanges: 1,
-      firstMs: outages[1].start, lastMs: outages[0].start, visits: [],
-      ports: outages.map(o => ({ site: "site-1", charger: o.charger, kw: 11.5,
-        minutes: 100, uptime: 100 - o.minutes, downtime: o.minutes, capacity_kwh: 19.167 })),
-      downtime: outages.map(o => ({ type: o.type, minutes: o.minutes, incidents: 1 })), outages,
-    } });
-  }, [
+  const outages = [
     { type: "FAULTED", charger: fault.id, start: Date.parse(fault.timestamp), minutes: 75 },
     { type: "OFFLINE", charger: beat.id, start: Date.parse(beat.timestamp), minutes: 13 },
-  ]);
+  ];
+  await mockReport(page, {
+    messagesAnalyzed: 6, portsCount: 2, attemptTotal: 1, attemptSuccess: 1, attemptSuccessRate: "100%",
+    visitTotal: 1, visitSuccess: 1, visitSuccessRate: "100%", transactions: 1, statusChanges: 1,
+    firstMs: outages[1].start, lastMs: outages[0].start, visits: [],
+    ports: outages.map(o => ({ site: "site-1", charger: o.charger, kw: 11.5,
+      minutes: 100, uptime: 100 - o.minutes, downtime: o.minutes, capacity_kwh: 19.167 })),
+    downtime: outages.map(o => ({ type: o.type, minutes: o.minutes, incidents: 1 })), outages,
+  });
   const analyze = button(page, "Analyze OCPP reliability with kwwhat");
   await analyze.click();
   await expect(page.locator(".pf-detail")).toContainText("75 min · 1 incident");
@@ -160,24 +200,20 @@ test("reliability links open the fault and the last call before a gap", async ({
 test("kwwhat weights uptime and links a filtered visit back to its frozen transaction", async ({ page }) => {
   await send(page, "ocpp", [call, reply, meter, stop]);
   await send(page, "ocpi", [ocpi("Location PUT", 0, { id: "LOC-site-1", name: "First Street" }), ...visits]);
-  await page.evaluate(({ start, end }) => {
-    const w = window as any;
-    w.kwwhatAnalyze = async () => {
-      w.analyses = (w.analyses || 0) + 1;
-      const ok = { site: "site-1", charger: "chg_01", txn: "73", kwh: 4, start_ms: start, end_ms: end,
-        outcome: "retry", attempts: 2 };
-      return { ok: true, metrics: {
-        firstMs: start, lastMs: end + 86400000, messagesAnalyzed: 4, transactions: 1, statusChanges: 0,
-        attemptTotal: 3, attemptSuccess: 1, attemptSuccessRate: "33.3%", outages: [],
-        visits: [ok, { ...ok, kwh: 0, txn: null, end_ms: end + 86400000, outcome: "failed", attempts: 1 },
-          { ...ok, site: "site-2", end_ms: null, outcome: "active", attempts: 1 }],
-        ports: [
-          { site: "site-1", charger: "chg_01", kw: 12, minutes: 90, uptime: 90, downtime: 0, capacity_kwh: 18 },
-          { site: "site-2", charger: "s2-chg_01", kw: 11.5, minutes: 30, uptime: 0, downtime: 30, capacity_kwh: 5.75 },
-        ],
-      } };
-    };
-  }, { start: Date.parse(call.timestamp), end: Date.parse(stop.timestamp) });
+  const start = Date.parse(call.timestamp);
+  const end = Date.parse(stop.timestamp);
+  const ok = { site: "site-1", charger: "chg_01", txn: "73", kwh: 4, start_ms: start, end_ms: end,
+    outcome: "retry", attempts: 2 };
+  await mockReport(page, {
+    firstMs: start, lastMs: end + 86400000, messagesAnalyzed: 4, transactions: 1, statusChanges: 0,
+    attemptTotal: 3, attemptSuccess: 1, attemptSuccessRate: "33.3%", outages: [],
+    visits: [ok, { ...ok, kwh: 0, txn: null, end_ms: end + 86400000, outcome: "failed", attempts: 1 },
+      { ...ok, site: "site-2", end_ms: null, outcome: "active", attempts: 1 }],
+    ports: [
+      { site: "site-1", charger: "chg_01", kw: 12, minutes: 90, uptime: 90, downtime: 0, capacity_kwh: 18 },
+      { site: "site-2", charger: "s2-chg_01", kw: 11.5, minutes: 30, uptime: 0, downtime: 30, capacity_kwh: 5.75 },
+    ],
+  });
   await button(page, "Analyze OCPP reliability with kwwhat").click();
   const totals = page.locator(".kw-tiles strong");
   await expect(totals).toHaveText(["50%", "75%", "4 kWh", "16.8%"]);

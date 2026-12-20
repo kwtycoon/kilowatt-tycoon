@@ -440,11 +440,11 @@ function showMessages(data) {
   $(".pf-pages").hidden = !paginated;
   action("newer").disabled = !page;
   action("older").disabled = end >= matches.length;
-  action("analyze").hidden = kind !== "ocpp" || !window.kwwhatAnalyze;
+  action("analyze").hidden = kind !== "ocpp";
   action("analyze").disabled = !data.length || analyzing || packing;
   action("ports").hidden = kind !== "ocpp";
   action("ports").disabled = !ports().length;
-  action("bundle").hidden = kind !== "ocpp" || !window.kwwhatExport;
+  action("bundle").hidden = kind !== "ocpp";
   action("bundle").disabled = !data.length || packing || analyzing;
   action("export").disabled = !data.length && !(kind === "ocpp" && ports().length);
   action("csv").disabled = !data.length;
@@ -665,7 +665,11 @@ async function exportInputs() {
   action("analyze").disabled = true;
   notice("Preparing all OCPP messages and equipment files…");
   try {
-    const zip = await window.kwwhatExport(rows("ocpp").map(r => r.entry), ports());
+    // Freeze the inputs at the click, even while the local module loads.
+    const messages = rows("ocpp").map(r => r.entry);
+    const registry = ports();
+    const { exportOcpp } = await import("./kwwhat_analyze.js");
+    const zip = await exportOcpp(messages, registry);
     save(zip, "kwwhat.zip");
     notice("Exported OCPP, chargers, ports and connectors");
   } catch {
@@ -693,7 +697,8 @@ async function analyze() {
   showSide();
   action("back").focus({ preventScroll: true });
   try {
-    const result = await window.kwwhatAnalyze(rows("ocpp").map(r => r.entry), ports());
+    const { analyzeOcpp } = await import("./kwwhat_analyze.js");
+    const result = await analyzeOcpp(snapshot.rows.ocpp.map(r => r.entry), snapshot.ports);
     Object.assign(task, result);
     if (task.ok) snapshot.report = task;
   } catch (error) {
