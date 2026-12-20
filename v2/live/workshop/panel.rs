@@ -41,6 +41,7 @@ pub(super) struct Frame;
 
 #[derive(Component, Clone, Copy, Debug)]
 pub(super) enum Field {
+    Tab(View),
     Title,
     Callout(usize, bool),
     Mode,
@@ -274,24 +275,22 @@ fn viewer(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, w: &Workshop) 
     let width = WIDTH as f32;
     parent.spawn(column(width, 12.)).with_children(|v| {
         v.spawn(row(percent(100.), 8.)).with_children(|r| {
-            for (side, name, width) in [
-                (View::Plug, "Plug", 65.),
-                (View::Inlet, "Vehicle inlet", 104.),
-                (View::Pinout, "Pinout", 70.),
-                (View::Fit, "Fit test", 70.),
-                (View::Section, "Cutaway", 84.),
-            ] {
-                r.spawn(button(Action::View(side), width, 35.))
-                    .with_child(text(font, name, 15., PAPER));
+            for view in [View::Pinout, View::Fit] {
+                r.spawn(button(Action::View(view), 188., 40.))
+                    .with_child(field(font, Field::Tab(view), 17.));
             }
             r.spawn(Node {
                 flex_grow: 1.,
                 ..default()
             });
-            r.spawn(button(Action::Playback, 72., 35.))
+            r.spawn(button(Action::Playback, 82., 40.))
                 .with_child(field(font, Field::Play, 14.));
-            r.spawn(button(Action::Reset, 88., 35.))
-                .with_child(text(font, "Reset view", 14., DIM));
+            r.spawn(button(Action::Reset, 106., 40.)).with_child(text(
+                font,
+                "Reset view",
+                14.,
+                DIM,
+            ));
         });
         v.spawn((
             Viewport,
@@ -690,6 +689,7 @@ pub(super) fn refresh(
             Action::Replace if quote.is_err() && !garage => ButtonFace::Disabled,
             Action::Replace if w.confirming => ButtonFace::PRIMARY,
             Action::Replace => ButtonFace::SERVICE,
+            Action::View(_) if selected => ButtonFace::SELECTED,
             _ if selected => ButtonFace::new(TILE.mix(&GOLD, 0.125), GOLD),
             Action::Pin(i) if touching[*i] => ButtonFace::SERVICE,
             _ => ButtonFace::STANDARD,
@@ -708,13 +708,20 @@ pub(super) fn refresh(
     }
     for (&key, mut text, mut tint) in &mut fields {
         let (value, color) = match key {
-            Field::Controls
-                if w.view == View::Pinout && matches!(w.cable(), Family::Mcs | Family::Nacs) =>
-            {
-                ("Mating faces     ·     Inlet lock".into(), DIM)
+            Field::Tab(view) => {
+                let title = match view {
+                    View::Pinout => "Plug & pinout",
+                    View::Fit => "Fit test",
+                };
+                (title.into(), if w.view == view { INK } else { PAPER })
             }
             Field::Controls if w.view == View::Pinout => {
-                ("Mating faces     ·     Latch at top".into(), DIM)
+                let latch = if matches!(w.cable(), Family::Mcs | Family::Nacs) {
+                    "Inlet lock"
+                } else {
+                    "Latch at top"
+                };
+                (format!("{} inlet   ·   {latch}", w.inlet.name()), DIM)
             }
             Field::Controls => ("Drag to rotate     ·     Scroll to zoom".into(), DIM),
             Field::Callout(i, empty) => (
@@ -873,10 +880,10 @@ pub(super) fn refresh(
             Field::Status if w.bare_pin() => {
                 ("The J1772 handle ends above the DC pins.".into(), DIM)
             }
-            Field::Status if w.view == View::Section && ccs && w.pin.is_some_and(|i| i < 2) => {
+            Field::Status if ccs && w.section().is_some_and(|i| i < 2) => {
                 ("The AC pin enters an empty plastic well.".into(), DIM)
             }
-            Field::Status if w.view == View::Section => {
+            Field::Status if w.section().is_some() => {
                 (studio::leaf_status(w, lead.contacts[w.pin.unwrap()]), MINT)
             }
             Field::Status if w.view == View::Fit => {
@@ -967,24 +974,21 @@ pub(super) fn refresh(
                 DIM,
             ),
             Field::Position => (studio::fit_status(w), PAPER),
-            Field::Detail => match (w.view, w.pin.or(w.hot)) {
-                (View::Section, _) => {
-                    let i = w.pin.unwrap();
-                    (
-                        format!(
-                            "{}    /    {}    ·    {}",
-                            labels[i],
-                            descriptions[i],
-                            if w.bare_pin() {
-                                "No socket"
-                            } else {
-                                studio::phase(w)
-                            }
-                        ),
-                        GOLD,
-                    )
-                }
-                (View::Fit, _) => {
+            Field::Detail => match (w.view, w.pin) {
+                (View::Fit, Some(i)) => (
+                    format!(
+                        "{}    /    {}    ·    {}",
+                        labels[i],
+                        descriptions[i],
+                        if w.bare_pin() {
+                            "No socket"
+                        } else {
+                            studio::phase(w)
+                        }
+                    ),
+                    GOLD,
+                ),
+                (View::Fit, None) => {
                     let (pressed, _, _) = w.mechanism();
                     let latch = if matches!(w.cable(), Family::Mcs | Family::Nacs) {
                         if w.mechanism().1 && !pressed {
@@ -1003,30 +1007,16 @@ pub(super) fn refresh(
                     )
                 }
                 (View::Pinout, _) => (String::new(), DIM),
-                (View::Plug, Some(i)) if ccs && i < 2 => {
-                    (format!("{}    /    Empty clearance hole", labels[i]), DIM)
-                }
-                (view, Some(i)) => {
-                    let end = if view == View::Inlet { "Pin" } else { "Socket" };
-                    (
-                        format!("{end}    /    {}    ·    {}", labels[i], descriptions[i]),
-                        GOLD,
-                    )
-                }
-                (View::Plug, _) => (
-                    format!("{}     /     Female sockets", c.connector_name()),
-                    PAPER,
-                ),
-                (View::Inlet, _) => (
-                    format!("{}     /     Male inlet pins", w.inlet.name()),
-                    PAPER,
-                ),
             },
-            Field::Tip if w.view == View::Pinout => ("Select a contact".into(), MINT),
-            Field::Tip if w.bare_pin() => ("Vehicle pin only".into(), DIM),
-            Field::Tip if w.has_motion() => ("Drag the timeline to inspect the fit".into(), DIM),
-            Field::Tip if w.pin.is_some() => ("Select again to zoom out".into(), GOLD),
-            Field::Tip => ("Select a contact to inspect".into(), DIM),
+            Field::Tip if w.view == View::Pinout => {
+                if let Some(i) = hover.or(w.pin) {
+                    (format!("{}   ·   {}", labels[i], descriptions[i]), GOLD)
+                } else {
+                    ("Select a contact".into(), MINT)
+                }
+            }
+            Field::Tip if w.pin.is_some() => ("Reset view for the full fit".into(), DIM),
+            Field::Tip => ("Drag the timeline to inspect the fit".into(), DIM),
             Field::Pay if garage => ("Open Garage".into(), MINT),
             Field::Pay => match quote {
                 Ok(_) if w.confirming => ("Go to garage".into(), INK),

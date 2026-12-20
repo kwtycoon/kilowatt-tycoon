@@ -71,6 +71,9 @@ enum Section {
 
 #[derive(Component, Clone, Copy)]
 enum ButtonIcon {
+    Focus,
+    Meter,
+    Cable,
     Lock,
     Wrench,
 }
@@ -78,6 +81,9 @@ enum ButtonIcon {
 impl ButtonIcon {
     fn spawn(self, row: &mut ChildSpawnerCommands, assets: &AssetServer) {
         let (path, size, color) = match self {
+            Self::Focus => ("kw://v2/art/icons/focus.png", 22., PAPER),
+            Self::Meter => ("kw://v2/art/icons/gauge.png", 22., PAPER),
+            Self::Cable => ("kw://v2/art/icons/plug.png", 22., PAPER),
             Self::Lock => ("kw://v2/art/icons/lock.png", 13., MUTED),
             Self::Wrench => ("kw://v2/art/icons/wrench.png", 19., MINT),
         };
@@ -369,30 +375,15 @@ fn mount(
                 panel.spawn(row()).with_children(|title| {
                     title
                         .spawn((
-                            Node {
-                                border_radius: BorderRadius::all(px(11.)),
-                                width: px(44.),
-                                height: px(44.),
-                                padding: UiRect::all(px(7.)),
-                                ..default()
-                            },
-                            BackgroundColor(GOLD.with_alpha(0.11)),
+                            button(false, 38.),
+                            Command::Previous,
+                            Name::new("Previous charger"),
                         ))
-                        .with_child((
-                            ImageNode {
-                                color: GOLD,
-                                ..ImageNode::new(assets.load("kw://v2/art/icons/zap.png"))
-                            },
-                            Node {
-                                width: px(30.),
-                                height: px(30.),
-                                ..default()
-                            },
-                            Pickable::IGNORE,
-                        ));
+                        .with_child(label(font, "‹", 26., PAPER));
                     title
                         .spawn(Node {
                             flex_grow: 1.,
+                            align_items: AlignItems::Center,
                             ..column(2.)
                         })
                         .with_children(|id| {
@@ -400,24 +391,32 @@ fn mount(
                             id.spawn(field(font, Field::Spec, 13.));
                         });
                     title
+                        .spawn((button(false, 38.), Command::Next, Name::new("Next charger")))
+                        .with_child(label(font, "›", 26., PAPER));
+                    title
                         .spawn((
-                            button(false, 32.),
+                            button(false, 36.),
                             Command::Close,
                             Name::new("Close inspector"),
                         ))
                         .with_child(label(font, "×", 23., PAPER));
                 });
                 panel.spawn(row()).with_children(|nav| {
-                    for (command, text, name) in [
-                        (Command::Previous, "‹", "Previous charger"),
-                        (Command::Focus, "Focus [Z]", "Focus charger"),
-                        (Command::Meter, "Meter [M]", "Meter view"),
-                        (Command::Cable, "Cable [K]", "Cable view"),
-                        (Command::Next, "›", "Next charger"),
+                    for (command, icon, text, name) in [
+                        (
+                            Command::Focus,
+                            ButtonIcon::Focus,
+                            "Focus [Z]",
+                            "Focus charger",
+                        ),
+                        (Command::Meter, ButtonIcon::Meter, "Meter [M]", "Meter view"),
+                        (Command::Cable, ButtonIcon::Cable, "Cable [K]", "Cable view"),
                     ] {
-                        let arrow = matches!(command, Command::Previous | Command::Next);
-                        nav.spawn((button(!arrow, 35.), command, Name::new(name)))
-                            .with_child(label(font, text, if arrow { 24. } else { 13. }, PAPER));
+                        nav.spawn((button(true, 44.), command, Name::new(name)))
+                            .with_children(|action| {
+                                icon.spawn(action, &assets);
+                                action.spawn(label(font, text, 15., PAPER));
+                            });
                     }
                 });
                 panel.spawn(card()).with_children(|power| {
@@ -1363,7 +1362,7 @@ fn style_buttons(
     >,
     (mut labels, mut icons): (
         Query<(&mut Text, &mut TextColor)>,
-        Query<(&ButtonIcon, &mut Node)>,
+        Query<(&ButtonIcon, &mut Node, &mut ImageNode)>,
     ),
 ) {
     let Ok(menu) = menu.single() else { return };
@@ -1424,14 +1423,15 @@ fn style_buttons(
                 face = ButtonFace::Disabled;
                 tint = if offer.is_some() { GOLD } else { MUTED };
             }
-        } else if command == Some(&Command::Focus) {
-            tint = GOLD;
-        } else if matches!(command, Some(Command::Meter | Command::Cable)) {
+        } else if matches!(
+            command,
+            Some(Command::Focus | Command::Meter | Command::Cable)
+        ) {
             if active {
                 face = ButtonFace::SELECTED;
                 tint = INK;
             } else {
-                tint = MINT;
+                face = ButtonFace::new(Color::srgb_u8(31, 83, 122), Color::srgb_u8(121, 196, 243));
             }
         }
         let disabled = matches!(face, ButtonFace::Disabled);
@@ -1442,8 +1442,17 @@ fn style_buttons(
         bg.set_if_neq(fill);
         border.set_if_neq(edge);
         for child in children.iter() {
-            if let Ok((icon, mut node)) = icons.get_mut(child) {
-                let show = matches!(icon, ButtonIcon::Lock) == disabled;
+            if let Ok((icon, mut node, mut image)) = icons.get_mut(child) {
+                let show = match icon {
+                    ButtonIcon::Lock => disabled,
+                    ButtonIcon::Wrench => !disabled,
+                    ButtonIcon::Focus | ButtonIcon::Meter | ButtonIcon::Cable => {
+                        if image.color != tint {
+                            image.color = tint;
+                        }
+                        true
+                    }
+                };
                 let display = if show { Display::Flex } else { Display::None };
                 if node.display != display {
                     node.display = display;

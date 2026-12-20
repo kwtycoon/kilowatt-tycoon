@@ -2,7 +2,7 @@
 //! disposable fixture seeds prior cycles. The fit demo cannot add wear.
 use super::{PLAN, Run, drive, record::Recording};
 use crate::live::workshop::{
-    self, Action, Family, View, Workshop,
+    self, Action, Face, Family, View, Workshop,
     studio::{Part, Stage},
 };
 use crate::live::{deck, workshop::maintenance::InspectLead};
@@ -285,18 +285,22 @@ fn input(
         100 | 101 => {
             let mut cursor = surface.single_mut().unwrap();
             cursor.cursor_over = true;
-            cursor.normalized = Some(workshop::studio::pointer_for(active.single().unwrap(), 6));
+            cursor.normalized = Some(workshop::studio::pointer_for(
+                active.single().unwrap(),
+                Face::Plug,
+                6,
+            ));
             pointer.just_pressed = frame == 100;
             pointer.pressed = frame == 100;
             return;
         }
-        190 => Action::View(View::Inlet),
-        264 => Action::Reset,
+        // The same tap clears the selection on both faces.
+        264 => Action::Pin(6),
         350 => Action::View(View::Fit),
         // Pause first on earth alone and then with the pilot still open.
         // On withdrawal let the same stages play out at normal speed.
         427 | 455 | 465 | 485 => Action::Playback,
-        670 => Action::View(View::Section),
+        670 => Action::Pin(6),
         // Freeze the mated cutaway and switch heads without moving either
         // terminal. The same stroke loads a fresh spring more than a worn one.
         815 => Action::Playback,
@@ -313,13 +317,11 @@ fn input(
         }
         1140 => Action::Pin(2),
         1210 => Action::Pin(6),
-        1213 => Action::View(View::Plug),
         1285 => Action::Head(1),
         // After replacement the other head has more wear and opens first.
         1355 | 1497 => Action::Head(0),
         1390 | 1428 | 1495 => Action::Replace,
-        1561 => Action::Reset,
-        1564 | 2699 => Action::View(View::Pinout),
+        1213 | 1564 | 2010 | 2059 | 2464 | 2699 => Action::View(View::Pinout),
         // Tap the left DC socket on the cable and the right signal pin
         // on the inlet. These coordinates are in the rendered panel.
         1615 | 1730 | 1780 | 2015 | 2958 => {
@@ -338,10 +340,8 @@ fn input(
         1680 => Action::Pin(3),
         // Cut through the empty L1 well on a DC cable. Later, isolate
         // the completely exposed DC+ pin below a round J1772 handle.
-        1838 | 3015 => Action::View(View::Section),
-        2010 => Action::View(View::Pinout),
+        1838 | 2256 | 3015 => Action::View(View::Fit),
         2024 | 2799 | 2856 => Action::Preview,
-        2059 => Action::View(View::Plug),
         2069 => Action::Pin(6),
         // Even a stale button event must not service the sample or the hardware.
         2094 | 2099 => Action::Replace,
@@ -360,7 +360,6 @@ fn input(
             pointer.pressed = frame != 2224 && frame != 2423;
             return;
         }
-        2256 => Action::View(View::Section),
         2294 | 2295 => {
             let mut cursor = timeline.single_mut().unwrap();
             cursor.cursor_over = true;
@@ -369,7 +368,6 @@ fn input(
             pointer.pressed = frame == 2294;
             return;
         }
-        2464 => Action::View(View::Plug),
         16 | 1410 | 2444 | 2494 | 3334 => {
             keys.press(KeyCode::Escape);
             return;
@@ -391,11 +389,10 @@ fn input(
             keys.release(KeyCode::KeyI);
             return;
         }
-        2604 => Action::View(View::Inlet),
         // Mate the same round AC nose to a combo inlet, then switch
         // back while paused. Neither DC pin has a mate on this cable.
         2880 => Action::Inlet(Family::Ccs1),
-        3100 => Action::View(View::Fit),
+        3100 => Action::Reset,
         3264 => Action::Playback,
         3284 => Action::Inlet(Family::J1772),
         _ => return,
@@ -448,10 +445,10 @@ fn check(
         assert_eq!(clock.game_time, visit.time);
         match t {
             14 => assert_eq!((Some(w.unit), w.head), (visit.dc, 0)),
-            30 => assert_eq!((w.view, w.head), (View::Plug, 0)),
+            30 => assert_eq!((w.view, w.head), (View::Pinout, 0)),
             122 => assert_eq!(w.pin, Some(6)),
-            218 => assert_eq!((w.view, w.pin), (View::Inlet, Some(6))),
-            308 => assert_eq!((w.view, w.pin), (View::Inlet, None)),
+            218 => assert_eq!((w.view, w.pin), (View::Pinout, Some(6))),
+            308 => assert_eq!((w.view, w.pin), (View::Pinout, None)),
             440 | 475 | 548 | 638 | 648 | 664 => {
                 assert_eq!(w.view, View::Fit);
                 assert_eq!(w.playing, t >= 485);
@@ -464,7 +461,7 @@ fn check(
                 };
                 assert_eq!(active, expected, "contacts at frame {t}, time {}", w.clock);
             }
-            750 => assert_eq!((w.view, w.pin), (View::Section, Some(6))),
+            750 => assert_eq!((w.view, w.pin), (View::Fit, Some(6))),
             847 | 910 => {
                 assert!(!w.playing && w.pin == Some(6));
                 assert!((w.clock - 145. / 60.).abs() < 0.01);
@@ -483,7 +480,7 @@ fn check(
             1755 => assert_eq!(w.pin, Some(4)),
             1810 => assert_eq!((w.view, w.pin), (View::Pinout, Some(1))),
             1977 => {
-                assert_eq!((w.view, w.pin), (View::Section, Some(1)));
+                assert_eq!((w.view, w.pin), (View::Fit, Some(1)));
                 assert!(w.has_motion());
                 assert_eq!(
                     workshop::studio::mating(w, w.lead(dc)),
@@ -511,7 +508,7 @@ fn check(
                 assert_eq!(w.pin, (t == 2994).then_some(6));
             }
             3066 => {
-                assert_eq!((w.view, w.pin), (View::Section, Some(6)));
+                assert_eq!((w.view, w.pin), (View::Fit, Some(6)));
                 assert!(!w.has_motion());
                 assert_eq!(w.clock, 0.);
                 assert_eq!(workshop::studio::mating(w, LeadWear::default()), [false; 7]);

@@ -1,7 +1,7 @@
 //! Offscreen, metre-scale macro photography. The viewer faces the pins
 //! on the vehicle, then looks back down the other end of the mating axis
 //! at the unplugged head. Never mirror a mesh or swap the DC polarities.
-use super::{Family, View, Workshop, access, charger, panel, pinout, springs};
+use super::{Face, Family, View, Workshop, access, charger, pinout, springs};
 use bevy::{
     camera::{Exposure, visibility::RenderLayers},
     light::{EnvironmentMapLight, NotShadowCaster},
@@ -30,7 +30,7 @@ pub(in crate::live) enum Part {
     Inlet(Family),
     Button,
     Light,
-    Locator(View),
+    Locator(Face),
     Terminal,
     Sleeve,
 }
@@ -86,22 +86,16 @@ pub(super) fn signals(clock: f32) -> (bool, bool) {
     (step.latch > 0.42, step.distance < 0.0001)
 }
 
-fn poses(view: View, travel: f32) -> (Transform, Transform) {
+fn poses(view: View, pin: Option<usize>, travel: f32) -> (Transform, Transform) {
     if view == View::Pinout {
-        return (pinout::face(View::Plug), pinout::face(View::Inlet));
+        return (pinout::face(Face::Plug), pinout::face(Face::Inlet));
     }
-    if view == View::Section {
+    if pin.is_some() {
         // Keep the same staggered male pins and seat as the full vehicle.
         let inlet = Transform::from_rotation(Quat::from_rotation_y(FRAC_PI_2));
         let mut nose = charger::seated(inlet);
         nose.translation.x += travel;
         return (nose, inlet);
-    }
-    if view != View::Fit {
-        return (
-            Transform::from_rotation(Quat::from_rotation_y(PI)),
-            Transform::default(),
-        );
     }
     let face = Transform::from_xyz(-0.046, 0., 0.).with_rotation(Quat::from_rotation_y(FRAC_PI_2));
     let mut plug = charger::seated(face);
@@ -109,11 +103,11 @@ fn poses(view: View, travel: f32) -> (Transform, Transform) {
     (plug, face)
 }
 
-fn center(model: usize, view: View, i: usize) -> Vec3 {
+fn center(model: usize, view: Face, i: usize) -> Vec3 {
     let (x, y, _) = charger::pins(model)[i];
     match view {
-        View::Plug => vec3(-x, y, -0.002),
-        _ => vec3(x, y, charger::pin_tip_z(i) - 0.0005),
+        Face::Plug => vec3(-x, y, -0.002),
+        Face::Inlet => vec3(x, y, charger::pin_tip_z(i) - 0.0005),
     }
 }
 
@@ -147,14 +141,13 @@ pub(super) fn leaf_status(w: &Workshop, wear: f32) -> String {
 
 pub(super) fn fit_status(w: &Workshop) -> String {
     let step = motion(w.clock);
-    if w.view != View::Section {
+    let Some(i) = w.section() else {
         return if step.distance == 0. {
             "Fully seated".into()
         } else {
             format!("{:.1} mm to seat", step.distance * 1000.)
         };
-    }
-    let i = w.pin.unwrap();
+    };
     if w.bare_pin() {
         return "No socket".into();
     }
@@ -170,12 +163,12 @@ pub(super) fn fit_status(w: &Workshop) -> String {
 }
 
 pub(super) fn lens(w: &Workshop) -> Transform {
-    let round = w.pin_count(w.view) == 5;
+    let round = w.inlet.positions() == 5;
     let y = if round { 0. } else { -0.021 };
     let (focus, distance) = match (w.view, w.pin) {
         (View::Pinout, _) => return pinout::eye(w.inlet),
-        (View::Section, _) if w.bare_pin() => (vec3(-0.0205, 0., 0.), 0.087),
-        (View::Section, _) => {
+        (View::Fit, Some(_)) if w.bare_pin() => (vec3(-0.0205, 0., 0.), 0.087),
+        (View::Fit, Some(_)) => {
             let travel = motion(w.clock).section;
             // Frame the sleeve and pin between the two crimp ends, with
             // breathing room under the jaws for the time control.
@@ -184,16 +177,10 @@ pub(super) fn lens(w: &Workshop) -> Transform {
                 0.091 + 2.0 * travel,
             )
         }
-        (View::Fit, _) => (
+        (View::Fit, None) => (
             vec3(0.045, y - 0.015, 0.),
             if round { 0.655 } else { 0.734 },
         ),
-        (side, Some(pin)) => {
-            let radius = charger::PINS[pin].2;
-            (center(w.plug_model(), side, pin), 0.039 + 9.5 * radius)
-        }
-        (View::Plug, None) => (vec3(0., y, -0.026), if round { 0.34 } else { 0.442 }),
-        (View::Inlet, None) => (vec3(0., y, -0.01), if round { 0.403 } else { 0.556 }),
     };
     let rotation = Quat::from_rotation_y(w.yaw) * Quat::from_rotation_x(-w.pitch);
     let eye = focus + rotation * Vec3::Z * (distance / w.zoom);
@@ -203,42 +190,20 @@ pub(super) fn lens(w: &Workshop) -> Transform {
 /// Target a known surface in the native pointer playtest. Compute its
 /// perspective projection independently of the picking calculation.
 #[cfg(any(test, not(target_arch = "wasm32")))]
-pub(in crate::live) fn pointer_for(w: &Workshop, pin: usize) -> Vec2 {
+pub(in crate::live) fn pointer_for(w: &Workshop, end: Face, pin: usize) -> Vec2 {
+    use super::panel;
     let (x, y, _) = charger::pins(w.plug_model())[pin];
-    let (plug, inlet) = poses(w.view, 0.);
-    let point = if w.view == View::Plug {
-        plug.transform_point(vec3(x, y, 0.003))
-    } else {
-        inlet.transform_point(vec3(x, y, charger::pin_tip_z(pin)))
+    let z = match end {
+        Face::Plug => 0.003,
+        Face::Inlet => charger::pin_tip_z(pin),
     };
+    let point = pinout::face(end).transform_point(vec3(x, y, z));
     let aspect = panel::WIDTH as f32 / panel::HEIGHT as f32;
     let projection = bevy::math::proj::perspective(FOV, aspect, 0.001, 5.);
     (projection * w.eye.to_matrix().inverse())
         .project_point3(point)
         .truncate()
         * vec2(0.5, -0.5)
-}
-
-/// Project in the same coordinates as RelativeCursorPosition, even when
-/// the window, desktop pixel ratio or application UI scale changes.
-pub(super) fn pick(w: &Workshop, cursor: Vec2) -> Option<usize> {
-    let camera = w.eye;
-    if w.view.animated() || (camera.rotation * Vec3::Z).z < 0.41 {
-        return None;
-    }
-    let aspect = panel::WIDTH as f32 / panel::HEIGHT as f32;
-    let p = cursor * vec2(aspect, -1.);
-    (0..w.pin_count(w.view))
-        .filter_map(|i| {
-            let delta = camera.rotation.inverse()
-                * (center(w.plug_model(), w.view, i) - camera.translation);
-            let height = -2. * delta.z * (FOV * 0.5).tan();
-            let miss = (delta.truncate() / height).distance(p);
-            let radius = charger::PINS[i].2 * 1.6 / height;
-            (miss < radius.max(0.022)).then_some((miss, i))
-        })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
-        .map(|(_, i)| i)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -433,7 +398,7 @@ pub(super) fn sync(
                 emissive: LinearRgba::rgb(1.8, 0.84, 0.075),
                 ..default()
             }));
-            for end in [View::Plug, View::Inlet] {
+            for end in [Face::Plug, Face::Inlet] {
                 stage.spawn((
                     Part::Locator(end),
                     locator.clone(),
@@ -461,10 +426,7 @@ pub(super) fn sections(
     let (Ok(w), Ok((studio, stage))) = (active.single(), stage.single()) else {
         return;
     };
-    if w.view != View::Section {
-        return;
-    }
-    let index = w.pin.unwrap();
+    let Some(index) = w.section() else { return };
     for (e, old) in &current {
         if old.0 == index {
             return;
@@ -520,19 +482,22 @@ pub(super) fn pose(
         return;
     };
     let step = motion(w.clock);
-    if w.view == View::Section && charger::used_pins(w.plug_model()).contains(&w.pin.unwrap()) {
+    let section = w.section();
+    if let Some(i) = section
+        && charger::used_pins(w.plug_model()).contains(&i)
+    {
         springs::update(
-            charger::pin_reach(w.pin.unwrap()) - step.section,
-            stage.lead.contacts[w.pin.unwrap()],
+            charger::pin_reach(i) - step.section,
+            stage.lead.contacts[i],
             &mut sleeves,
         );
     }
-    let travel = if w.view == View::Section {
+    let travel = if section.is_some() {
         step.section
     } else {
         step.distance
     };
-    let (head, face) = poses(w.view, travel);
+    let (head, face) = poses(w.view, w.pin, travel);
     let lens = w.eye;
     for (part, mut t, mut visible, mat) in &mut parts {
         let show = match part {
@@ -549,11 +514,11 @@ pub(super) fn pose(
             }
             Part::Head => {
                 t.set_if_neq(head);
-                matches!(w.view, View::Plug | View::Fit | View::Pinout)
+                section.is_none()
             }
             Part::Inlet(inlet) => {
                 t.set_if_neq(face);
-                w.inlet == *inlet && matches!(w.view, View::Inlet | View::Fit | View::Pinout)
+                w.inlet == *inlet && section.is_none()
             }
             Part::Button => {
                 t.set_if_neq(charger::latch(w.model, step.latch));
@@ -569,22 +534,22 @@ pub(super) fn pose(
             }
             Part::Terminal => {
                 t.set_if_neq(face);
-                w.view == View::Section
+                section.is_some()
             }
             Part::Sleeve => {
                 t.set_if_neq(head);
-                w.view == View::Section
+                section.is_some()
             }
             Part::Locator(end) => {
                 if let Some(i) = w
                     .hot
                     .or(w.pin)
                     .filter(|&i| i < w.pin_count(*end))
-                    .filter(|_| w.view == *end || w.view == View::Pinout)
+                    .filter(|_| w.view == View::Pinout)
                 {
-                    let radius = charger::PINS[i].2 * if *end == View::Plug { 1.49 } else { 1.21 };
+                    let radius = charger::PINS[i].2 * if *end == Face::Plug { 1.49 } else { 1.21 };
                     let p = center(w.plug_model(), *end, i)
-                        + Vec3::Z * if *end == View::Plug { 0.0025 } else { 0.00095 };
+                        + Vec3::Z * if *end == Face::Plug { 0.0025 } else { 0.00095 };
                     // Leave the engraved polarity or pin designation in
                     // the open sector. Plug and inlet face opposite ways.
                     let gap = if i >= 5 {
@@ -595,12 +560,9 @@ pub(super) fn pose(
                         FRAC_PI_2
                     };
                     let turn = Quat::from_rotation_z(gap) * Quat::from_rotation_x(FRAC_PI_2);
-                    let mut locus = Transform::from_translation(p)
+                    let locus = Transform::from_translation(p + pinout::face(*end).translation)
                         .with_scale(Vec3::splat(radius))
                         .with_rotation(turn);
-                    if w.view == View::Pinout {
-                        locus.translation += pinout::face(*end).translation;
-                    }
                     t.set_if_neq(locus);
                     true
                 } else {
@@ -670,7 +632,7 @@ mod tests {
     fn cutaway_follows_unmatched_pins_without_substituting_an_active_contact() {
         let mut dc = Workshop::new(Entity::PLACEHOLDER, 0, 3, GameSpeed::Normal, default());
         for i in [0, 1] {
-            dc.reset_view(View::Section, Some(i));
+            dc.reset_view(View::Fit, Some(i));
             dc.clock = 2.7;
             assert_eq!(dc.pin, Some(i));
             assert!(dc.has_motion());
@@ -680,7 +642,7 @@ mod tests {
         let mut ac = Workshop::new(Entity::PLACEHOLDER, 0, 1, GameSpeed::Normal, default());
         ac.select_inlet(Family::Ccs1);
         for i in [5, 6] {
-            ac.reset_view(View::Section, Some(i));
+            ac.reset_view(View::Fit, Some(i));
             assert_eq!(ac.pin, Some(i));
             assert!(!ac.has_motion());
             assert_eq!(fit_status(&ac), "No socket");
@@ -700,12 +662,14 @@ mod tests {
         assert!(initial[2] && !initial[3]);
         for i in [2, 3, 6] {
             w.select_pin(i);
-            assert_eq!((w.view, w.pin), (View::Section, Some(i)));
+            assert_eq!((w.view, w.pin), (View::Fit, Some(i)));
             assert!(!w.playing);
             assert_eq!(w.clock, 1.45);
             assert_eq!(mating(&w, LeadWear::default()), initial);
-            w.reset_view(View::Fit, None);
+            w.select_pin(i);
+            assert_eq!(w.section(), None);
             assert_eq!(w.clock, 1.45);
+            assert!(!w.playing);
         }
     }
 
@@ -713,35 +677,24 @@ mod tests {
     fn selecting_an_actual_projected_pin_finds_its_same_socket_and_polarity() {
         for model in 1..=charger::MCS {
             let mut w = Workshop::new(Entity::PLACEHOLDER, 0, model, GameSpeed::Normal, default());
-            for view in [View::Plug, View::Inlet] {
-                for yaw in [-0.43, 0., 0.42] {
-                    w.reset_view(view, None);
-                    w.yaw = yaw;
-                    w.eye = lens(&w);
-                    for i in 0..w.pin_count(view) {
-                        let screen = pointer_for(&w, i);
-                        assert!(screen.abs().max_element() < 0.5);
-                        assert_eq!(pick(&w, screen), Some(i));
-                        w.select_pin(i);
-                        assert_eq!(w.pin, Some(i));
-                        w.select_pin(i);
-                        assert!(w.pin.is_none());
-                    }
+            assert_eq!(w.view, View::Pinout);
+            for end in [Face::Plug, Face::Inlet] {
+                for i in 0..w.pin_count(end) {
+                    let screen = pointer_for(&w, end, i);
+                    assert!(screen.abs().max_element() < 0.5);
+                    assert_eq!(pinout::pick(&w, screen), Some(i));
+                    w.select_pin(i);
+                    assert_eq!(w.pin, Some(i));
+                    w.select_pin(i);
+                    assert!(w.pin.is_none());
                 }
             }
-            w.reset_view(View::Section, Some(0));
-            assert_eq!(w.pin, Some(0));
-            assert_eq!(pick(&w, Vec2::ZERO), None);
-            w.reset_view(View::Plug, None);
-            w.yaw = PI;
-            w.eye = lens(&w);
-            assert_eq!(pick(&w, Vec2::ZERO), None);
         }
     }
 
     #[test]
     fn halves_approach_on_one_axis_and_share_every_seated_center() {
-        let (head, inlet) = poses(View::Fit, motion(2.54).distance);
+        let (head, inlet) = poses(View::Fit, None, motion(2.54).distance);
         assert_eq!(head, charger::seated(inlet));
         assert_eq!(motion(2.54).latch, 0.);
         assert_eq!(motion(2.54).light, 2);
@@ -751,7 +704,7 @@ mod tests {
             let b = inlet.transform_point(vec3(x, y, charger::pin_tip_z(i)));
             assert!(a.distance(b) < 1e-6);
         }
-        let (open, _) = poses(View::Fit, motion(0.).distance);
+        let (open, _) = poses(View::Fit, None, motion(0.).distance);
         assert_eq!(motion(0.).distance, motion(PERIOD).distance);
         assert!(
             ((open.translation - head.translation).dot(head.rotation * Vec3::Z) - 0.128).abs()

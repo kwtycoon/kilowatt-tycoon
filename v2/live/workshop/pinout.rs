@@ -2,7 +2,7 @@
 //! the vehicle stays facing the viewer. Project every callout from the same
 //! three-dimensional socket or pin that the camera is actually showing.
 use super::{
-    Family, View, Workshop, charger,
+    Face, Family, Workshop, charger,
     panel::{self, Field, Timeline},
     studio::FOV,
 };
@@ -21,16 +21,16 @@ pub(super) fn eye(inlet: Family) -> Transform {
     )
 }
 
-pub(super) fn face(end: View) -> Transform {
+pub(super) fn face(end: Face) -> Transform {
     let offset = DISTANCE * (FOV / 2.).tan() * 0.5 * SIZE.x / SIZE.y;
-    if end == View::Plug {
+    if end == Face::Plug {
         Transform::from_xyz(-offset, 0., 0.).with_rotation(Quat::from_rotation_y(PI))
     } else {
         Transform::from_xyz(offset, 0., 0.)
     }
 }
 
-fn pin(inlet: Family, end: View, i: usize) -> Vec2 {
+fn pin(inlet: Family, end: Face, i: usize) -> Vec2 {
     let (x, y, _) = if inlet == Family::Mcs {
         charger::MCS_PINS[i]
     } else if inlet == Family::Nacs {
@@ -38,7 +38,7 @@ fn pin(inlet: Family, end: View, i: usize) -> Vec2 {
     } else {
         charger::PINS[i]
     };
-    let end_z = if end == View::Plug {
+    let end_z = if end == Face::Plug {
         0.
     } else {
         charger::pin_tip_z(i)
@@ -48,7 +48,7 @@ fn pin(inlet: Family, end: View, i: usize) -> Vec2 {
     SIZE * 0.5 + local.truncate() * vec2(k, -k)
 }
 
-fn tag(inlet: Family, end: View, i: usize) -> Vec2 {
+fn tag(inlet: Family, end: Face, i: usize) -> Vec2 {
     let x = center_x(end);
     let side = (pin(inlet, end, i).x - x).signum();
     let ac = inlet.positions() == 5;
@@ -70,16 +70,16 @@ fn tag(inlet: Family, end: View, i: usize) -> Vec2 {
     vec2(x + side * dx, y)
 }
 
-fn center_x(end: View) -> f32 {
-    SIZE.x * if end == View::Plug { 0.25 } else { 0.75 }
+fn center_x(end: Face) -> f32 {
+    SIZE.x * if end == Face::Plug { 0.25 } else { 0.75 }
 }
 
 pub(super) fn pick(w: &Workshop, cursor: Vec2) -> Option<usize> {
     let at = (cursor + 0.5) * SIZE;
     let end = if cursor.x < 0. {
-        View::Plug
+        Face::Plug
     } else {
-        View::Inlet
+        Face::Inlet
     };
     (0..w.pin_count(end))
         .filter_map(|i| {
@@ -124,8 +124,8 @@ pub(super) fn mount(
                 Pickable::IGNORE,
             ));
             for (end, heading, accent) in [
-                (View::Plug, "Cable   /   Female sockets", MINT),
-                (View::Inlet, "Vehicle   /   Male pins", PAPER),
+                (Face::Plug, "Cable   /   Female sockets", MINT),
+                (Face::Inlet, "Vehicle   /   Male pins", PAPER),
             ] {
                 map.spawn((
                     Node {
@@ -136,7 +136,7 @@ pub(super) fn mount(
                     Pickable::IGNORE,
                 ))
                 .with_child(panel::text(font, heading, 16., accent));
-                let family = if end == View::Plug { cable } else { inlet };
+                let family = if end == Face::Plug { cable } else { inlet };
                 for i in 0..family.positions() {
                     let p = pin(inlet, end, i);
                     let t = tag(inlet, end, i);
@@ -157,7 +157,7 @@ pub(super) fn mount(
                         BackgroundColor(accent),
                         Pickable::IGNORE,
                     ));
-                    let empty = cable == Family::Ccs1 && end == View::Plug && i < 2;
+                    let empty = cable == Family::Ccs1 && end == Face::Plug && i < 2;
                     map.spawn((
                         Node {
                             border_radius: BorderRadius::all(px(6.)),
@@ -191,6 +191,7 @@ pub(super) fn mount(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::live::workshop::View;
     use kilowatt_tycoon::resources::GameSpeed;
 
     #[test]
@@ -199,8 +200,8 @@ mod tests {
         w.select_inlet(Family::Ccs1);
         assert_eq!(w.view, View::Pinout);
         for i in 0..7 {
-            for end in [View::Plug, View::Inlet] {
-                let valid = i < 5 || end == View::Inlet;
+            for end in [Face::Plug, Face::Inlet] {
+                let valid = i < 5 || end == Face::Inlet;
                 for p in [pin(w.inlet, end, i), tag(w.inlet, end, i)] {
                     assert_eq!(pick(&w, p / SIZE - 0.5), valid.then_some(i));
                 }
@@ -209,12 +210,9 @@ mod tests {
         for index in [5, 6] {
             w.select_pin(index);
             assert_eq!(w.pin, Some(index));
-            w.reset_view(View::Inlet, w.pin);
-            assert_eq!(w.pin, Some(index));
-            w.reset_view(View::Plug, w.pin);
-            assert_eq!(w.pin, None);
-            w.reset_view(View::Pinout, None);
-            w.select_pin(index);
+            w.reset_view(View::Fit, w.pin);
+            assert!(w.bare_pin());
+            w.reset_view(View::Pinout, w.pin);
             w.select_inlet(Family::J1772);
             assert_eq!(w.pin, None);
             w.select_inlet(Family::Ccs1);
@@ -241,7 +239,7 @@ mod tests {
                 }
             );
             assert_eq!(charger::used_pins(w.plug_model()), 0..5);
-            for end in [View::Plug, View::Inlet] {
+            for end in [Face::Plug, Face::Inlet] {
                 for i in 0..5 {
                     for point in [pin(w.inlet, end, i), tag(w.inlet, end, i)] {
                         assert_eq!(pick(&w, point / SIZE - 0.5), Some(i));
@@ -249,10 +247,11 @@ mod tests {
                 }
                 assert_eq!(
                     pin(w.inlet, end, 0).x < pin(w.inlet, end, 1).x,
-                    end == View::Inlet
+                    end == Face::Inlet
                 );
             }
-            w.reset_view(View::Section, None);
+            w.reset_view(View::Fit, None);
+            w.select_pin(1);
             assert_eq!(w.pin, Some(1));
         }
     }
@@ -264,24 +263,24 @@ mod tests {
         for (model, end, order) in [
             (
                 charger::MCS,
-                View::Inlet,
+                Face::Inlet,
                 ["DC−", "DC+", "PHY1", "PHY2", "ID", "CE", "PE"],
             ),
             (
                 charger::MCS,
-                View::Plug,
+                Face::Plug,
                 ["DC+", "DC−", "PHY2", "PHY1", "CE", "ID", "PE"],
             ),
-            (1, View::Inlet, ["L2/N", "L1", "CP", "CS", "PE", "", ""]),
-            (1, View::Plug, ["L1", "L2/N", "CS", "CP", "PE", "", ""]),
+            (1, Face::Inlet, ["L2/N", "L1", "CP", "CS", "PE", "", ""]),
+            (1, Face::Plug, ["L1", "L2/N", "CS", "CP", "PE", "", ""]),
             (
                 3,
-                View::Inlet,
+                Face::Inlet,
                 ["L2/N", "L1", "CP", "CS", "PE", "DC−", "DC+"],
             ),
             (
                 3,
-                View::Plug,
+                Face::Plug,
                 ["empty", "empty", "CS", "CP", "PE", "DC+", "DC−"],
             ),
         ] {
@@ -300,7 +299,7 @@ mod tests {
                 for center in [p, q] {
                     assert_eq!(pick(&w, center / SIZE - 0.5), Some(i));
                 }
-                let label = if end == View::Plug && !charger::used_pins(model).contains(&i) {
+                let label = if end == Face::Plug && !charger::used_pins(model).contains(&i) {
                     "empty"
                 } else {
                     contact

@@ -34,17 +34,15 @@ pub(super) struct Open(pub usize);
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum View {
     #[default]
-    Plug,
-    Inlet,
     Pinout,
     Fit,
-    Section,
 }
 
-impl View {
-    fn animated(self) -> bool {
-        matches!(self, View::Fit | View::Section)
-    }
+// Both mating faces share one camera and one selection on the pinout.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Face {
+    Plug,
+    Inlet,
 }
 
 pub(super) use kilowatt_tycoon::components::ConnectorStandard as Family;
@@ -89,7 +87,7 @@ pub(super) struct Workshop {
     zoom: f32,
     pub clock: f32,
     pub playing: bool,
-    drag: Option<(Vec2, Vec2)>,
+    drag: Option<Vec2>,
     dragging_time: bool,
     hot: Option<usize>,
     eye: Transform,
@@ -123,14 +121,8 @@ impl Workshop {
         }
         self.inlet = inlet;
         self.hot = None;
-        match self.view {
-            // Make the change visible when only the handle or a single
-            // identical contact would otherwise be in view.
-            View::Plug | View::Section => self.reset_view(View::Pinout, self.pin),
-            View::Inlet | View::Pinout if self.pin.is_some_and(|i| i >= inlet.positions()) => {
-                self.reset_view(self.view, None);
-            }
-            _ => {}
+        if self.pin.is_some_and(|i| i >= inlet.positions()) {
+            self.reset_view(self.view, None);
         }
         // The callouts use the new projection from the first frame.
         self.eye = studio::lens(self);
@@ -146,14 +138,21 @@ impl Workshop {
         self.preview.is_some()
     }
 
+    // A selected contact is a close-up within Fit test. On the pinout
+    // the same selection simply highlights both sides of the connection.
+    fn section(&self) -> Option<usize> {
+        self.pin.filter(|_| self.view == View::Fit)
+    }
+
     /// In a J1772-on-combo cutaway there is no cable part opposite a DC
     /// pin. Keep the pin visible without a fictitious moving socket.
     fn bare_pin(&self) -> bool {
-        self.view == View::Section && self.pin.is_some_and(|i| i >= self.cable().positions())
+        self.section()
+            .is_some_and(|i| i >= self.cable().positions())
     }
 
     pub(in crate::live) fn has_motion(&self) -> bool {
-        self.view.animated() && !self.bare_pin()
+        self.view == View::Fit && !self.bare_pin()
     }
 
     pub(super) fn mechanism(&self) -> (bool, bool, bool) {
@@ -175,7 +174,7 @@ impl Workshop {
             installed: None,
             prior,
             image,
-            view: View::Plug,
+            view: View::Pinout,
             inlet: family_for_model(model),
             pin: None,
             confirming: false,
@@ -191,86 +190,52 @@ impl Workshop {
             hot: None,
             eye: default(),
         };
-        inspect.reset_view(View::Plug, None);
         inspect.eye = studio::lens(&inspect);
         inspect
     }
 
     fn reset_view(&mut self, view: View, pin: Option<usize>) {
-        let cut = view != self.view;
-        let preserve = cut && self.view.animated() && view.animated() && !self.playing;
-        let pin = if view == View::Section {
-            Some(
-                pin.filter(|&i| i < self.inlet.positions())
-                    .unwrap_or(self.cable().power_pair() + 1),
-            )
-        } else if view == View::Fit {
-            None
-        } else {
-            pin.filter(|&i| i < self.pin_count(view))
-        };
         self.view = view;
-        self.pin = pin;
+        self.pin = pin.filter(|&i| i < self.inlet.positions());
+        self.clock = 0.;
+        self.playing = true;
+        self.reset_camera();
+    }
+
+    fn reset_camera(&mut self) {
         self.zoom = 1.;
-        if !preserve {
-            self.clock = 0.;
-            self.playing = true;
-        }
         self.drag = None;
         self.dragging_time = false;
         self.hot = None;
-        (self.yaw, self.pitch) = match (view, pin) {
+        (self.yaw, self.pitch) = match (self.view, self.pin) {
             (View::Pinout, _) => (0., 0.),
-            (View::Section, _) => (-0.30, 0.20),
-            (View::Fit, _) => (-0.265, 0.19),
-            (View::Plug, Some(_)) => (-0.218, 0.124),
-            (View::Inlet, Some(i)) => {
-                // Look across the exposed shank, away from the nearest
-                // recess wall. The shoulder and insulating tip stay legible.
-                let (x, y, _) = charger::PINS[i];
-                let side = if x > 0. { -1. } else { 1. };
-                (side * 0.443, if y < 0. { 0.19 } else { -0.15 })
-            }
-            (View::Plug, _) => (-0.31, 0.15),
-            _ => (0.18, 0.135),
+            (View::Fit, Some(_)) => (-0.30, 0.20),
+            (View::Fit, None) => (-0.265, 0.19),
         };
-        if cut {
-            self.eye = studio::lens(self);
-        }
+        self.eye = studio::lens(self);
     }
 
     fn select_pin(&mut self, index: usize) {
-        if index >= self.pin_count(self.view) {
+        if index >= self.inlet.positions() {
             return;
         }
-        match self.view {
-            View::Section => {
-                // Compare contacts at the same insertion depth, including
-                // when the fit test has been paused or scrubbed.
-                self.pin = Some(index);
+        let was_full = self.pin.is_none();
+        self.pin = (self.pin != Some(index)).then_some(index);
+        if self.view == View::Fit && was_full != self.pin.is_none() {
+            // Keep a paused fit at the same insertion depth while inspecting
+            // a contact. A running close-up starts with the parts separated.
+            if self.playing {
+                self.clock = 0.;
             }
-            View::Fit => self.reset_view(View::Section, Some(index)),
-            _ => self.reset_view(self.view, (self.pin != Some(index)).then_some(index)),
+            self.reset_camera();
         }
     }
 
-    fn pin_count(&self, end: View) -> usize {
-        if end == View::Plug {
-            self.cable().positions()
-        } else {
-            self.inlet.positions()
+    fn pin_count(&self, face: Face) -> usize {
+        match face {
+            Face::Plug => self.cable().positions(),
+            Face::Inlet => self.inlet.positions(),
         }
-    }
-
-    fn update_lens(&mut self, dt: f32) {
-        let target = studio::lens(self);
-        if self.view.animated() || self.drag.is_some() {
-            self.eye = target;
-            return;
-        }
-        let t = 1. - (-dt * 17.).exp();
-        self.eye.translation = self.eye.translation.lerp(target.translation, t);
-        self.eye.rotation = self.eye.rotation.slerp(target.rotation, t);
     }
 }
 
@@ -416,10 +381,7 @@ impl Input<'_, '_> {
                 view.reset_view(view.view, None);
             }
             if down {
-                view.drag = point.map(|p| (p, p));
-            }
-            if view.drag.is_none() && !view.view.animated() {
-                view.hot = point.and_then(|p| studio::pick(view, p));
+                view.drag = point;
             }
             let k = if self.wheel.unit == MouseScrollUnit::Line {
                 0.16
@@ -429,26 +391,19 @@ impl Input<'_, '_> {
             let limit = if view.pin.is_some() { 2.4 } else { 3.6 };
             view.zoom = (view.zoom * (self.wheel.delta.y * k).exp()).clamp(0.45, limit);
         }
-        if let Some((start, last)) = view.drag {
+        if let Some(last) = view.drag {
             if held {
                 let mut delta = if down { Vec2::ZERO } else { self.motion.delta };
                 if self.pointer.is_touch
                     && let Some(pt) = point
                 {
                     delta = (pt - last) * node.size() * node.inverse_scale_factor();
-                    view.drag = Some((start, pt));
+                    view.drag = Some(pt);
                 }
                 view.yaw -= delta.x * 0.009;
                 view.pitch = (view.pitch + delta.y * 0.009).clamp(-1.42, 1.42);
             } else {
                 view.drag = None;
-                if let Some(pt) = point
-                    && (pt - start).length() < 0.011
-                    && cursor.cursor_over()
-                    && let Some(pin) = studio::pick(view, pt)
-                {
-                    view.select_pin(pin);
-                }
             }
         }
     }
@@ -569,7 +524,7 @@ pub(super) fn control(
                     Action::Pin(i) => w.select_pin(i),
                     Action::Inlet(inlet) => w.select_inlet(inlet),
                     Action::View(view) => {
-                        let pin = w.pin.filter(|_| view != View::Fit);
+                        let pin = w.pin.filter(|_| view != w.view);
                         w.reset_view(view, pin);
                     }
                     Action::Playback => w.playing = !w.playing,
@@ -607,7 +562,7 @@ pub(super) fn control(
             if w.has_motion() && w.playing {
                 w.clock = (w.clock + time.delta_secs().min(0.1)) % studio::PERIOD;
             }
-            w.update_lens(time.delta_secs());
+            w.eye = studio::lens(&w);
         }
     } else if let Some(unit) = selected {
         let (c, _) = chargers.get(unit).unwrap();
