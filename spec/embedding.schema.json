@@ -81,6 +81,31 @@
         },
         {
           "additionalProperties": false,
+          "description": "Absolute, zero-based position on the setting's shared scale.",
+          "properties": {
+            "control": {
+              "$ref": "#/definitions/StrategyControl"
+            },
+            "kind": {
+              "const": "set_strategy",
+              "type": "string"
+            },
+            "step": {
+              "format": "uint8",
+              "maximum": 255,
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "control",
+            "step"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "kind": {
               "const": "power_offer",
@@ -3958,7 +3983,7 @@
         "name": "Canal Street"
       }
     ],
-    "interface": 9,
+    "interface": 10,
     "max_requests": 32,
     "ocpi": {
       "commands": [

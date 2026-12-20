@@ -168,28 +168,11 @@ fn evaluate_emotion_for_state(
                 };
             }
 
-            let progress = driver.charge_progress();
-
-            if progress < 0.1 {
-                (EmotionMood::Happy, EmotionReason::ChargingStarted)
-            } else if progress > 0.9 {
-                (EmotionMood::VeryHappy, EmotionReason::ChargingAlmostDone)
-            } else if let Some(charger_entity) = driver.assigned_charger {
-                if let Ok(charger) = chargers.get(charger_entity) {
-                    let power_ratio = if charger.requested_power_kw > 0.0 {
-                        charger.allocated_power_kw / charger.requested_power_kw
-                    } else {
-                        1.0
-                    };
-
-                    if power_ratio < 0.5 {
-                        return (EmotionMood::Frustrated, EmotionReason::WaitingTooLong);
-                    }
-                }
-                (EmotionMood::Happy, EmotionReason::ChargingStarted)
-            } else {
-                (EmotionMood::Happy, EmotionReason::ChargingStarted)
-            }
+            let power = driver
+                .assigned_charger
+                .and_then(|entity| chargers.get(entity).ok())
+                .map(|c| (c.allocated_power_kw, c.requested_power_kw));
+            charging_reaction(driver.charge_progress(), power)
         }
         DriverState::Complete
             if driver
@@ -210,17 +193,38 @@ fn evaluate_emotion_for_state(
     }
 }
 
+/// The renderer can also evaluate this from a connected visit. A snapshot
+/// has no local patience or elapsed zero-power timer.
+pub(crate) fn charging_reaction(
+    progress: f32,
+    power: Option<(f32, f32)>,
+) -> (EmotionMood, EmotionReason) {
+    if progress > 0.9 {
+        (EmotionMood::VeryHappy, EmotionReason::ChargingAlmostDone)
+    } else if progress >= 0.1
+        && power.is_some_and(|(supplied, requested)| requested > 0. && supplied / requested < 0.5)
+    {
+        (EmotionMood::Frustrated, EmotionReason::WaitingTooLong)
+    } else {
+        (EmotionMood::Happy, EmotionReason::ChargingStarted)
+    }
+}
+
+pub(crate) fn driver_mood(mood: EmotionMood) -> DriverMood {
+    match mood {
+        EmotionMood::VeryHappy | EmotionMood::Happy => DriverMood::Happy,
+        EmotionMood::Neutral => DriverMood::Neutral,
+        EmotionMood::Skeptical | EmotionMood::Frustrated => DriverMood::Impatient,
+        EmotionMood::Angry => DriverMood::Angry,
+    }
+}
+
 /// Update driver mood component to match emotion
 pub fn sync_mood_with_emotion(
     mut drivers: Query<(&mut Driver, &DriverEmotion), Changed<DriverEmotion>>,
 ) {
     for (mut driver, emotion) in &mut drivers {
-        let new_mood = match emotion.mood {
-            EmotionMood::VeryHappy | EmotionMood::Happy => DriverMood::Happy,
-            EmotionMood::Neutral => DriverMood::Neutral,
-            EmotionMood::Skeptical | EmotionMood::Frustrated => DriverMood::Impatient,
-            EmotionMood::Angry => DriverMood::Angry,
-        };
+        let new_mood = driver_mood(emotion.mood);
         // Only update if mood actually changed to avoid triggering unnecessary change detection
         if driver.mood != new_mood {
             driver.mood = new_mood;

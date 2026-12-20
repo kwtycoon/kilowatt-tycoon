@@ -2,6 +2,67 @@
 use super::*;
 use kilowatt_tycoon::ui::input::Button;
 
+pub(super) fn decision(
+    p: &mut ChildSpawnerCommands,
+    ui: &Style,
+    s: &Session,
+    small: bool,
+    portrait: bool,
+) {
+    let w = s.work();
+    let target = HEAD[w.quote.target];
+    p.spawn(row(9.)).with_children(|r| {
+        r.spawn(ui.icon("wrench", 22., GOLD));
+        r.spawn(ui.label(
+            format!("Reopen bay {:02}", s.number),
+            if small { 21. } else { 24. },
+            PAPER,
+        ));
+    });
+    let issue = match w.quote.fault {
+        Some(FaultType::CableTheft) => "missing",
+        _ if s.cut => "cut",
+        _ => "damaged",
+    };
+    p.spawn(ui.label(
+        format!("Cable {target} is {issue}. Choose who will replace it."),
+        16.,
+        PAPER,
+    ));
+    if let Some((message, _)) = s.note {
+        p.spawn(ui.label(message, 14., WARNING));
+    }
+    if w.head != w.quote.target {
+        p.spawn(ui.label(
+            format!(
+                "Cable {} is the spare. Select {target} to clear the fault.",
+                HEAD[w.head]
+            ),
+            14.,
+            GOLD,
+        ));
+    }
+    for (action, key) in s.numbered_actions() {
+        ui.action(p, s, action, key, small);
+    }
+    p.spawn(row(6.)).with_children(|r| {
+        ui.small(r, &s.label(PartsAndCosts), PartsAndCosts, s.parts_expanded);
+    });
+    if s.parts_expanded {
+        cart::manifest(p, ui, s);
+        sheet(p, ui, s);
+        if w.power.rack.degraded(w.power.spec.count) {
+            p.spawn(ui.label("Restoring full rack power is optional.", 14., DIM));
+        }
+        if s.can_hire() {
+            p.spawn(ui.label("Technician bills on completion.", 14., DIM));
+        }
+    }
+    if portrait {
+        p.spawn((Live::Station, ui.label("", 14., MINT)));
+    }
+}
+
 pub(super) fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
     let w = s.work();
     let task = w.power.task;
@@ -219,6 +280,9 @@ pub(super) fn role(
     let label = s.label(action);
     let note = if diy {
         match call.task {
+            ServiceTask::Cable if s.cable_brief() => {
+                format!("{} parts  ·  Do the work yourself", price(call.parts))
+            }
             ServiceTask::Cable => format!("{} parts  ·  No labour", price(call.parts)),
             ServiceTask::Filter => "Clean for free  ·  Parts extra".into(),
             ServiceTask::Power => "Reset for free  ·  Parts extra".into(),

@@ -259,11 +259,11 @@ fn actors(app: &mut App) {
     people::install(app);
     traffic::install(app);
     handling::install(app);
+    effects::install(app);
     if !app
         .world()
         .contains_resource::<kilowatt_tycoon::network::Session>()
     {
-        effects::install(app);
         response::install(app);
     }
     app.init_resource::<equipment::lead::Leads>().add_systems(

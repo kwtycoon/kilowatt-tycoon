@@ -1096,6 +1096,45 @@ fn new_day_continues_occupied_visit_and_posts_each_sale_once() {
 }
 
 #[test]
+fn direct_price_selection_rechecks_the_station_and_sets_one_absolute_rate() {
+    use StrategyControl::{CostPlusCeiling, CostPlusFloor, EnergyPrice, PricingMode};
+    let mut host = quiet();
+    let set = |host: &mut Company, control, step| {
+        host.play(&GameCommand {
+            network_id: host.network.id().clone(),
+            charger_id: None,
+            site: 1,
+            installation: 0,
+            action: Action::SetStrategy { control, step },
+        })
+    };
+    assert!(set(&mut host, PricingMode, 2).is_err());
+    set(&mut host, EnergyPrice, 19).unwrap();
+    assert!(set(&mut host, EnergyPrice, 39).is_err());
+    assert_eq!(host.network.sites[&1].site().pricing.flat.price_kwh, 1.05);
+    assert_eq!(host.network.sites[&2].site().pricing.flat.price_kwh, 0.45);
+    play(
+        &mut host,
+        1,
+        Action::Upgrade {
+            id: UpgradeId::DynamicPricing,
+        },
+    );
+    set(&mut host, PricingMode, 2).unwrap();
+    assert!(set(&mut host, EnergyPrice, 7).is_err());
+    set(&mut host, CostPlusFloor, 8).unwrap();
+    assert!(set(&mut host, CostPlusCeiling, 0).is_err());
+    let lot = host.campaign.sites.get_site(SiteId(1)).unwrap();
+    assert_eq!(CostPlusCeiling.slider_step(lot, 0.), 2);
+    set(&mut host, CostPlusCeiling, 2).unwrap();
+    let lot = host.campaign.sites.get_site(SiteId(1)).unwrap();
+    assert_eq!(CostPlusFloor.slider_step(lot, 1.), 8);
+    assert!(set(&mut host, CostPlusFloor, 9).is_err());
+    let price = &host.network.sites[&1].site().pricing.cost_plus;
+    assert_eq!((price.floor, price.ceiling), (0.5, 0.5));
+}
+
+#[test]
 fn cost_plus_controls_can_meet_but_never_invert_the_price_bounds() {
     use StrategyControl::{CostPlusCeiling, CostPlusFloor, PricingMode};
 

@@ -316,6 +316,7 @@ fn ui_scroll_system(
 #[derive(Resource, Default)]
 pub struct TouchScrollState {
     prev_y: Option<f32>,
+    slider_start_x: Option<f32>,
     active_entity: Option<Entity>,
     cumulative_drag: f32,
     pub scrolling: bool,
@@ -323,7 +324,8 @@ pub struct TouchScrollState {
 
 const TOUCH_SCROLL_DEAD_ZONE: f32 = 8.0;
 
-fn ui_touch_scroll_system(
+pub(crate) fn ui_touch_scroll_system(
+    sliders: Query<&crate::ui::input::Interaction, With<crate::ui::SliderHandle>>,
     mut pointer: ResMut<crate::helpers::pointer::GamePointer>,
     mut state: ResMut<TouchScrollState>,
     windows: Query<&Window, With<bevy::window::PrimaryWindow>>,
@@ -375,6 +377,10 @@ fn ui_touch_scroll_system(
 
         *state = TouchScrollState {
             prev_y: Some(pos.y),
+            slider_start_x: sliders
+                .iter()
+                .any(|i| *i == crate::ui::input::Interaction::Pressed)
+                .then_some(pos.x),
             active_entity: best.map(|(e, _)| e),
             cumulative_drag: 0.0,
             scrolling: false,
@@ -399,6 +405,16 @@ fn ui_touch_scroll_system(
     state.cumulative_drag += raw_dy;
     state.prev_y = Some(pos.y);
 
+    // Lock the first deliberate gesture to one axis inside a scrollable panel.
+    if !state.scrolling
+        && let Some(x) = state.slider_start_x
+    {
+        let dx = (pos.x - x).abs();
+        if dx >= TOUCH_SCROLL_DEAD_ZONE && dx > state.cumulative_drag.abs() {
+            state.active_entity = None;
+            return;
+        }
+    }
     if !state.scrolling && state.cumulative_drag.abs() < TOUCH_SCROLL_DEAD_ZONE {
         return;
     }

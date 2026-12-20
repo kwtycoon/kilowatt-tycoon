@@ -156,7 +156,7 @@ pub(crate) fn action_label(action: &Action) -> &'static str {
     match action {
         Action::Build { .. } => "Station layout",
         Action::Upgrade { id } => id.display_name(),
-        Action::Strategy { control, .. } => control.label(),
+        Action::Strategy { control, .. } | Action::SetStrategy { control, .. } => control.label(),
         Action::PowerOffer { .. } => "Power controls",
         Action::Traffic => "Traffic",
         Action::Hero { order } => match order {

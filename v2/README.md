@@ -410,6 +410,8 @@ KW_VERIFY_DIR="$PWD/target/preflight" v2/tools/verify-live.sh --quick --logs-onl
 | navigation | Cursor-anchored pan and zoom, orbit, Home, hero selection, walking, held running, reversal, stopping on release, map return, orders and a full orbit past a guarded charger. Use `KW_HERO=ant` or `KW_HERO=mallard` to change the operator |
 | hero | Walking orders, guarding, incident response, cable damage, solo repair, watching the technician and recall. Use `KW_HERO=ant` or `KW_HERO=mallard` to switch from Doc. |
 | people | Six groups of four at the station, with hand and shoe close-ups covering all 20 character models |
+| moods | Compare driver faces and charge meters at two zoom levels, a moving vehicle changing mood, and a fault pulse in daylight and after dark. Rebuild marker textures with `node v2/tools/reactions.mjs`. |
+| moods-road, moods-snow, moods-quarry, moods-water | Inspect the light under each of the 18 vehicle types in the depot, at Frostpeak, at Dirtworks and on the lake. Run `v2/tools/verify-live.sh --quick moods moods-road moods-snow moods-quarry moods-water`. |
 | lighting, cast, incidents | Weather, time of day, all eleven road vehicle classes, people, staged theft, hacking, transformer ignition, the fine and notification, fire suppression, the truck’s return, site blackout and power restoration |
 | frostpeak, frostpeak-film, frostpeak-takeoff | Four paid visits, both vehicle routes, connector contacts, the full rehearsal, Mallard’s getaway and return to normal play |
 | sites, open-days | Eight days with scheduled customers, vehicle, driver and row cameras, 24 neighborhood views and a separate eight-day run with procedural demand |

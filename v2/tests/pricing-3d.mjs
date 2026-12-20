@@ -95,11 +95,11 @@ test('both inspectors agree with the power limits, time of use boundary and ledg
       near((await state(p)).cash, frame.cash_cents / 100, 0.04)
     }
   }
-  async function cycle() {
+  async function choose(mode, step) {
     await button(a, 'Close inspector')
     await button(a, 'Manage station')
     await button(a, 'Pricing')
-    await apply('Increase PricingMode', { kind: 'strategy', control: 'PricingMode', decrease: false })
+    await apply('Select ' + mode, { kind: 'set_strategy', control: 'PricingMode', step })
     await button(a, 'Close station panel')
     await app.inspect(a, outlet().pad)
   }
@@ -132,18 +132,18 @@ test('both inspectors agree with the power limits, time of use boundary and ledg
   await operate('Clear cap', { kind: 'limit', kw: null, until: null })
   await interval(1170, 138, 0.45, 'Flat')
   assert.equal(station().grid.current_kw, 150)
-  await cycle()
+  await choose('TOU-Linked', 1)
   await interval(1785, 138, 0.30, 'TOU-Linked')
   assert.equal(station().local_seconds, 32399.5)
   await interval(1815, 138, 0.55, 'TOU-Linked', true)
   assert.equal(station().local_seconds, 32400.5)
   await interval(2115, 138, 0.55, 'TOU-Linked')
-  await cycle()
+  await choose('Cost-Plus', 2)
   await interval(3015, 138, 0.84, 'Cost-Plus')
-  await cycle()
+  await choose('Surge', 3)
   await interval(3915, 138, 0.35, 'Surge')
   assert.equal(station().property.utilization, 0.5)
-  await cycle()
+  await choose('Flat', 0)
   await interval(4515, 138, 0.45, 'Flat')
   assert.equal(frame.cash_cents, opening)
   await operate('Stop charging', { kind: 'stop', attempt: outlet().attempt }, 'pending')

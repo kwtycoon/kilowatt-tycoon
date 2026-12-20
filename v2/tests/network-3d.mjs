@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { test } from 'node:test'
-import { mesa, state, paint, button, tap, shown, click, key, feedback } from './game-page.mjs'
+import { mesa, state, paint, button, tap, readings, shown, click, key, feedback } from './game-page.mjs'
 import sharp from 'sharp'
 import {
   companyLoader, gameTabs, grant, inspectCabinet, intent, observe, reply, request, send, take, withEvents,
@@ -448,6 +448,23 @@ test('two game tabs share one network through handoff and mid-charge restore', {
     assert.equal(await take(p), null)
   }
   await feedback(a, 'Repair complete')
+
+  // A captured slider cannot submit under a different controller's grant.
+  await button(a, 'Close inspector')
+  await button(a, 'Manage station')
+  await button(a, 'Pricing')
+  await shown(a, 'Slide EnergyPrice')
+  const rail = (await state(a)).elements['Button_Slide EnergyPrice']
+  await a.mouse.move(rail.x + rail.width / 2, rail.y + rail.height / 2)
+  await paint(a)
+  await a.mouse.down()
+  await readings(a, { 'Strategy/EnergyPrice': '$1.05' })
+  await grant(a, 7, 'B', false)
+  await grant(b, 7, 'B', true)
+  await readings(a, { 'Strategy/EnergyPrice': '$0.45' })
+  await a.mouse.up()
+  await paint(a)
+  assert.equal(await take(a), null, 'handoff cancels the pending price edit')
   assert.deepEqual(errors, [])
   network.free()
 })

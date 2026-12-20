@@ -656,7 +656,8 @@ test.describe("Full gameplay flow", () => {
   }
 
   test("3D service shift buys one site and reopens its repair on a cold start", async ({ page }, info) => {
-    test.skip(info.project.name !== "iphone-14-landscape");
+    const desktop = info.project.name === "desktop-chromium";
+    test.skip(!desktop && info.project.name !== "iphone-14-landscape");
     test.setTimeout(720_000);
     await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
     await waitForElement(page, "NextButton", 120_000);
@@ -671,7 +672,31 @@ test.describe("Full gameplay flow", () => {
     expect(opened.cash).toBe(initial.cash - 240_000);
     expect(opened.num_owned_sites).toBe(1);
     await expect(page.locator("#nerd-curtain-tab")).toBeHidden();
-    await waitForElement(page, "Button_A · CCS1 · Cut");
+    await waitForElement(page, "Button_Parts & costs");
+    expect(opened.elements["Button_Factory"]?.width ?? 0).toBe(0);
+    const first = Object.keys(opened.elements).find(n => /^Button_Repair as (Ant|Doc|Mallard)$/.test(n));
+    expect(first).toBeTruthy();
+    const repair = opened.elements[first!];
+    const hire = opened.elements["Button_Call technician"];
+    expect(repair.y + repair.height).toBeLessThanOrEqual(hire.y);
+    expect(Math.abs(repair.x - hire.x)).toBeLessThan(2);
+    expect(hire.y + hire.height).toBeLessThan(page.viewportSize()!.height);
+    await snap(page, "service-first-choice");
+    await tapElementUntil(page, "Button_Parts & costs", "Check cable options", b =>
+      !!b?.elements["Button_A · CCS1 · Cut"]?.width && !!b.elements.Button_Factory?.width);
+    expect((await bridge(page))?.cash).toBe(opened.cash);
+    await snap(page, "service-parts");
+    await tapElementUntil(page, "Button_Hide parts & costs", "Return to the choices", b =>
+      !!b?.elements["Button_Parts & costs"]?.width && !b.elements.Button_Factory?.width);
+    if (desktop) {
+      await page.keyboard.press("Enter");
+      await page.waitForFunction(() => {
+        const elements = (window as any).__kwtycoon_bridge?.elements;
+        return elements?.["Button_Bring cart to bay 04"]?.width || elements?.["Button_Stop bookings"]?.width;
+      });
+      await snap(page, "service-first-step");
+      return;
+    }
     // Back out without dispatching. The regular station should offer the
     // exact same job, without an inspector or a second equipment purchase.
     await tapElementUntil(page, "Button_Back to station", "Return to lot", b =>
@@ -680,7 +705,7 @@ test.describe("Full gameplay flow", () => {
     expect(pin.width).toBeGreaterThanOrEqual(30);
     await snap(page, "service-on-lot");
     await tapElementUntil(page, "Button_Open service job", "Reopen bay from station", b =>
-      !!b?.hud_hidden && !!b.elements["Button_A · CCS1 · Cut"]?.width);
+      !!b?.hud_hidden && !!b.elements["Button_Parts & costs"]?.width);
     const dispatch = (await bridge(page))!;
     expect(dispatch.cash).toBe(opened.cash);
     const names = Object.keys(dispatch.elements);
@@ -688,7 +713,7 @@ test.describe("Full gameplay flow", () => {
     const tech = names.find(n => /^Button_Call technician$/.test(n));
     expect(operator).toBeTruthy();
     expect(tech).toBeTruthy();
-    expect(dispatch.elements[operator!].x).toBeLessThan(dispatch.elements[tech!].x);
+    expect(dispatch.elements[operator!].y).toBeLessThan(dispatch.elements[tech!].y);
     await snap(page, "service-options");
     const cart = "Button_Bring cart to bay 04";
     const isolation = "Button_Stop bookings";
@@ -787,7 +812,7 @@ test.describe("Full gameplay flow", () => {
     await tapElementUntil(page, "Button_Service later", "Defer the filter", b =>
       !!b?.perspective && !b.elements["Button_Open service job"] && !b.elements["Button_Locate bay 03"]);
     await page.keyboard.press("j");
-    await waitForElement(page, "Button_A · CCS1 · Cut");
+    await waitForElement(page, "Button_Parts & costs");
     expect((await bridge(page))?.cash).toBe(opened.cash);
     expect((await bridge(page))?.hud_hidden).toBe(true);
 

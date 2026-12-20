@@ -2,7 +2,7 @@
 // has one AC cabinet. The installed First Street starter has three.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { button, feedback, key, mesa, readings, shown, state, tap } from './game-page.mjs'
+import { button, feedback, key, mesa, paint, readings, shown, state, tap } from './game-page.mjs'
 import { installedCompany } from './installed-company.mjs'
 
 const reading = (page, name, value) => readings(page, { [name]: value })
@@ -23,7 +23,7 @@ async function exercise(t, app, owner, observer) {
   const close = () => all(page => select(page, 'Close station panel'))
 
   async function press(label, expected) {
-    if (!observer) return button(owner, label)
+    if (!observer) return typeof label === 'function' ? label() : button(owner, label)
     const n = app.writes.length
     // A change already waits for its HTTP receipt and both tabs' readings.
     // Tap through the repeated steps without a separate mouse hover and
@@ -42,6 +42,57 @@ async function exercise(t, app, owner, observer) {
     edits.add(control)
     await press((decrease ? 'Decrease ' : 'Increase ') + control, { kind: 'strategy', control, decrease })
     await all(p => strategy(p, control, next))
+  }
+  async function choose(mode, step) {
+    edits.add('PricingMode')
+    await press('Select ' + mode, { kind: 'set_strategy', control: 'PricingMode', step })
+  }
+  async function capture(name) {
+    if (!process.env.KWT_HUD_CAPTURES) return
+    await all(async page => {
+      const role = page === observer ? 'viewer' : observer ? 'owner' : 'solo'
+      await page.screenshot({ path: process.env.KWT_HUD_CAPTURES + '/' + role + '-' + name + '.png' })
+    })
+  }
+  async function dragPrice() {
+    const label = 'Slide EnergyPrice'
+    await shown(owner, label)
+    const box = (await state(owner)).elements['Button_' + label]
+    const x = box.x + box.width / 2
+    const y = box.y + box.height / 2
+    const writes = app.writes.length
+    const setPrice = (trigger, step) => press(trigger, { kind: 'set_strategy', control: 'EnergyPrice', step })
+    // Scrolling vertically across the rail must not set a price on release.
+    await owner.bringToFront()
+    await owner.mouse.move(x, y)
+    await paint(owner)
+    await owner.mouse.down()
+    await paint(owner)
+    await owner.mouse.move(x, y + 35, { steps: 4 })
+    await paint(owner)
+    await owner.mouse.up()
+    await paint(owner)
+    await strategy(owner, 'EnergyPrice', '$0.45')
+    assert.equal(app.writes.length, writes)
+    await owner.mouse.move(x - 40, y)
+    await paint(owner)
+    await owner.mouse.down()
+    await paint(owner)
+    // A little vertical drift after horizontal movement is still a drag.
+    await owner.mouse.move(x - 20, y, { steps: 2 })
+    await paint(owner)
+    await owner.mouse.move(x, y + 12, { steps: 2 })
+    await paint(owner)
+    await strategy(owner, 'EnergyPrice', '$1.05')
+    await reading(owner, '30 kWh', '$31.50')
+    if (observer) await strategy(observer, 'EnergyPrice', '$0.45')
+    assert.equal(app.writes.length, writes)
+    await setPrice(() => owner.mouse.up(), 19)
+    await all(p => strategy(p, 'EnergyPrice', '$1.05'))
+    // The rail is inset by 9 on both sides of a 32-high hit area.
+    const rail = box.width - 18 * box.height / 32
+    await setPrice(() => owner.touchscreen.tap(x + rail * (7 / 38 - 0.5), y), 7)
+    await all(p => strategy(p, 'EnergyPrice', '$0.45'))
   }
   async function refused(p, label, reason) {
     const n = app.writes.length
@@ -78,33 +129,41 @@ async function exercise(t, app, owner, observer) {
     })
   }
   await open('Pricing')
-  await all(p => shown(p, 'Increase PricingMode', false))
+  await all(p => shown(p, 'Select Surge', false))
+  await dragPrice()
+  if (observer) await refused(observer, 'Slide EnergyPrice', 'View only')
   if (observer) await refused(observer, 'Increase EnergyPrice', 'View only')
   await adjust('EnergyPrice', '$0.50')
   await adjust('IdleFee', '$0.55')
-  await adjust('VideoAdPrice', '$2.50/hr (75%)')
+  await adjust('VideoAdPrice', '$2.50/hr')
+  await all(p => readings(p, {
+    '30 kWh': '$15.00', 'Idle example': '$2.75 for 5 minutes plugged in after charging',
+    'Ad interest': '75% chance of finding an advertiser',
+  }))
   await close()
   await install('Dynamic Pricing Engine', 'DynamicPricing', 15_000)
   await open('Pricing')
-  await adjust('PricingMode', 'TOU-Linked')
+  await choose('TOU-Linked', 1)
   await all(p => shown(p, 'Increase EnergyPrice', false))
   await adjust('TouOffPeakPrice', '$0.35')
   await adjust('TouOnPeakPrice', '$0.60')
   await all(p => reading(p, 'Current price', '$0.35/kWh'))
-  await adjust('PricingMode', 'Cost-Plus')
+  await choose('Cost-Plus', 2)
   await all(p => shown(p, 'Increase TouOnPeakPrice', false))
   await adjust('CostPlusMarkup', '225%')
   await adjust('CostPlusFloor', '$0.25')
   await adjust('CostPlusCeiling', '$1.10')
   await all(p => reading(p, 'Current price', '$0.39/kWh'))
-  await adjust('PricingMode', 'Surge')
+  await capture('cost-plus')
+  await choose('Surge', 3)
   await all(p => shown(p, 'Increase CostPlusFloor', false))
   await adjust('SurgeBasePrice', '$0.40')
   await adjust('SurgeMultiplier', '1.6x')
   await adjust('SurgeThreshold', '80%')
   await all(p => reading(p, 'Current price', '$0.40/kWh'))
-  await adjust('PricingMode', 'Flat')
+  await choose('Flat', 0)
   await all(p => strategy(p, 'EnergyPrice', '$0.50'))
+  await capture('flat')
   await close()
   t.diagnostic('All four price modes passed')
 

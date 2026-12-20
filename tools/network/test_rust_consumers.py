@@ -11,6 +11,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLES = [
     ("single-station", "crates/kwt-engine/examples/station.rs", ["kwt-engine"]),
+    ("controller", "crates/kwt-server/examples/controller.rs", ["kwt-server"]),
     ("multi-site", "crates/kwt-server/examples/multi_site.rs", ["kwt-server"]),
     ("company-host", "crates/kwt-company/examples/company_host.rs", ["kwt-company"]),
     ("game-host", "crates/kwt-company/examples/game_host.rs", ["kwt-company", "serde", "serde_json"]),

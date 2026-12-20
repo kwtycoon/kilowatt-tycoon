@@ -2,15 +2,16 @@
 
 [Inventory](README.md) · [Object rules](objects.md) · [Code references](sources.md)
 
-The dock and the classic sidebar reach the same strategy handlers. All prices below are in game dollars. Ranges and increments come from [StrategyControl](../../crates/kwt-company/src/resources/strategy.rs). One press adjusts one setting on the displayed site. Recheck mode and unlock on the host, including commands sent from a shortcut after the menu changed.
+The dock and the classic sidebar reach the same strategy handlers. All prices below are in game dollars. Ranges and increments come from [StrategyControl](../../crates/kwt-company/src/resources/strategy/controls.rs). One press adjusts one setting on the displayed site. Recheck mode and unlock on the host, including commands sent from a shortcut after the menu changed.
 
 ## Manage → Pricing
 
 | Control | Object | Access | Today | Release | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- | --- |
 | Open Pricing | View | Local | View | Required | Show the current rate, available modes, idle fee and ad rate. A price attack masks controls in solo. | Tab.StrategyPricing, [Ui.PricePanel](../../src/ui/sidebar/strategy_panels.rs) |
-| Decrease or increase | Sites | Write | Routed | Required | Send the selected field and direction through the corresponding Pricing, Power or Costs rule. Connected controls currently send relative changes. Prevent duplicate application on retries. | [Ui.MinusButton](../../src/ui/sidebar/panel.rs), [Ui.PlusButton](../../src/ui/sidebar/panel.rs), Game.Strategy, [Fn.handle_strategy_panel_buttons](../../src/ui/sidebar/strategy_panels.rs) |
-| Change pricing mode | Pricing | Write | Routed | Required | Unlock Dynamic Pricing Engine. Cycle Flat, TOU-Linked, Cost-Plus and Surge. Keep each mode’s values when switching. | Price.PricingMode |
+| Decrease or increase | Sites | Write | Routed | Required | Send the selected field and direction through the corresponding Pricing, Power or Costs rule. Prevent duplicate application on retries. | [Ui.MinusButton](../../src/ui/sidebar/panel.rs), [Ui.PlusButton](../../src/ui/sidebar/panel.rs), Game.Strategy, [Fn.handle_strategy_panel_buttons](../../src/ui/sidebar/sliders.rs) |
+| Drag a setting or select a pricing mode | Sites | Write | Routed | Required | Preview locally and commit one zero-based step on release or tab selection. Cancel on a site or controller change. The same mode, upgrade, range and price bounds apply to both input methods. | [Ui.SliderHandle](../../src/ui/sidebar/panel.rs), [Ui.PriceTab](../../src/ui/sidebar/strategy_panels.rs), Game.SetStrategy |
+| Change pricing mode | Pricing | Write | Routed | Required | Unlock Dynamic Pricing Engine. Select Flat, Time of use, Cost-plus or Surge directly. Keep each mode’s values when switching. | Price.PricingMode |
 | Flat price per kWh | Pricing | Write | Routed | Required | Always available in Flat mode, $0.10–2.00 in $0.05 steps. No active price override. | Mode.Flat, Price.EnergyPrice |
 | TOU off-peak price | Pricing | Write | Routed | Required | Dynamic pricing, TOU-Linked mode. $0.10–2.00 in $0.05 steps. The site's utility clock selects the period. | Mode.TouLinked, Price.TouOffPeakPrice |
 | TOU on-peak price | Pricing | Write | Routed | Required | TOU-Linked mode, $0.10–2.00 in $0.05 steps. Split a metering interval that crosses a tariff boundary. | Price.TouOnPeakPrice |
@@ -20,9 +21,9 @@ The dock and the classic sidebar reach the same strategy handlers. All prices be
 | Surge base price | Pricing | Write | Routed | Required | Surge mode, $0.10–1.50 in $0.05 steps. Used at or below the utilization threshold. | Mode.DemandResponsive, Price.SurgeBasePrice |
 | Surge multiplier | Pricing | Write | Routed | Required | Surge mode, 1.0–3.0× in 0.1 steps. The multiplier ramps with utilization above the threshold. | Price.SurgeMultiplier |
 | Surge utilization trigger | Pricing | Write | Routed | Required | Surge mode, 50–90% in steps of five percentage points. Count eligible physical chargers. | Price.SurgeThreshold |
-| Current price per kWh | Pricing | Read | Routed | Required | Read the active tariff, utilization, override and event inputs. The raw network’s flat price alone cannot describe the current selling price. | [Ui.EffectivePriceLabel](../../src/ui/sidebar/strategy_panels.rs) |
+| Current price per kWh | Pricing | Read | Routed | Required | Read the active tariff, utilization, override and event inputs. Show a 30 kWh example at this rate and a separate five-minute idle fee example. | [Ui.EffectivePriceLabel](../../src/ui/sidebar/strategy_panels.rs) |
 | Idle fee per minute | Pricing | Write | Routed | Required | Set $0–2 in $0.05 steps. Lock the rate at successful charge completion. Prorate by elapsed plugged-in seconds through release and round once to cents. Post separately against that visit without another sale. | Price.IdleFee |
-| Video ad rate and fill | Pricing | Write | Routed | Required | Set $0.50–10 per hour in $0.50 steps. Show the fill estimate. Eligible cabinets accrue revenue during actual delivery and post it once at settlement. | Price.VideoAdPrice |
+| Video ad rate and fill | Pricing | Write | Routed | Required | Set $0.50–10 per hour in $0.50 steps. Show the chance of finding an advertiser. Eligible cabinets accrue revenue during actual delivery and post it once at settlement. | Price.VideoAdPrice |
 | Explain a locked setting | Upgrades | Read | View | Required | Show the required upgrade and the benefit. A link opens the offer without buying it. | [Ui.UpgradeLock](../../src/ui/sidebar/strategy_panels.rs) |
 
 ## Manage → Power controls
@@ -51,7 +52,7 @@ The dock and the classic sidebar reach the same strategy handlers. All prices be
 | Standard | Costs | Write | Routed | Required | Covers ground fault and cable damage parts. Theft is excluded. | Cover.Standard |
 | Comprehensive | Costs | Write | Routed | Required | Covers all fault parts including stolen cables. | Cover.Comprehensive |
 | Premium | Costs | Write | Routed | Required | Also covers 80% of labor. Carry the confirmed parts, labor and recovery entries through restore. | Cover.Premium |
-| Read operating costs | Costs | Read | Routed | Required | Show monthly premium, coverage, hourly maintenance, amenities and total cost. Compare accrued operating expenses with the same company ledger. | [Fn.update_running_costs](../../src/ui/sidebar/strategy_panels.rs), Running.WarrantyTier, Running.WarrantyPremium, Running.WarrantyCoverage, Running.Amenities, Running.Buildings, Running.HourlyTotal, Running.CompanyExpenses |
+| Read operating costs | Costs | Read | Routed | Required | Show monthly premium, coverage, hourly maintenance, amenities and total cost. Compare accrued operating expenses with the same company ledger. | [Fn.update_running_costs](../../src/ui/sidebar/strategy_panels.rs), Running.WarrantyPremium, Running.WarrantyCoverage, Running.Amenities, Running.Buildings, Running.HourlyTotal, Running.CompanyExpenses |
 
 ## Energy dashboard and power reports
 

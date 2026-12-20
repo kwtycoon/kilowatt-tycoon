@@ -44,6 +44,8 @@ enum Plan {
         verification: bool,
     },
     Import(site::Seed),
+    #[cfg(not(target_arch = "wasm32"))]
+    Inspection,
 }
 
 pub(super) fn install(app: &mut App) {
@@ -100,6 +102,20 @@ pub(super) fn install(app: &mut App) {
     start(app, opening);
 }
 
+/// The fleet rendering checks use the real lot and road surfaces, with
+/// vehicles staged by the verifier instead of procedural demand.
+#[cfg(not(target_arch = "wasm32"))]
+pub(super) fn inspection_lot(app: &mut App, kind: SiteArchetype) {
+    start(
+        app,
+        Opening {
+            kind,
+            hero: CharacterKind::Ant,
+            plan: Plan::Inspection,
+        },
+    );
+}
+
 fn start(app: &mut App, opening: Opening) {
     app.insert_resource(opening);
     kilowatt_tycoon::save::temporary_company(app);
@@ -120,6 +136,8 @@ fn operator(
     profile.name = match plan.plan {
         Plan::Rehearsal { .. } => format!("{:?} preview", plan.kind),
         Plan::Import(_) => "Site operator".into(),
+        #[cfg(not(target_arch = "wasm32"))]
+        Plan::Inspection => "Fleet inspection".into(),
     };
     profile.character = Some(plan.hero);
     tutorial.skip();
@@ -181,6 +199,8 @@ fn equip(
                 site.demand_state.enabled = false;
             }
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        Plan::Inspection => site.demand_state.enabled = false,
         Plan::Import(seed) => {
             seed.populate(site, &mut commands);
             states::begin_shift(site, &mut build, &mut opening);

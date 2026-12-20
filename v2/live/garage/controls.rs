@@ -516,6 +516,8 @@ impl Session {
             Hire => "Queue technician",
             AfterVisit => "Service after visit",
             SendAway(_) => return format!("Send driver away    {} rep", BayStatus::REPUTATION),
+            PartsAndCosts if self.parts_expanded => "Hide parts & costs",
+            PartsAndCosts => "Parts & costs",
             Guidance if self.guided => "Hide hints",
             Guidance => "Show hints",
             Leave => "Leave repair",

@@ -22,7 +22,7 @@ pub fn station_restriction(session: Option<&Session>) -> Option<&'static str> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct Target {
+pub(crate) struct Target {
     generation: u64,
     revision: u32,
     site: u32,
@@ -90,6 +90,13 @@ impl StationInput<'_> {
 
     pub fn session(&self) -> Option<&Session> {
         self.session.as_deref()
+    }
+
+    /// A pointer gesture can span several snapshots. Bind it to the original grant.
+    pub(crate) fn gesture_target(&self) -> Option<Target> {
+        let target = self.last.as_ref()?.0?;
+        let current = Target::for_site(self.session()?, &self.shown.as_ref()?.0)?;
+        (target == current).then_some(current)
     }
 
     pub fn act(&mut self, site: SiteId, action: Action) -> Result<(), &'static str> {

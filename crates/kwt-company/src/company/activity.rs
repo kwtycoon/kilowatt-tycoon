@@ -204,7 +204,11 @@ impl Company {
             Action::Upgrade { id } => Fact::Upgrade(id),
             Action::Traffic => Fact::Traffic(station.config.traffic_level),
             // Price changes already have a physical TariffChanged transition.
-            Action::Strategy { control, .. } if !control.is_tariff() => Fact::Setting(control),
+            Action::Strategy { control, .. } | Action::SetStrategy { control, .. }
+                if !control.is_tariff() =>
+            {
+                Fact::Setting(control)
+            }
             _ => return,
         };
         self.record(Some(command.site), fact);

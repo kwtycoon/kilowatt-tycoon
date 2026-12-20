@@ -80,6 +80,9 @@ const command: GameCommand = {
   network_id: 'west', site: 1, installation: 0,
   action: { kind: ActionKind.Strategy, control: StrategyControl.EnergyPrice, decrease: true },
 }
+executeGame(company, { ...command, action: { kind: ActionKind.SetStrategy, control: StrategyControl.EnergyPrice, step: 7 } })
+// @ts-expect-error direct selection requires a step
+executeGame(company, { ...command, action: { kind: ActionKind.SetStrategy, control: StrategyControl.EnergyPrice } })
 const reply: CommandOutcome = executeGame(company, command)
 const result: CommandStatus = reply.status
 const update: PollRequest = {

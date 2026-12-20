@@ -2,7 +2,6 @@
 
 use super::{SecondaryNav, colors, panel::*};
 use crate::resources::{GameState, ImageAssets, MultiSiteManager, UpgradeId, UpgradeInfo};
-use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 use bevy::ui::FocusPolicy;
@@ -24,23 +23,7 @@ pub struct SummaryPanel;
 // ============ Label Components ============
 
 #[derive(Component)]
-pub struct EnergyPriceLabel;
-
-#[derive(Component)]
-pub struct IdleFeeLabel;
-
-#[derive(Component)]
-pub struct VideoAdPriceLabel;
-
-#[derive(Component)]
-pub struct PowerDensityLabel;
-
-#[derive(Component)]
-pub struct MaintenanceLabel;
-
-#[derive(Component)]
 pub(crate) enum RunningCost {
-    WarrantyTier,
     WarrantyPremium,
     WarrantyCoverage,
     Amenities,
@@ -48,15 +31,6 @@ pub(crate) enum RunningCost {
     HourlyTotal,
     CompanyExpenses,
 }
-
-#[derive(Component)]
-pub struct BessModeLabel;
-
-#[derive(Component)]
-pub struct SolarExportPolicyLabel;
-
-#[derive(Component)]
-pub struct PeakShaveThresholdLabel;
 
 #[derive(Component)]
 pub struct SummaryCashLabel;
@@ -80,31 +54,15 @@ pub struct SummaryUptimeLabel;
 // ============ Dynamic Pricing Labels ============
 
 #[derive(Component)]
-pub struct PricingModeLabel;
+pub(super) struct PriceTab(pub u8);
 
 #[derive(Component)]
-pub struct TouOffPeakPriceLabel;
-
-#[derive(Component)]
-pub struct TouOnPeakPriceLabel;
-
-#[derive(Component)]
-pub struct CostPlusMarkupLabel;
-
-#[derive(Component)]
-pub struct CostPlusFloorLabel;
-
-#[derive(Component)]
-pub struct CostPlusCeilingLabel;
-
-#[derive(Component)]
-pub struct SurgeBasePriceLabel;
-
-#[derive(Component)]
-pub struct SurgeMultiplierLabel;
-
-#[derive(Component)]
-pub struct SurgeThresholdLabel;
+pub(super) enum PriceDetail {
+    Basis,
+    Example,
+    Idle,
+    Advertisers,
+}
 
 #[derive(Component)]
 pub struct EffectivePriceLabel;
@@ -249,121 +207,82 @@ fn spawn_upgrade_lock(panel: &mut ChildSpawnerCommands, id: UpgradeId, action: &
 }
 
 fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAssets) {
-    spawn_panel_container(parent, SecondaryNav::StrategyPricing, PricePanel, false)
-        .with_children(|panel| {
+    spawn_panel_container(parent, SecondaryNav::StrategyPricing, PricePanel, false).with_children(
+        |panel| {
             // Header with icon
-            panel.spawn((SidebarHeading, Node {
-                flex_direction: FlexDirection::Row,
-                column_gap: Val::Px(6.0),
-                align_items: AlignItems::Center,
-                ..default()
-            })).with_children(|header| {
-                header.spawn((
-                    ImageNode::new(image_assets.icon_cash.clone()),
+            panel
+                .spawn((
+                    SidebarHeading,
                     Node {
-                        width: Val::Px(20.0),
-                        height: Val::Px(20.0),
+                        flex_direction: FlexDirection::Row,
+                        column_gap: Val::Px(6.0),
+                        align_items: AlignItems::Center,
                         ..default()
                     },
-                ));
-                header.spawn((
-                    Text::new("PRICING"),
-                    TextFont { font_size: FontSize::Px(16.0), ..default() },
-                    TextColor(colors::TEXT_PRIMARY),
-                ));
-            });
+                ))
+                .with_children(|header| {
+                    header.spawn((
+                        ImageNode::new(image_assets.icon_cash.clone()),
+                        Node {
+                            width: Val::Px(20.0),
+                            height: Val::Px(20.0),
+                            ..default()
+                        },
+                    ));
+                    header.spawn((
+                        Text::new("PRICING"),
+                        TextFont {
+                            font_size: FontSize::Px(16.0),
+                            ..default()
+                        },
+                        TextColor(colors::TEXT_PRIMARY),
+                    ));
+                });
 
-            // Mode selector (first control — hidden until upgrade purchased)
-            spawn_slider_control(panel, "Mode:", "Flat", StrategyControl::PricingMode, PricingModeLabel, image_assets, None);
-
-            // Flat price slider (visible in Flat mode or when upgrade not purchased)
-            spawn_slider_control(panel, "Price per kWh", "$0.45", StrategyControl::EnergyPrice, EnergyPriceLabel, image_assets, None);
-
+            super::sliders::pricing(panel, image_assets);
             spawn_upgrade_lock(panel, UpgradeId::DynamicPricing, "Unlock 3 pricing modes");
 
-            // Effective price indicator
-            panel.spawn((
-                Node {
-                    flex_direction: FlexDirection::Row,
-                    justify_content: JustifyContent::SpaceBetween,
-                    width: Val::Percent(100.0),
-                    display: Display::None,
-                    ..default()
-                },
-                EffectivePriceRow,
-            )).with_children(|row| {
-                row.spawn((
-                    Text::new("Current price"),
-                    TextFont { font_size: FontSize::Px(12.0), ..default() },
-                    TextColor(colors::TEXT_SECONDARY),
-                ));
-                row.spawn((
-                    Text::new("$0.45/kWh"),
-                    TextFont { font_size: FontSize::Px(12.0), ..default() },
-                    TextColor(Color::srgb(0.3, 0.9, 0.3)),
-                    Name::new("Reading/Current price"),
-                    EffectivePriceLabel,
-                ));
-            });
-
-            // Demand-Responsive controls
-            spawn_slider_control(panel, "Base Price:", "$0.35", StrategyControl::SurgeBasePrice, SurgeBasePriceLabel, image_assets, None);
-            spawn_slider_control(panel, "Surge Mult:", "1.5x", StrategyControl::SurgeMultiplier, SurgeMultiplierLabel, image_assets, None);
-            spawn_slider_control(panel, "Surge @:", "75%", StrategyControl::SurgeThreshold, SurgeThresholdLabel, image_assets, None);
-
-            // TOU-Linked controls
-            spawn_slider_control(panel, "Off-Peak $/kWh:", "$0.30", StrategyControl::TouOffPeakPrice, TouOffPeakPriceLabel, image_assets, None);
-            spawn_slider_control(panel, "On-Peak $/kWh:", "$0.55", StrategyControl::TouOnPeakPrice, TouOnPeakPriceLabel, image_assets, None);
-
-            // Cost-Plus controls
-            spawn_slider_control(panel, "Markup %:", "200%", StrategyControl::CostPlusMarkup, CostPlusMarkupLabel, image_assets, None);
-            spawn_slider_control(panel, "Price Floor:", "$0.20", StrategyControl::CostPlusFloor, CostPlusFloorLabel, image_assets, None);
-            spawn_slider_control(panel, "Price Ceiling:", "$1.00", StrategyControl::CostPlusCeiling, CostPlusCeilingLabel, image_assets, None);
-
-            spawn_separator(panel);
-
-            // Common controls
-            spawn_slider_control(panel, "Idle fee per minute", "$0.50", StrategyControl::IdleFee, IdleFeeLabel, image_assets, None);
-            spawn_slider_control(panel, "Video ad rate", "$2.00/hr", StrategyControl::VideoAdPrice, VideoAdPriceLabel, image_assets, None);
-
-            panel.spawn((
-                Text::new("Idle fees run from charge completion to unplug, at the rate when charging finished. The ad percentage is the chance of finding an advertiser."),
-                TextFont { font_size: FontSize::Px(11.0), ..default() },
-                TextColor(colors::TEXT_SECONDARY),
-            ));
-
             // Hacked overlay - absolute positioned over all controls
-            panel.spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    top: Val::Px(0.0),
-                    left: Val::Px(0.0),
-                    width: Val::Percent(100.0),
-                    height: Val::Percent(100.0),
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    flex_direction: FlexDirection::Column,
-                    row_gap: Val::Px(8.0),
-                    display: Display::None,
-                    ..default()
-                },
-                BackgroundColor(Color::srgba(0.0, 0.4, 0.0, 0.75)),
-                FocusPolicy::Block,
-                ZIndex(10),
-                HackedPricingOverlay,
-            )).with_children(|overlay| {
-                overlay.spawn((
-                    Text::new("HACKED"),
-                    TextFont { font_size: FontSize::Px(22.0), ..default() },
-                    TextColor(Color::srgb(0.1, 1.0, 0.1)),
-                ));
-                overlay.spawn((
-                    Text::new("PRICE OVERRIDE ACTIVE"),
-                    TextFont { font_size: FontSize::Px(13.0), ..default() },
-                    TextColor(Color::srgb(0.7, 1.0, 0.7)),
-                ));
-            });
-        });
+            panel
+                .spawn((
+                    Node {
+                        position_type: PositionType::Absolute,
+                        top: Val::Px(0.0),
+                        left: Val::Px(0.0),
+                        width: Val::Percent(100.0),
+                        height: Val::Percent(100.0),
+                        justify_content: JustifyContent::Center,
+                        align_items: AlignItems::Center,
+                        flex_direction: FlexDirection::Column,
+                        row_gap: Val::Px(8.0),
+                        display: Display::None,
+                        ..default()
+                    },
+                    BackgroundColor(Color::srgba(0.0, 0.4, 0.0, 0.75)),
+                    FocusPolicy::Block,
+                    ZIndex(10),
+                    HackedPricingOverlay,
+                ))
+                .with_children(|overlay| {
+                    overlay.spawn((
+                        Text::new("HACKED"),
+                        TextFont {
+                            font_size: FontSize::Px(22.0),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.1, 1.0, 0.1)),
+                    ));
+                    overlay.spawn((
+                        Text::new("PRICE OVERRIDE ACTIVE"),
+                        TextFont {
+                            font_size: FontSize::Px(13.0),
+                            ..default()
+                        },
+                        TextColor(Color::srgb(0.7, 1.0, 0.7)),
+                    ));
+                });
+        },
+    );
 }
 
 /// Power strategy panel - power density and battery controls
@@ -399,25 +318,25 @@ fn spawn_power_strategy_panel(parent: &mut ChildSpawnerCommands, image_assets: &
 
             spawn_slider_control(
                 panel, "Charging power", "100%",
-                StrategyControl::PowerDensity, PowerDensityLabel, image_assets,
+                StrategyControl::PowerDensity, image_assets,
                 Some("Higher power speeds up charging but increases heat and demand charges."),
             );
 
             spawn_slider_control(
                 panel, "Battery mode", "Peak Shaving",
-                StrategyControl::BessMode, BessModeLabel, image_assets,
+                StrategyControl::BessMode, image_assets,
                 Some("Peak Shaving limits demand spikes. TOU Arbitrage shifts use to cheaper hours. Grid Export sells at high rates. Backup saves energy for outages. Manual leaves the battery idle."),
             );
 
             spawn_slider_control(
                 panel, "Peak shaving threshold", "65%",
-                StrategyControl::PeakShaveThreshold, PeakShaveThresholdLabel, image_assets,
+                StrategyControl::PeakShaveThreshold, image_assets,
                 Some("In Peak Shaving mode, the battery discharges when demand rises above this share of station capacity."),
             );
 
             spawn_slider_control(
                 panel, "Solar exports", "Never",
-                StrategyControl::SolarExportPolicy, SolarExportPolicyLabel, image_assets,
+                StrategyControl::SolarExportPolicy, image_assets,
                 Some("Excess Only sells surplus solar after charging the battery. Max Export sells it first. In Never mode, extra solar goes unused."),
             );
 
@@ -482,10 +401,10 @@ fn spawn_opex_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsset
             });
 
             // Maintenance
-            spawn_slider_control(panel, "Maintenance per hour", "$10", StrategyControl::Maintenance, MaintenanceLabel, image_assets, None);
+            spawn_slider_control(panel, "Maintenance per hour", "$10", StrategyControl::Maintenance, image_assets, None);
 
             // Warranty tier selector
-            spawn_slider_control(panel, "Warranty", "None", StrategyControl::WarrantyTier, RunningCost::WarrantyTier, image_assets, None);
+            spawn_slider_control(panel, "Warranty", "None", StrategyControl::WarrantyTier, image_assets, None);
 
             spawn_labeled_row(panel, "Warranty premium", "$0/mo", RunningCost::WarrantyPremium);
             panel.spawn((
@@ -517,130 +436,6 @@ fn spawn_opex_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsset
 
 // ============ Update Systems ============
 
-pub fn update_strategy_panel_values(
-    multi_site: Res<MultiSiteManager>,
-    mut energy_price: Query<&mut Text, With<EnergyPriceLabel>>,
-    mut idle_fee: Query<&mut Text, (With<IdleFeeLabel>, Without<EnergyPriceLabel>)>,
-    mut video_ad_price: Query<
-        &mut Text,
-        (
-            With<VideoAdPriceLabel>,
-            Without<EnergyPriceLabel>,
-            Without<IdleFeeLabel>,
-        ),
-    >,
-    mut power_density: Query<
-        &mut Text,
-        (
-            With<PowerDensityLabel>,
-            Without<EnergyPriceLabel>,
-            Without<IdleFeeLabel>,
-            Without<VideoAdPriceLabel>,
-        ),
-    >,
-    mut maintenance: Query<
-        &mut Text,
-        (
-            With<MaintenanceLabel>,
-            Without<EnergyPriceLabel>,
-            Without<IdleFeeLabel>,
-            Without<VideoAdPriceLabel>,
-            Without<PowerDensityLabel>,
-        ),
-    >,
-    mut solar_export: Query<
-        &mut Text,
-        (
-            With<SolarExportPolicyLabel>,
-            Without<EnergyPriceLabel>,
-            Without<IdleFeeLabel>,
-            Without<VideoAdPriceLabel>,
-            Without<PowerDensityLabel>,
-            Without<MaintenanceLabel>,
-        ),
-    >,
-) {
-    // Get active site data
-    let Some(site_state) = multi_site.active_site() else {
-        return;
-    };
-
-    for mut text in &mut energy_price {
-        **text = format!("${:.2}", site_state.service_strategy.pricing.flat.price_kwh);
-    }
-    for mut text in &mut idle_fee {
-        **text = format!("${:.2}", site_state.service_strategy.idle_fee_min);
-    }
-    for mut text in &mut video_ad_price {
-        let prob = site_state
-            .service_strategy
-            .advertiser_interest_probability()
-            * 100.0;
-        **text = format!(
-            "${:.2}/hr ({:.0}%)",
-            site_state.service_strategy.ad_space_price_per_hour, prob
-        );
-    }
-    for mut text in &mut power_density {
-        **text = format!(
-            "{:.0}%",
-            site_state.service_strategy.target_power_density * 100.0
-        );
-    }
-    for mut text in &mut maintenance {
-        **text = format!("${:.0}", site_state.service_strategy.maintenance_investment);
-    }
-    for mut text in &mut solar_export {
-        **text = site_state
-            .service_strategy
-            .solar_export_policy
-            .display_name()
-            .to_string();
-    }
-}
-
-/// Update BESS mode label (separate system to avoid query filter explosion in
-/// `update_strategy_panel_values`).
-pub fn update_bess_mode_label(
-    multi_site: Res<MultiSiteManager>,
-    mut label: Query<&mut Text, With<BessModeLabel>>,
-) {
-    let Some(site_state) = multi_site.active_site() else {
-        return;
-    };
-    for mut text in &mut label {
-        **text = site_state.bess_state.mode.display_name().to_string();
-    }
-}
-
-/// Update peak shave threshold label (separate system to avoid query filter explosion in
-/// `update_strategy_panel_values`).
-pub fn update_peak_shave_label(
-    multi_site: Res<MultiSiteManager>,
-    mut sliders: Query<(&SliderContainer, &mut Node)>,
-    mut label: Query<&mut Text, With<PeakShaveThresholdLabel>>,
-) {
-    let Some(site_state) = multi_site.active_site() else {
-        return;
-    };
-    // Other battery modes ignore the threshold.
-    for (slider, mut node) in &mut sliders {
-        if slider.0 == StrategyControl::PeakShaveThreshold {
-            let show = site_state.bess_state.mode == crate::resources::BessMode::PeakShaving;
-            let display = if show { Display::Flex } else { Display::None };
-            if node.display != display {
-                node.display = display;
-            }
-        }
-    }
-    for mut text in &mut label {
-        **text = format!(
-            "{}%",
-            (site_state.bess_state.peak_shave_threshold * 100.0) as u32
-        );
-    }
-}
-
 /// Keep cost previews on the same basis as utility billing, including
 /// warranty premiums for just the chargers that belong to this station.
 pub(crate) fn update_running_costs(
@@ -666,7 +461,6 @@ pub(crate) fn update_running_costs(
     let total = strategy.hourly_maintenance_cost() + amenities + warranty;
     for (label, mut text) in &mut readings {
         let value = match label {
-            RunningCost::WarrantyTier => strategy.warranty_tier.display_name().into(),
             RunningCost::WarrantyPremium => format!("${:.0}/mo", warranty * 720.),
             RunningCost::WarrantyCoverage => strategy.warranty_tier.description().into(),
             RunningCost::Amenities => format!("${amenities:.0}/hr"),
@@ -678,206 +472,6 @@ pub(crate) fn update_running_costs(
             RunningCost::CompanyExpenses => crate::ui::statement_dollars(game.ledger.total_opex()),
         };
         text.set_if_neq(Text::new(value));
-    }
-}
-
-/// Update dynamic pricing label text values (separate system to avoid query filter explosion).
-pub fn update_dynamic_pricing_labels(
-    multi_site: Res<MultiSiteManager>,
-    game_clock: Res<crate::resources::GameClock>,
-    mut pricing_mode: Query<&mut Text, With<PricingModeLabel>>,
-    mut tou_off_peak: Query<&mut Text, (With<TouOffPeakPriceLabel>, Without<PricingModeLabel>)>,
-    mut tou_on_peak: Query<
-        &mut Text,
-        (
-            With<TouOnPeakPriceLabel>,
-            Without<PricingModeLabel>,
-            Without<TouOffPeakPriceLabel>,
-        ),
-    >,
-    mut cost_markup: Query<
-        &mut Text,
-        (
-            With<CostPlusMarkupLabel>,
-            Without<PricingModeLabel>,
-            Without<TouOffPeakPriceLabel>,
-            Without<TouOnPeakPriceLabel>,
-        ),
-    >,
-    mut cost_floor: Query<
-        &mut Text,
-        (
-            With<CostPlusFloorLabel>,
-            Without<PricingModeLabel>,
-            Without<TouOffPeakPriceLabel>,
-            Without<TouOnPeakPriceLabel>,
-            Without<CostPlusMarkupLabel>,
-        ),
-    >,
-    mut cost_ceiling: Query<
-        &mut Text,
-        (
-            With<CostPlusCeilingLabel>,
-            Without<PricingModeLabel>,
-            Without<TouOffPeakPriceLabel>,
-            Without<TouOnPeakPriceLabel>,
-            Without<CostPlusMarkupLabel>,
-            Without<CostPlusFloorLabel>,
-        ),
-    >,
-    mut surge_base: Query<
-        &mut Text,
-        (
-            With<SurgeBasePriceLabel>,
-            Without<PricingModeLabel>,
-            Without<TouOffPeakPriceLabel>,
-            Without<TouOnPeakPriceLabel>,
-            Without<CostPlusMarkupLabel>,
-            Without<CostPlusFloorLabel>,
-            Without<CostPlusCeilingLabel>,
-        ),
-    >,
-    mut surge_mult: Query<
-        &mut Text,
-        (
-            With<SurgeMultiplierLabel>,
-            Without<PricingModeLabel>,
-            Without<TouOffPeakPriceLabel>,
-            Without<TouOnPeakPriceLabel>,
-            Without<CostPlusMarkupLabel>,
-            Without<CostPlusFloorLabel>,
-            Without<CostPlusCeilingLabel>,
-            Without<SurgeBasePriceLabel>,
-        ),
-    >,
-    mut surge_thresh: Query<
-        &mut Text,
-        (
-            With<SurgeThresholdLabel>,
-            Without<PricingModeLabel>,
-            Without<TouOffPeakPriceLabel>,
-            Without<TouOnPeakPriceLabel>,
-            Without<CostPlusMarkupLabel>,
-            Without<CostPlusFloorLabel>,
-            Without<CostPlusCeilingLabel>,
-            Without<SurgeBasePriceLabel>,
-            Without<SurgeMultiplierLabel>,
-        ),
-    >,
-    mut effective: Query<
-        &mut Text,
-        (
-            With<EffectivePriceLabel>,
-            Without<PricingModeLabel>,
-            Without<TouOffPeakPriceLabel>,
-            Without<TouOnPeakPriceLabel>,
-            Without<CostPlusMarkupLabel>,
-            Without<CostPlusFloorLabel>,
-            Without<CostPlusCeilingLabel>,
-            Without<SurgeBasePriceLabel>,
-            Without<SurgeMultiplierLabel>,
-            Without<SurgeThresholdLabel>,
-        ),
-    >,
-) {
-    let Some(site) = multi_site.active_site() else {
-        return;
-    };
-    let strat = &site.service_strategy;
-
-    for mut t in &mut pricing_mode {
-        **t = strat.pricing.mode.display_name().to_string();
-    }
-    for mut t in &mut tou_off_peak {
-        **t = format!("${:.2}", strat.pricing.tou.off_peak_price);
-    }
-    for mut t in &mut tou_on_peak {
-        **t = format!("${:.2}", strat.pricing.tou.on_peak_price);
-    }
-    for mut t in &mut cost_markup {
-        **t = format!("{:.0}%", strat.pricing.cost_plus.markup_pct);
-    }
-    for mut t in &mut cost_floor {
-        **t = format!("${:.2}", strat.pricing.cost_plus.floor);
-    }
-    for mut t in &mut cost_ceiling {
-        **t = format!("${:.2}", strat.pricing.cost_plus.ceiling);
-    }
-    for mut t in &mut surge_base {
-        **t = format!("${:.2}", strat.pricing.surge.base_price);
-    }
-    for mut t in &mut surge_mult {
-        **t = format!("{:.1}x", strat.pricing.surge.multiplier);
-    }
-    for mut t in &mut surge_thresh {
-        **t = format!("{:.0}%", strat.pricing.surge.threshold * 100.0);
-    }
-    for mut t in &mut effective {
-        let price = site.customer_price(game_clock.game_time);
-        **t = format!("${:.2}/kWh", price);
-    }
-}
-
-pub fn handle_strategy_panel_buttons(
-    mut feedback: Option<ResMut<crate::ui::ControlFeedback>>,
-    #[cfg(feature = "v2")] mut station_input: crate::ui::StationInput,
-    mut multi_site: ResMut<MultiSiteManager>,
-    mut interaction_query: Query<
-        (&Interaction, &StrategyControl, Option<&MinusButton>),
-        Changed<Interaction>,
-    >,
-) {
-    // Get active site data
-    let Some(site_state) = multi_site.active_site_mut() else {
-        return;
-    };
-
-    for (interaction, control, is_minus) in &mut interaction_query {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
-
-        let decrease = is_minus.is_some();
-        #[cfg(feature = "v2")]
-        if station_input.shared() {
-            match control.check(site_state, decrease) {
-                Ok(()) => {
-                    let _ = station_input.act(
-                        site_state.id,
-                        crate::network::Action::Strategy {
-                            control: *control,
-                            decrease,
-                        },
-                    );
-                }
-                Err(reason) => {
-                    if let Some(feedback) = &mut feedback {
-                        feedback.report(site_state.id, control.label(), Err(reason));
-                    }
-                }
-            }
-            continue;
-        }
-        let result = control.adjust(site_state, decrease);
-        if let Some(feedback) = &mut feedback {
-            feedback.report(site_state.id, control.label(), result);
-        }
-    }
-}
-
-/// Update slider fill bar widths based on ServiceStrategy values
-pub fn update_slider_fill_widths(
-    multi_site: Res<MultiSiteManager>,
-    mut slider_query: Query<(&SliderFill, &mut Node)>,
-) {
-    // Get active site data
-    let Some(site_state) = multi_site.active_site() else {
-        return;
-    };
-
-    for (slider_fill, mut node) in &mut slider_query {
-        let percentage = slider_fill.0.fill_percent(site_state);
-        node.width = Val::Percent(percentage);
     }
 }
 
@@ -1012,207 +606,6 @@ pub fn update_upgrade_locks(
         if node.display != display {
             node.display = display;
         }
-    }
-}
-
-pub fn update_maintenance_control_visual_state(
-    _multi_site: Res<MultiSiteManager>,
-    mut button_query: Query<(&StrategyControl, &mut BackgroundColor), With<Button>>,
-    mut slider_fill_query: Query<
-        (&SliderFill, &mut BackgroundColor),
-        (Without<Button>, Without<SliderTrack>),
-    >,
-    mut slider_track_query: Query<
-        (&SliderTrack, &mut BackgroundColor),
-        (Without<Button>, Without<SliderFill>),
-    >,
-    mut label_text_query: Query<(&SliderLabelText, &mut TextColor)>,
-    mut value_text_query: Query<&mut TextColor, (With<MaintenanceLabel>, Without<SliderLabelText>)>,
-) {
-    for (control, mut bg) in &mut button_query {
-        if matches!(control, StrategyControl::Maintenance) {
-            *bg = BackgroundColor(colors::BUTTON_NORMAL);
-        }
-    }
-
-    for (slider_fill, mut bg) in &mut slider_fill_query {
-        if matches!(slider_fill.0, StrategyControl::Maintenance) {
-            *bg = BackgroundColor(colors::SLIDER_FILL);
-        }
-    }
-
-    for (slider_track, mut bg) in &mut slider_track_query {
-        if matches!(slider_track.0, StrategyControl::Maintenance) {
-            *bg = BackgroundColor(colors::SLIDER_TRACK);
-        }
-    }
-
-    for (label_text, mut text_color) in &mut label_text_query {
-        if matches!(label_text.0, StrategyControl::Maintenance) {
-            *text_color = TextColor(colors::TEXT_SECONDARY);
-        }
-    }
-
-    for mut text_color in &mut value_text_query {
-        *text_color = TextColor(colors::TYCOON_GREEN);
-    }
-}
-
-/// Update power control visual state based on Advanced Power Management upgrade
-/// Dims buttons, sliders, and text when the upgrade is not purchased
-pub fn update_power_control_visual_state(
-    multi_site: Res<MultiSiteManager>,
-    mut button_query: Query<(&StrategyControl, &mut BackgroundColor), With<Button>>,
-    mut slider_fill_query: Query<
-        (&SliderFill, &mut BackgroundColor),
-        (Without<Button>, Without<SliderTrack>),
-    >,
-    mut slider_track_query: Query<
-        (&SliderTrack, &mut BackgroundColor),
-        (Without<Button>, Without<SliderFill>),
-    >,
-    mut label_text_query: Query<(&SliderLabelText, &mut TextColor)>,
-    mut power_density_value: Query<
-        &mut TextColor,
-        (
-            With<PowerDensityLabel>,
-            Without<SliderLabelText>,
-            Without<BessModeLabel>,
-            Without<PeakShaveThresholdLabel>,
-            Without<SolarExportPolicyLabel>,
-        ),
-    >,
-    mut bess_mode_value: Query<
-        &mut TextColor,
-        (
-            With<BessModeLabel>,
-            Without<SliderLabelText>,
-            Without<PowerDensityLabel>,
-            Without<PeakShaveThresholdLabel>,
-            Without<SolarExportPolicyLabel>,
-        ),
-    >,
-    mut peak_shave_value: Query<
-        &mut TextColor,
-        (
-            With<PeakShaveThresholdLabel>,
-            Without<SliderLabelText>,
-            Without<PowerDensityLabel>,
-            Without<BessModeLabel>,
-            Without<SolarExportPolicyLabel>,
-        ),
-    >,
-    mut solar_export_value: Query<
-        &mut TextColor,
-        (
-            With<SolarExportPolicyLabel>,
-            Without<SliderLabelText>,
-            Without<PowerDensityLabel>,
-            Without<BessModeLabel>,
-            Without<PeakShaveThresholdLabel>,
-        ),
-    >,
-) {
-    let has_upgrade = multi_site
-        .active_site()
-        .is_some_and(|site| site.site_upgrades.has_power_management());
-
-    let is_power_control = |control: &StrategyControl| {
-        matches!(
-            control,
-            StrategyControl::PowerDensity
-                | StrategyControl::BessMode
-                | StrategyControl::PeakShaveThreshold
-                | StrategyControl::SolarExportPolicy
-        )
-    };
-
-    for (control, mut bg) in &mut button_query {
-        if is_power_control(control) {
-            *bg = if has_upgrade {
-                BackgroundColor(colors::BUTTON_NORMAL)
-            } else {
-                BackgroundColor(colors::BUTTON_DISABLED)
-            };
-        }
-    }
-
-    for (slider_fill, mut bg) in &mut slider_fill_query {
-        if is_power_control(&slider_fill.0) {
-            *bg = if has_upgrade {
-                BackgroundColor(colors::SLIDER_FILL)
-            } else {
-                BackgroundColor(Color::srgba(0.3, 0.5, 0.3, 0.5))
-            };
-        }
-    }
-
-    for (slider_track, mut bg) in &mut slider_track_query {
-        if is_power_control(&slider_track.0) {
-            *bg = if has_upgrade {
-                BackgroundColor(colors::SLIDER_TRACK)
-            } else {
-                BackgroundColor(Color::srgba(0.15, 0.18, 0.15, 0.5))
-            };
-        }
-    }
-
-    for (label_text, mut text_color) in &mut label_text_query {
-        if is_power_control(&label_text.0) {
-            *text_color = if has_upgrade {
-                TextColor(colors::TEXT_SECONDARY)
-            } else {
-                TextColor(colors::TEXT_DISABLED)
-            };
-        }
-    }
-
-    let value_color = if has_upgrade {
-        TextColor(colors::TYCOON_GREEN)
-    } else {
-        TextColor(colors::TEXT_DISABLED)
-    };
-
-    for mut text_color in &mut power_density_value {
-        *text_color = value_color;
-    }
-    for mut text_color in &mut bess_mode_value {
-        *text_color = value_color;
-    }
-    for mut text_color in &mut peak_shave_value {
-        *text_color = value_color;
-    }
-    for mut text_color in &mut solar_export_value {
-        *text_color = value_color;
-    }
-}
-
-/// Hide whole slider sections when the active pricing mode doesn't use them.
-pub fn update_dynamic_pricing_visibility(
-    multi_site: Res<MultiSiteManager>,
-    mut containers: Query<(&SliderContainer, &mut Node)>,
-    mut effective_price_row: Query<&mut Node, (With<EffectivePriceRow>, Without<SliderContainer>)>,
-) {
-    let Some(site) = multi_site.active_site() else {
-        return;
-    };
-    let has_upgrade = site.site_upgrades.has_dynamic_pricing();
-    for (container, mut node) in &mut containers {
-        if container.0.is_tariff() {
-            node.display = if container.0.visible(site) {
-                Display::Flex
-            } else {
-                Display::None
-            };
-        }
-    }
-
-    for mut node in &mut effective_price_row {
-        node.display = if has_upgrade {
-            Display::Flex
-        } else {
-            Display::None
-        };
     }
 }
 

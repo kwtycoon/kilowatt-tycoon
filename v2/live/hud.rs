@@ -114,6 +114,7 @@ fn clear_sightline(
     orbit: Single<&super::Orbit>,
     selected: Res<kilowatt_tycoon::resources::SelectedChargerEntity>,
     drivers: Query<&kilowatt_tycoon::components::DriverEmotion>,
+    markers: Res<super::effects::MarkerAreas>,
     alerts: Query<(&ComputedNode, &UiGlobalTransform), With<ui::ToastContainer>>,
     pins: Query<
         (&Node, Has<super::welcome::assistance::LotPin>),
@@ -144,6 +145,7 @@ fn clear_sightline(
         .iter()
         .filter_map(|(node, stem)| marker_bounds(node, stem))
         .collect();
+    occupied.extend(markers.0.values().copied());
     // The notification stack moves left when the inspector opens. Its
     // actual layout includes multi-line tips and upgrade shortcuts.
     for (node, transform) in &alerts {
@@ -172,6 +174,11 @@ fn clear_sightline(
         let (rank, when) = if let Some(job) = tech {
             (2, job.spawn_time)
         } else if let Some(bubble) = bubble {
+            if let Some(face) = markers.0.get(&bubble.driver_entity) {
+                // Keep the entire two-line speech bubble above its face.
+                node.left = px(face.center().x - 60.);
+                node.top = px(face.min.y - 66.);
+            }
             let problem = drivers.get(bubble.driver_entity).is_ok_and(|d| {
                 d.reason.is_frustration_reason()
                     || matches!(d.mood, EmotionMood::Frustrated | EmotionMood::Angry)
@@ -209,7 +216,12 @@ fn map_controls_keep_speech_and_meters_clear_of_their_hit_area() {
     let mut world = World::new();
     world.init_resource::<super::ViewMode>();
     world.init_resource::<SelectedChargerEntity>();
-    world.spawn(super::Orbit::default());
+    world.init_resource::<super::effects::MarkerAreas>();
+    // Routine speech is intentionally hidden in the wide overview.
+    world.spawn(super::Orbit {
+        distance: 30.,
+        ..default()
+    });
     let marker = Node {
         left: px(200.),
         top: px(120.),
@@ -245,14 +257,38 @@ fn map_controls_keep_speech_and_meters_clear_of_their_hit_area() {
     let over_button = speech(112.);
     let over_tip = speech(600.);
     let clear = speech(400.);
+    let face = Rect::from_center_size(vec2(926., 268.), Vec2::splat(46.));
+    world
+        .resource_mut::<super::effects::MarkerAreas>()
+        .0
+        .insert(hero, face);
+    let driver = world
+        .spawn((
+            ui::SpeechBubble {
+                driver_entity: hero,
+                spawn_time: 0.,
+                display_text: "Charging".into(),
+            },
+            Node {
+                left: px(830.),
+                top: px(240.),
+                ..default()
+            },
+        ))
+        .id();
     let reserved = world.run_system_once(clear_sightline).unwrap();
+    let speech = world.get::<Node>(driver).unwrap();
+    assert_eq!(speech.display, Display::Flex);
+    assert_eq!(speech.left, px(face.center().x - 60.));
+    assert_eq!(speech.top, px(face.min.y - 66.));
     assert_eq!(
         world.get::<Node>(over_button).unwrap().display,
         Display::None
     );
     assert_eq!(world.get::<Node>(clear).unwrap().display, Display::Flex);
     assert_eq!(world.get::<Node>(over_tip).unwrap().display, Display::None);
-    assert_eq!(reserved.len(), 3);
+    assert!(reserved.contains(&face));
+    assert_eq!(reserved.len(), 5);
     for point in [vec2(310., 155.), vec2(460., 150.), vec2(700., 150.)] {
         assert!(reserved.iter().any(|r| r.contains(point)));
     }

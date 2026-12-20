@@ -31,6 +31,7 @@ Use Rust 1.97.1 or newer. Run the [single-station example](../../crates/kwt-engi
 
 ```sh
 cargo run --locked -p kwt-engine --features northstar --example station
+cargo run --locked -p kwt-server --example controller
 cargo run --locked -p kwt-server --example multi_site
 cargo run --locked -p kwt-company --example company_host
 cargo build --locked -p kwt-company --example game_host

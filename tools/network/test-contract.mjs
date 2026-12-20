@@ -235,6 +235,9 @@ test('bad options, misspellings and lossy numbers never become decisions', t => 
   for (const malformed of [
     submit(1, 1, { control: 'reqest' }), submit(1, 0, { command }),
     submit(1, 1, { command: { ...command, action: { kind: ActionKind.Strategy } } }),
+    submit(1, 1, { command: { ...command, action: {
+      kind: ActionKind.SetStrategy, control: StrategyControl.EnergyPrice, step: -1,
+    } } }),
     submit(1, 1, { command: { type: 'operate', network_id: 'depot', operation: { kind: 'reset', charger } } }),
     { batch: { revision: 1, requests: Array.from({ length: contract.MAX_REQUESTS + 1 },
       (_, i) => ({ id: i + 1, intent: { command } })) } },

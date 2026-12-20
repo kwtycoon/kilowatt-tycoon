@@ -20,6 +20,7 @@ The weekly entries below document the [isolated return check](../../v2/live/retu
 | Start challenge or practice, Enter | Campaign | Solo | Solo | Solo | Use the selected week's setup and three-day scoring rules. An ordinary shared company must not submit a local challenge result. | Home.Play, Classic.Start, Company.Weekly |
 | Explore sites | Campaign | Solo | Solo | Solo | Open the playable sample gallery. Keep the player's local company intact. | Home.Explore, Company.Explore |
 | Load a sample | Campaign | Solo | Solo | Solo | Start the selected prepared site. See the site catalog for the eight choices. These presets can differ from a network fixture of the same name. | Home.Sample, Entry.Rehearsal |
+| Native fleet inspection | Internal | Internal | Internal | Required | The native rendering check stages vehicles on a real lot with automatic demand disabled. | Entry.Inspection |
 | Back or keep company, Esc | View | Local | Solo | Solo | Close the gallery, week selection or replacement prompt without launching it. Enter also backs out of the replacement prompt. | Home.Back, Classic.Back, [Fn.interact](../../v2/live/welcome/home.rs) |
 | Back to company | Campaign | Solo | Solo | Solo | Leave the local selection flow and return to the saved company menu. | Home.Menu, Classic.Home |
 

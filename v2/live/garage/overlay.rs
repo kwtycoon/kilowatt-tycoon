@@ -108,7 +108,9 @@ fn card_width(w: &Window, scale: f32) -> f32 {
     (w.width() / scale * 0.31).clamp(305., 360.)
 }
 fn reserve(s: &Session) -> f32 {
-    if s.work().location == Location::Panel && s.breakers.len() > 8 && !s.wide {
+    if s.cable_brief() {
+        12.
+    } else if s.work().location == Location::Panel && s.breakers.len() > 8 && !s.wide {
         212.
     } else {
         BASE
@@ -1180,6 +1182,10 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
     let w = s.work();
     // A full four-strip board needs space for all of its actions without
     // scrolling. Keep the clock and live status beside the short preview.
+    if s.cable_brief() {
+        quote::decision(p, ui, s, small, portrait);
+        return;
+    }
     let directory = portrait && actions::choosing(s);
     let (title, icon, tint) = s.title();
     p.spawn(row(10.)).with_children(|r| {
@@ -1722,6 +1728,7 @@ pub(super) fn refresh(
             w.ticket_step,
             (
                 s.guided,
+                s.parts_expanded,
                 s.pack,
                 s.breaker_close,
                 choosing.then_some((s.chosen, w.circuit)),
@@ -1771,7 +1778,7 @@ pub(super) fn refresh(
     commands.entity(body).with_children(|root| {
         toolbar(root, &ui, s, compact, show, window.width() / scale.0);
         work_card(root, &ui, s, compact, small, width);
-        if !compact {
+        if !compact && !s.cable_brief() {
             actions::dock(root, &ui, s, window.width() / scale.0);
         }
         if show && !s.leaving() && !s.briefing && s.tool.is_none() && w.remaining <= 0. {
@@ -1997,7 +2004,9 @@ fn toolbar(
                 if !s.practice {
                     stack.spawn((Live::Station, ui.label("", 14., MINT)));
                 }
-                stack.spawn((Clock, ui.label("", 14., PAPER)));
+                if !s.cable_brief() {
+                    stack.spawn((Clock, ui.label("", 14., PAPER)));
+                }
             });
             if show && !s.briefing {
                 if !s.leaving() && !s.travelling() && s.tool.is_none() && w.remaining <= 0. {
@@ -2011,7 +2020,7 @@ fn toolbar(
                 ui.small(r, "Pause", Pause, false);
             }
         });
-        if show && s.briefing && view_width > 1160. {
+        if show && s.briefing && !s.cable_brief() && view_width > 1160. {
             root.spawn((
                 Node {
                     border_radius: BorderRadius::all(px(7.)),

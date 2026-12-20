@@ -48,9 +48,10 @@ fn exchange(
                     let schedule = &payload["chargingSchedule"][0];
                     assert_eq!(payload["chargingLimit"]["chargingLimitSource"], "Other");
                     assert_eq!(schedule["chargingRateUnit"], "W");
+                    let period = &schedule["chargingSchedulePeriod"][0];
                     assert_eq!(
-                        schedule["chargingSchedulePeriod"][0]["limit"],
-                        json!(OPERATOR_LIMIT_KW * 1000.)
+                        period["limit"].as_f64(),
+                        Some(f64::from(OPERATOR_LIMIT_KW) * 1000.)
                     );
                     json!({})
                 }

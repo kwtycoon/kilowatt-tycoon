@@ -70,6 +70,7 @@ pub(super) enum ButtonAction {
     SendAway(Entity),
     AfterVisit,
     Guidance,
+    PartsAndCosts,
     Leave,
     Pause,
     Overview,
@@ -166,6 +167,7 @@ pub(super) struct Session {
     tech_available: bool,
     retry: bool,
     pub(super) briefing: bool,
+    parts_expanded: bool,
     pub(super) guided: bool,
     pub(super) module_kw: [f32; 3],
     pub(super) occupancy: BayStatus,
@@ -396,6 +398,17 @@ impl Session {
             && (self.chosen || w.off)
             && w.remaining <= 0.
     }
+    // Ticketed cable repairs have a known goal. Put the choice of who
+    // does the work first. Keep occupied bays and free-form jobs separate.
+    fn cable_brief(&self) -> bool {
+        self.briefing
+            && !self.paused
+            && !self.practice
+            && self.occupancy == BayStatus::Free
+            && self.work().power.task == ServiceTask::Cable
+            && self.work().quote.fault.is_some()
+    }
+
     fn frame(&mut self) {
         self.breaker_close = false;
         self.pitch = 0.;
@@ -877,6 +890,7 @@ pub(super) fn control(
             travel: host::walk::Travel::new(host::walk::Travel::REPAIR),
             readings: default(),
             briefing: true,
+            parts_expanded: false,
             guided: input.flow.guided,
             module_kw: [0.; 3],
             occupancy: desk.bay_status(id),
@@ -1047,6 +1061,11 @@ pub(super) fn control(
             Some(ButtonAction::Resume) => {
                 s.paused = false;
                 s.leave_prompt = false;
+                false
+            }
+            Some(ButtonAction::PartsAndCosts) if s.cable_brief() => {
+                s.parts_expanded = !s.parts_expanded;
+                s.release_pointer();
                 false
             }
             Some(ButtonAction::Guidance) if s.can_guide() => {

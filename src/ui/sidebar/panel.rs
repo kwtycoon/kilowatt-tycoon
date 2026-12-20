@@ -93,13 +93,16 @@ pub struct PlusButton;
 #[derive(Component, Clone, Copy)]
 pub struct SliderFill(pub StrategyControl);
 
-/// Marker for slider track bars - stores which control it represents
-#[derive(Component, Clone, Copy)]
-pub struct SliderTrack(pub StrategyControl);
+pub(super) const RAIL_INSET: f32 = 9.;
 
-/// Marker for slider label text (the descriptive label, not the value)
-#[derive(Component, Clone, Copy)]
-pub struct SliderLabelText(pub StrategyControl);
+#[derive(Component)]
+pub(super) struct SliderThumb(pub StrategyControl);
+
+#[derive(Component)]
+pub struct SliderValue(pub StrategyControl);
+
+#[derive(Component)]
+pub struct SliderHandle(pub StrategyControl);
 
 /// Marker for the outermost column node wrapping an entire slider control.
 /// Toggling `Display` on this hides/shows the whole slider (label, value, buttons, bar).
@@ -126,7 +129,9 @@ fn adjustment_button(
     row.spawn((
         Button,
         Node {
-            width: px(32.),
+            width: px(34.),
+            flex_shrink: 0.,
+            border_radius: BorderRadius::all(px(6)),
             height: percent(100),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
@@ -152,12 +157,11 @@ fn adjustment_button(
 /// If `help_text` is `Some`, an info icon is added to the label row and a
 /// hidden help text block is spawned below the slider (toggled via
 /// `handle_info_button_clicks`).
-pub fn spawn_slider_control<M: Component>(
+pub fn spawn_slider_control(
     parent: &mut ChildSpawnerCommands,
     label: &str,
     initial_value: &str,
     control: StrategyControl,
-    label_marker: M,
     image_assets: &ImageAssets,
     help_text: Option<&str>,
 ) {
@@ -197,7 +201,6 @@ pub fn spawn_slider_control<M: Component>(
                                 ..default()
                             },
                             TextColor(colors::TEXT_SECONDARY),
-                            SliderLabelText(control),
                         ));
                         if help_text.is_some() {
                             left.spawn((
@@ -227,11 +230,15 @@ pub fn spawn_slider_control<M: Component>(
                         Name::new(format!("Reading/Strategy/{control:?}")),
                         Text::new(initial_value),
                         TextFont {
-                            font_size: FontSize::Px(12.0),
+                            font_size: FontSize::Px(if control == StrategyControl::EnergyPrice {
+                                21.
+                            } else {
+                                15.
+                            }),
                             ..default()
                         },
                         TextColor(colors::TYCOON_GREEN),
-                        label_marker,
+                        SliderValue(control),
                     ));
                 });
 
@@ -241,31 +248,65 @@ pub fn spawn_slider_control<M: Component>(
                     flex_direction: FlexDirection::Row,
                     column_gap: Val::Px(4.0),
                     width: Val::Percent(100.0),
-                    height: Val::Px(24.0),
+                    height: Val::Px(32.0),
                     ..default()
                 })
                 .with_children(|row| {
                     adjustment_button(row, control, MinusButton, "Decrease", "−");
 
-                    // Visual bar (non-interactive indicator)
+                    // The full height is interactive, including the space above the rail.
                     row.spawn((
+                        Button,
+                        Name::new(format!("Slide {control:?}")),
+                        SliderHandle(control),
                         Node {
-                            flex_grow: 1.0,
-                            height: Val::Percent(100.0),
+                            flex_grow: 1.,
+                            height: percent(100),
+                            padding: UiRect::horizontal(px(RAIL_INSET)),
+                            align_items: AlignItems::Center,
                             ..default()
                         },
-                        BackgroundColor(colors::SLIDER_TRACK),
-                        SliderTrack(control),
                     ))
-                    .with_child((
-                        Node {
-                            width: Val::Percent(50.0),
-                            height: Val::Percent(100.0),
-                            ..default()
-                        },
-                        BackgroundColor(colors::SLIDER_FILL),
-                        SliderFill(control),
-                    ));
+                    .with_children(|area| {
+                        area.spawn((
+                            Node {
+                                width: percent(100),
+                                height: px(7),
+                                border_radius: BorderRadius::MAX,
+                                ..default()
+                            },
+                            Pickable::IGNORE,
+                            BackgroundColor(colors::SLIDER_TRACK),
+                        ))
+                        .with_children(|rail| {
+                            rail.spawn((
+                                Node {
+                                    height: percent(100),
+                                    border_radius: BorderRadius::MAX,
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                                BackgroundColor(colors::SLIDER_FILL),
+                                SliderFill(control),
+                            ))
+                            .with_child((
+                                Node {
+                                    position_type: PositionType::Absolute,
+                                    right: px(-8),
+                                    top: px(-4.5),
+                                    width: px(16),
+                                    height: px(16),
+                                    border_radius: BorderRadius::MAX,
+                                    border: UiRect::all(px(3)),
+                                    ..default()
+                                },
+                                Pickable::IGNORE,
+                                BackgroundColor(Color::srgb(1., 0.96, 0.84)),
+                                BorderColor::all(colors::SLIDER_FILL),
+                                SliderThumb(control),
+                            ));
+                        });
+                    });
 
                     adjustment_button(row, control, PlusButton, "Increase", "+");
                 });

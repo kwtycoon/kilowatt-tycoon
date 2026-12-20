@@ -4,7 +4,7 @@ use super::{Plan, Session, Site};
 use crate::{components::*, resources::*};
 use bevy::prelude::*;
 use kwt_engine::equipment::SiteInstallation;
-use kwt_server::{Layout, Visit};
+use kwt_server::{Layout, Outlet, Visit};
 use std::collections::BTreeMap;
 
 #[derive(Component)]
@@ -165,6 +165,30 @@ fn read_outlet(c: &mut Charger, s: &Site, index: usize) {
     c.connectors.finish = o.finish;
 }
 
+// Only project evidence attached to this visit. A waiting driver can
+// already have the same outlet assigned as the driver still plugged in.
+fn visit_mood(phase: MovementPhase, v: &Visit, charging: Option<&Outlet>) -> DriverMood {
+    use crate::systems::emotion::{charging_reaction, driver_mood};
+    match phase {
+        MovementPhase::DepartingAngry => DriverMood::Angry,
+        MovementPhase::DepartingHappy if v.kwh > 0. => DriverMood::Happy,
+        _ if v.stage == "stuck" => DriverMood::Impatient,
+        _ if v.target_kwh > 0. && v.kwh >= v.target_kwh => DriverMood::Happy,
+        _ => match charging {
+            Some(o) if o.kw > 0. => {
+                let progress = if v.target_kwh > 0. {
+                    v.kwh / v.target_kwh
+                } else {
+                    0.
+                };
+                driver_mood(charging_reaction(progress, Some((o.kw, o.requested_kw))).0)
+            }
+            Some(o) if o.requested_kw > 0. => DriverMood::Impatient,
+            _ => DriverMood::Neutral,
+        },
+    }
+}
+
 impl Projection {
     fn lot(plan: &Plan, s: &Site) -> SiteState {
         let id = SiteId(s.id);
@@ -256,11 +280,17 @@ impl Projection {
                 .id()
         });
         let assigned_charger = v.outlet.map(|i| self.chargers[i]);
+        let charging = v.outlet.map(|i| &s.outlets[i]).filter(|o| {
+            o.charging
+                && o.contact
+                    .as_ref()
+                    .is_some_and(|contact| contact.visit == name)
+        });
         let state = match v.stage.as_str() {
             "drive" => DriverState::Arriving,
             "queue" => DriverState::Queued,
             "depart" => DriverState::Leaving,
-            _ if v.outlet.is_some_and(|i| s.outlets[i].charging) => DriverState::Charging,
+            _ if charging.is_some() => DriverState::Charging,
             _ => DriverState::WaitingForCharger,
         };
         let phase = match v.movement.as_str() {
@@ -275,6 +305,7 @@ impl Projection {
                 id: name.to_owned(),
                 vehicle_type: v.vehicle,
                 inlet: v.inlet,
+                mood: visit_mood(phase, v, charging),
                 charge_received_kwh: v.kwh,
                 charge_needed_kwh: v.target_kwh,
                 assigned_charger,
@@ -580,5 +611,37 @@ fn project_service(
                 repair_remaining,
             },
         };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn projected_moods_use_the_visit_and_delivered_power_without_a_local_timer() {
+        use DriverMood::*;
+        use MovementPhase::*;
+        let mut visit = Visit {
+            target_kwh: 20.,
+            kwh: 10.,
+            ..default()
+        };
+        assert_eq!(visit_mood(Parked, &visit, None), Neutral);
+        let mut outlet = Outlet::default();
+        outlet.kw = 60.;
+        outlet.requested_kw = 100.;
+        assert_eq!(visit_mood(Parked, &visit, Some(&outlet)), Happy);
+        outlet.kw = 35.;
+        assert_eq!(visit_mood(Parked, &visit, Some(&outlet)), Impatient);
+        outlet.kw = 0.;
+        assert_eq!(visit_mood(Parked, &visit, Some(&outlet)), Impatient);
+        visit.kwh = visit.target_kwh;
+        assert_eq!(visit_mood(Parked, &visit, None), Happy);
+        visit.stage = "stuck".into();
+        assert_eq!(visit_mood(Parked, &visit, None), Impatient);
+        assert_eq!(visit_mood(DepartingAngry, &visit, None), Angry);
+        assert_eq!(visit_mood(DepartingHappy, &visit, None), Happy);
+        assert_eq!(visit_mood(DepartingHappy, &Visit::default(), None), Neutral);
     }
 }

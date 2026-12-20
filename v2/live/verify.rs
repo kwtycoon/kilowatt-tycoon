@@ -29,6 +29,9 @@ mod cart_test;
 #[path = "cast_test.rs"]
 mod cast_test;
 
+#[path = "moods_test.rs"]
+mod moods_test;
+
 #[path = "fleet_test.rs"]
 mod fleet_test;
 
@@ -148,6 +151,9 @@ pub(super) fn install(app: &mut App) {
         Update,
         kilowatt_tycoon::systems::RandomIncidents.run_if(|| false),
     );
+    if moods_test::install_fleet(app) {
+        return;
+    }
     if super::preview::option("verify-frostpeak") {
         frostpeak::install(app);
         return;
@@ -202,7 +208,7 @@ pub(super) fn install(app: &mut App) {
         fleet_test::install(app);
         return;
     }
-    if !routes {
+    if !routes && !std::env::args().any(|s| s == "--verify-moods") {
         record::Recording::install(app);
     }
     let every_bay =
@@ -254,6 +260,9 @@ pub(super) fn install(app: &mut App) {
         if std::env::args().any(|s| s == "--verify-people") {
             app.world_mut().resource_mut::<Run>().cast = true;
             super::people::portraits::install(app);
+        } else if std::env::args().any(|s| s == "--verify-moods") {
+            app.world_mut().resource_mut::<Run>().cast = true;
+            moods_test::install(app);
         } else if std::env::args().any(|s| s == "--verify-cast") {
             app.world_mut().resource_mut::<Run>().cast = true;
             cast_test::install(app);

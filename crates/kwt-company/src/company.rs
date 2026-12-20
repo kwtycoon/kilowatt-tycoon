@@ -64,6 +64,11 @@ pub enum Action {
         control: StrategyControl,
         decrease: bool,
     },
+    /// Absolute, zero-based position on the setting's shared scale.
+    SetStrategy {
+        control: StrategyControl,
+        step: u8,
+    },
     PowerOffer {
         sequence: u64,
     },
@@ -194,7 +199,7 @@ pub struct Company {
 impl Company {
     pub const CHECKPOINT_VERSION: u32 = 3;
     /// The browser and host must use compatible snapshots and game commands.
-    pub const INTERFACE_VERSION: u32 = 9;
+    pub const INTERFACE_VERSION: u32 = 10;
 
     /// The shared command and snapshot contract. Layout revisions identify the
     /// bundled plans, independently of the campaign and protocol save formats.
@@ -428,9 +433,13 @@ impl Company {
                     .try_purchase(*id, &mut state.game)
                     .map_err(|_| "upgrade unavailable")?;
             }
-            Action::Strategy { control, decrease } => {
+            Action::Strategy { control, .. } | Action::SetStrategy { control, .. } => {
                 let previous = site.service_strategy.pricing.clone();
-                control.adjust(site, *decrease)?;
+                match command.action {
+                    Action::Strategy { decrease, .. } => control.adjust(site, decrease)?,
+                    Action::SetStrategy { step, .. } => control.set_step(site, step)?,
+                    _ => unreachable!(),
+                }
                 if previous != site.service_strategy.pricing {
                     let change = Command::Operate {
                         network_id: command.network_id.clone(),

@@ -9,6 +9,7 @@ pub mod operations_panel;
 pub mod panel;
 pub mod power_panel_inline;
 pub mod rent_panel;
+mod sliders;
 pub mod start_day;
 pub mod strategy_panels;
 pub mod upgrades_panel;
@@ -474,6 +475,7 @@ impl Plugin for SidebarPlugin {
         #[cfg(feature = "v2")]
         grid_import::install(app);
         // Initialize resources
+        app.init_resource::<sliders::SliderDrag>();
         app.init_resource::<NavigationState>();
         app.init_resource::<PlacementGuide>();
 
@@ -487,25 +489,16 @@ impl Plugin for SidebarPlugin {
                 sync_secondary_tab_colors,
                 update_panel_visibility_from_nav,
                 // Strategy panel updates
-                update_strategy_panel_values,
-                update_slider_fill_widths,
-                handle_strategy_panel_buttons,
+                sliders::handle_strategy_panel_buttons.after(crate::states::ui_touch_scroll_system),
+                sliders::update_controls,
+                sliders::update_readings,
                 update_summary_panel_values,
                 handle_upgrade_purchases,
                 update_upgrade_button_states,
-                // BESS mode / peak shave labels
-                update_bess_mode_label,
-                update_peak_shave_label,
                 // Recurring service expenses
                 update_running_costs,
-                // Dynamic pricing
-                update_dynamic_pricing_labels,
-                update_dynamic_pricing_visibility,
                 // Lock / hack overlay updates
                 (update_upgrade_locks, update_hack_overlay_visibility),
-                // Visual disabled state for upgrade-gated controls
-                update_maintenance_control_visual_state,
-                update_power_control_visual_state,
                 // Info button toggle for help text
                 handle_info_button_clicks,
             )

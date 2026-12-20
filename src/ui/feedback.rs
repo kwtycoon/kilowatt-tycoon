@@ -45,11 +45,12 @@ impl Response {
             Phase::Applied => "Applied",
             Phase::Rejected => "Unavailable",
         };
-        if self.detail.is_empty() {
-            format!("{}   ·   {status}", self.title)
+        let detail = if self.detail.is_empty() {
+            status
         } else {
-            format!("{}   ·   {}", self.title, self.detail)
-        }
+            &self.detail
+        };
+        format!("{}  |  {detail}", self.title)
     }
 }
 

@@ -1,7 +1,37 @@
 //! The drawer, shortcut handlers and company all consult the same setting.
 //! A client can preview the result. The owner recomputes it at commit time.
-use super::{PricingMode, SolarExportPolicy, StrategyControl, WarrantyTier};
-use crate::resources::{SiteState, site_energy::BessMode};
+use super::{PricingMode, ServiceStrategy, SolarExportPolicy, StrategyControl, WarrantyTier};
+use crate::resources::{
+    SiteState,
+    site_energy::{BessMode, BessState},
+};
+
+// The order is part of the game command contract. A drag names one
+// absolute detent, independent of the frame rate or the previous value.
+const MODES: [PricingMode; 4] = [
+    PricingMode::Flat,
+    PricingMode::TouLinked,
+    PricingMode::CostPlus,
+    PricingMode::DemandResponsive,
+];
+const SOLAR: [SolarExportPolicy; 3] = [
+    SolarExportPolicy::Never,
+    SolarExportPolicy::ExcessOnly,
+    SolarExportPolicy::MaxExport,
+];
+const WARRANTY: [WarrantyTier; 4] = [
+    WarrantyTier::None,
+    WarrantyTier::Standard,
+    WarrantyTier::Comprehensive,
+    WarrantyTier::Premium,
+];
+const STORAGE: [BessMode; 5] = [
+    BessMode::PeakShaving,
+    BessMode::TouArbitrage,
+    BessMode::GridExport,
+    BessMode::Backup,
+    BessMode::Manual,
+];
 
 #[derive(Clone, Copy)]
 struct Scale {
@@ -21,13 +51,32 @@ impl Scale {
         }
     }
 
-    fn choices(index: u8, count: u8) -> Self {
-        Self::range(index as f32, 0., (count - 1) as f32, 0.)
+    fn choices<T: PartialEq>(current: T, values: &[T]) -> Self {
+        let index = values
+            .iter()
+            .position(|v| *v == current)
+            .expect("complete setting choices");
+        Self::range(index as f32, 0., (values.len() - 1) as f32, 0.)
+    }
+
+    fn steps(self) -> u8 {
+        if self.step == 0. {
+            self.max as u8
+        } else {
+            ((self.max - self.min) / self.step).round() as u8
+        }
+    }
+
+    fn value(self, index: u8) -> f32 {
+        if self.step == 0. {
+            return f32::from(index);
+        }
+        ((self.min + f32::from(index) * self.step) * 100.).round() / 100.
     }
 
     fn next(self, decrease: bool) -> Result<f32, &'static str> {
         if self.step == 0. {
-            return Ok(self.current);
+            return Ok((self.current + if decrease { -1. } else { 1. }).rem_euclid(self.max + 1.));
         }
         let delta = if decrease { -self.step } else { self.step };
         // Price bounds must meet exactly even after many 0.05 and 0.10 steps.
@@ -86,43 +135,38 @@ impl StrategyControl {
             Self::SurgeMultiplier => Scale::range(p.surge.multiplier, 1., 3., 0.10),
             Self::SurgeThreshold => Scale::range(p.surge.threshold, 0.50, 0.90, 0.05),
             Self::PeakShaveThreshold => Scale::range(b.peak_shave_threshold, 0.40, 0.90, 0.05),
-            Self::SolarExportPolicy => Scale::choices(
-                match s.solar_export_policy {
-                    SolarExportPolicy::Never => 0,
-                    SolarExportPolicy::ExcessOnly => 1,
-                    SolarExportPolicy::MaxExport => 2,
-                },
-                3,
-            ),
-            Self::PricingMode => Scale::choices(
-                match p.mode {
-                    PricingMode::Flat => 0,
-                    PricingMode::TouLinked => 1,
-                    PricingMode::CostPlus => 2,
-                    PricingMode::DemandResponsive => 3,
-                },
-                4,
-            ),
-            Self::WarrantyTier => Scale::choices(
-                match s.warranty_tier {
-                    WarrantyTier::None => 0,
-                    WarrantyTier::Standard => 1,
-                    WarrantyTier::Comprehensive => 2,
-                    WarrantyTier::Premium => 3,
-                },
-                4,
-            ),
-            Self::BessMode => Scale::choices(
-                match b.mode {
-                    BessMode::PeakShaving => 0,
-                    BessMode::TouArbitrage => 1,
-                    BessMode::GridExport => 2,
-                    BessMode::Backup => 3,
-                    BessMode::Manual => 4,
-                },
-                5,
-            ),
+            Self::SolarExportPolicy => Scale::choices(s.solar_export_policy, &SOLAR),
+            Self::PricingMode => Scale::choices(p.mode, &MODES),
+            Self::WarrantyTier => Scale::choices(s.warranty_tier, &WARRANTY),
+            Self::BessMode => Scale::choices(b.mode, &STORAGE),
         }
+    }
+
+    pub const PRICING_MODES: [PricingMode; 4] = MODES;
+
+    /// Snap to an allowed position, including the other Cost-Plus bound.
+    pub fn slider_step(self, site: &SiteState, fraction: f32) -> u8 {
+        let scale = self.scale(site);
+        let mut index = (fraction.clamp(0., 1.) * f32::from(scale.steps())).round() as u8;
+        let bounds = &site.service_strategy.pricing.cost_plus;
+        match self {
+            Self::CostPlusFloor => {
+                while index > 0 && scale.value(index) > bounds.ceiling {
+                    index -= 1;
+                }
+            }
+            Self::CostPlusCeiling => {
+                while index < scale.steps() && scale.value(index) < bounds.floor {
+                    index += 1;
+                }
+            }
+            _ => {}
+        }
+        index
+    }
+
+    pub fn step_percent(self, site: &SiteState, step: u8) -> f32 {
+        100. * f32::from(step) / f32::from(self.scale(site).steps())
     }
 
     pub fn fill_percent(self, site: &SiteState) -> f32 {
@@ -173,6 +217,11 @@ impl StrategyControl {
     }
 
     fn proposed(self, site: &SiteState, decrease: bool) -> Result<f32, &'static str> {
+        self.allowed(site)?;
+        self.validate(site, self.scale(site).next(decrease)?)
+    }
+
+    pub fn allowed(self, site: &SiteState) -> Result<(), &'static str> {
         let p = &site.service_strategy.pricing;
         match self {
             Self::PowerDensity
@@ -193,7 +242,11 @@ impl StrategyControl {
         if !self.visible(site) {
             return Err("Setting unavailable in this mode");
         }
-        let next = self.scale(site).next(decrease)?;
+        Ok(())
+    }
+
+    fn validate(self, site: &SiteState, next: f32) -> Result<f32, &'static str> {
+        let p = &site.service_strategy.pricing;
         match self {
             Self::CostPlusFloor if next > p.cost_plus.ceiling => {
                 Err("Minimum price exceeds maximum")
@@ -205,9 +258,40 @@ impl StrategyControl {
 
     pub fn adjust(self, site: &mut SiteState, decrease: bool) -> Result<(), &'static str> {
         let next = self.proposed(site, decrease)?;
-        let s = &mut site.service_strategy;
+        self.write(&mut site.service_strategy, &mut site.bess_state, next);
+        Ok(())
+    }
+
+    fn checked_step(self, site: &SiteState, step: u8) -> Result<f32, &'static str> {
+        self.allowed(site)?;
+        let scale = self.scale(site);
+        if step > scale.steps() {
+            return Err("Setting out of range");
+        }
+        self.validate(site, scale.value(step))
+    }
+
+    pub fn set_step(self, site: &mut SiteState, step: u8) -> Result<(), &'static str> {
+        let value = self.checked_step(site, step)?;
+        self.write(&mut site.service_strategy, &mut site.bess_state, value);
+        Ok(())
+    }
+
+    /// Project the candidate into scratch settings only, never into the viewed site.
+    pub fn preview_step(
+        self,
+        site: &SiteState,
+        step: u8,
+    ) -> Result<(ServiceStrategy, BessState), &'static str> {
+        let value = self.checked_step(site, step)?;
+        let mut strategy = site.service_strategy.clone();
+        let mut storage = site.bess_state.clone();
+        self.write(&mut strategy, &mut storage, value);
+        Ok((strategy, storage))
+    }
+
+    fn write(self, s: &mut ServiceStrategy, b: &mut BessState, next: f32) {
         let p = &mut s.pricing;
-        let b = &mut site.bess_state;
         match self {
             Self::EnergyPrice => p.flat.price_kwh = next,
             Self::IdleFee => s.idle_fee_min = next,
@@ -223,36 +307,11 @@ impl StrategyControl {
             Self::SurgeMultiplier => p.surge.multiplier = next,
             Self::SurgeThreshold => p.surge.threshold = next,
             Self::PeakShaveThreshold => b.peak_shave_threshold = next,
-            Self::PricingMode => {
-                p.mode = if decrease {
-                    p.mode.prev()
-                } else {
-                    p.mode.next()
-                }
-            }
-            Self::SolarExportPolicy => {
-                s.solar_export_policy = if decrease {
-                    s.solar_export_policy.prev()
-                } else {
-                    s.solar_export_policy.next()
-                }
-            }
-            Self::WarrantyTier => {
-                s.warranty_tier = if decrease {
-                    s.warranty_tier.prev()
-                } else {
-                    s.warranty_tier.next()
-                }
-            }
-            Self::BessMode => {
-                b.mode = if decrease {
-                    b.mode.prev()
-                } else {
-                    b.mode.next()
-                }
-            }
+            Self::PricingMode => p.mode = MODES[next as usize],
+            Self::SolarExportPolicy => s.solar_export_policy = SOLAR[next as usize],
+            Self::WarrantyTier => s.warranty_tier = WARRANTY[next as usize],
+            Self::BessMode => b.mode = STORAGE[next as usize],
         }
-        Ok(())
     }
 }
 
@@ -366,6 +425,25 @@ mod tests {
             let scale = control.scale(&site);
             assert!(control.visible(&site), "{control:?}");
             assert!(!control.label().is_empty());
+            assert!(control.set_step(&mut site, scale.steps() + 1).is_err());
+            for step in 0..=scale.steps() {
+                let fraction = f32::from(step) / f32::from(scale.steps());
+                assert_eq!(control.slider_step(&site, fraction), step, "{control:?}");
+                let before = control.scale(&site).current;
+                let (strategy, storage) = control.preview_step(&site, step).unwrap();
+                assert_eq!(control.scale(&site).current, before);
+                control.set_step(&mut site, step).unwrap();
+                assert_eq!(control.scale(&site).current, scale.value(step));
+                assert!((control.fill_percent(&site) - fraction * 100.).abs() < 0.001);
+                site.service_strategy = strategy;
+                site.bess_state = storage;
+                assert_eq!(control.scale(&site).current, scale.value(step));
+            }
+            control.write(
+                &mut site.service_strategy,
+                &mut site.bess_state,
+                scale.current,
+            );
             if scale.step == 0. {
                 for decrease in [false, true] {
                     let mut seen = std::collections::BTreeSet::new();

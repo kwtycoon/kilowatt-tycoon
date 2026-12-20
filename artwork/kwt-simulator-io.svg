@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="950" height="246" viewBox="0 0 950 246"
+     stroke-linecap="round" stroke-linejoin="round" text-anchor="middle" role="img" aria-labelledby="title desc"
+     font-family="Bradley Hand,Segoe Print,Comic Sans MS,Arial,sans-serif" font-weight="bold">
+  <title id="title">One charger controlled through an external simulator</title>
+  <desc id="desc">The host sends measured Wh to the simulator over Socket.IO. The simulator reports MeterValues to a CSMS over OCPP 1.6J. A charging profile comes back as a 20 kW limit.</desc>
+  <defs>
+    <pattern id="dots" width="18" height="18" patternUnits="userSpaceOnUse">
+      <circle cx="8" cy="8" r=".95" fill="#dfe4de"/>
+    </pattern>
+  </defs>
+  <rect width="950" height="246" fill="#fffcf5"/>
+  <rect width="950" height="246" fill="url(#dots)"/>
+  <g transform="translate(114 102) rotate(-2)">
+    <g transform="scale(.92)">
+      <path d="M-99 44q87 -4 201 0" fill="none" stroke="#a7ada9" stroke-width="2"/>
+      <path d="M24 36l-1 -80q1 -8 9 -8l32 -1q7 0 6 9l-1 81Z" fill="#a9ead4" stroke="#183047" stroke-width="3"/>
+      <path d="M31 -42l30 1v17l-30 1z" fill="#183047" stroke="#183047" stroke-width="3"/>
+      <path d="M71 -35C100 -29 93 16 80 16S81 -17 72 -17 M25 37h50 M32 29v-14M38 29V19M44 29V14" fill="none" stroke="#183047" stroke-width="3"/>
+      <path d="M50 -14l-10 16h8l-4 12 14 -18h-8l6 -10z" fill="#ffda72" stroke="#183047" stroke-width="2"/>
+      <path d="M-84 32q-7 -3 -3 -21l16 -4 14 -20q5 -5 30 -4l14 2L5 6q20 3 20 13l1 13z" fill="#cae6fc" stroke="#183047" stroke-width="3"/>
+      <path d="M-62 5l11 -15 15 -1 1 16zm33 -16l13 2L-3 5l-25 0z" fill="#fffcf5" stroke="#183047" stroke-width="2.4"/>
+      <path d="M-27 13h7M15 15l8 1M-87 17h6 M-98 3h13m-20 10h9" fill="none" stroke="#183047" stroke-width="3"/>
+      <circle cx="-63" cy="32" r="12" fill="#183047" stroke="#183047" stroke-width="3"/>
+      <circle cx="-63" cy="32" r="5" fill="#fffcf5" stroke="#183047" stroke-width="1"/>
+      <circle cx="1" cy="32" r="12" fill="#183047" stroke="#183047" stroke-width="3"/>
+      <circle cx="1" cy="32" r="5" fill="#fffcf5" stroke="#183047" stroke-width="1"/>
+      <path d="M17 23Q41 45 46 15" fill="none" stroke="#183047" stroke-width="2.8"/>
+    </g>
+  </g>
+  <path d="M40 187 q71 -7 149 -2" fill="none" stroke="#a9ead4" stroke-width="14"/>
+  <text x="114" y="190" transform="rotate(-1 114 190)" font-size="29" fill="#183047">KWT host</text>
+  <text x="114" y="222" font-size="21" fill="#425366">Engine + adapter</text>
+  <g transform="translate(296 100)">
+    <path d="M-74 -12Q-12 -23 74 -13l-12 -10M74 -13l-14 8" fill="none" stroke="#1764a4" stroke-width="3"/>
+    <text x="0" y="-32" transform="rotate(-1 0 -32)" font-size="24" fill="#1764a4">Meter (Wh)</text>
+    <path d="M74 14Q4 24 -74 15l12 -8M-74 15l13 10" fill="none" stroke="#007665" stroke-width="3"/>
+    <text x="0" y="51" transform="rotate(1 0 51)" font-size="24" fill="#007665">20 kW limit</text>
+  </g>
+  <text x="296" y="107" font-size="20" fill="#183047">Socket.IO</text>
+  <g transform="translate(475 102) rotate(-2)">
+    <g transform="scale(.92)">
+      <path d="M-43 45l2 -92q0 -6 8 -5l51 -1q6 1 6 7l1 91z" fill="#a9ead4" stroke="#183047" stroke-width="3"/>
+      <path d="M-31 -40l43 -1v26l-44 1z" fill="#fffcf5" stroke="#183047" stroke-width="3"/>
+      <path d="M-26 -27h9l5 -8 6 15 6 -9h7" fill="none" stroke="#007665" stroke-width="2.8"/>
+      <path d="M-5 -5l-17 25h14l-7 17 22 -27H-6L1 -5z" fill="#ffda72" stroke="#183047" stroke-width="3"/>
+      <path d="M-55 45h89 M24 -34q35 0 34 46 0 27 -12 26T38 2 M31 0l2 -18 13 2 -1 17z M36 -18v-9m8 10 1 -9" fill="none" stroke="#183047" stroke-width="3"/>
+      <path d="M-63 -24l-10 16 10 17M69 -6l10 13 -10 15" fill="none" stroke="#007665" stroke-width="3"/>
+    </g>
+  </g>
+  <path d="M401 187 q71 -7 149 -2" fill="none" stroke="#ffda72" stroke-width="14"/>
+  <text x="475" y="190" transform="rotate(-1 475 190)" font-size="29" fill="#183047">CP Simulator</text>
+  <text x="475" y="222" font-size="21" fill="#425366">External charger</text>
+  <g transform="translate(660 100)">
+    <path d="M-74 -12Q-12 -23 74 -13l-12 -10M74 -13l-14 8" fill="none" stroke="#1764a4" stroke-width="3"/>
+    <text x="0" y="-32" transform="rotate(-1 0 -32)" font-size="24" fill="#1764a4">MeterValues</text>
+    <path d="M74 14Q4 24 -74 15l12 -8M-74 15l13 10" fill="none" stroke="#007665" stroke-width="3"/>
+    <text x="0" y="51" transform="rotate(1 0 51)" font-size="20" fill="#007665">SetChargingProfile</text>
+  </g>
+  <text x="660" y="107" font-size="20" fill="#183047">OCPP 1.6J</text>
+  <g transform="translate(836 102) rotate(-2)">
+    <g transform="scale(.92)">
+      <g transform="translate(0 -44)">
+        <path d="M-55 0Q2 -2 53 0L55 23Q0 26 -54 24Z" fill="#ffda72" stroke="#183047" stroke-width="3"/>
+        <circle cx="-41" cy="12" r="3" fill="#007665" stroke="#007665" stroke-width="1"/>
+        <path d="M19 9v6M27 8v7M35 9v6 M-30 12h14" fill="none" stroke="#183047" stroke-width="2.5"/>
+      </g>
+      <g transform="translate(0 -13)">
+        <path d="M-55 0Q2 -2 53 0L55 23Q0 26 -54 24Z" fill="#fffcf5" stroke="#183047" stroke-width="3"/>
+        <circle cx="-41" cy="12" r="3" fill="#007665" stroke="#007665" stroke-width="1"/>
+        <path d="M19 9v6M27 8v7M35 9v6 M-30 12h14" fill="none" stroke="#183047" stroke-width="2.5"/>
+      </g>
+      <g transform="translate(0 18)">
+        <path d="M-55 0Q2 -2 53 0L55 23Q0 26 -54 24Z" fill="#fffcf5" stroke="#183047" stroke-width="3"/>
+        <circle cx="-41" cy="12" r="3" fill="#007665" stroke="#007665" stroke-width="1"/>
+        <path d="M19 9v6M27 8v7M35 9v6 M-30 12h14" fill="none" stroke="#183047" stroke-width="2.5"/>
+      </g>
+      <path d="M-62 47h124M-70 -47l-9 -9m13 2 -2 -10M62 -41l14 -8" fill="none" stroke="#183047" stroke-width="3"/>
+    </g>
+  </g>
+  <path d="M762 187 q71 -7 149 -2" fill="none" stroke="#cae6fc" stroke-width="14"/>
+  <text x="836" y="190" transform="rotate(-1 836 190)" font-size="29" fill="#183047">Real CSMS</text>
+  <text x="836" y="222" font-size="19" fill="#425366">Test via csms-drivers</text>
+</svg>
