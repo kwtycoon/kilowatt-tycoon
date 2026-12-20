@@ -23,7 +23,7 @@ Twenty-nine of 50 tasks have passed every check. All six milestones remain open.
 | Can another application run the game? | [Rust embedding examples](../tools/network/README.md#embed-the-simulation-in-rust) run independently. [The installed example](CONNECTED_PLAY.md#try-the-installed-host) served the regular game to two tabs. The [handoff and recovery checks](#net-003-verify-two-tab-control-and-recovery) passed. The [local workerd test](#sdk-005-verify-the-installed-host-in-workerd) restored both adapters mid-charge. The [SDK catalog](EMBEDDING.md#campaign-locations-and-installed-layouts) exposes all eight properties and the layouts each can host. [Verify all five Rust examples](#srv-002-exercise-external-rust-consumers) against the candidate tag. |
 | Can an external system operate the network? | The installed host passed [independent tests](../tools/network/interop/README.md#m2-trace) with EVerest for OCPP 1.6J and 2.0.1 and ocpi-kit for OCPI 2.3.0. Repeat the [interoperability gate](#protocol-interoperability-gate) for the candidate. |
 | Is the shared HUD ready? | Both connected roles opened all six Manage entries. [Compare solo and connected play](#hud-001-verify-the-shared-game-hud), verify the effects of each setting and test feedback during recovery. The [visual comparison](#3d-002-verify-rendering-and-interaction) remains open. |
-| Which connected controls still need work? | Of 144 writes, 68 are routed, 30 partial and 46 missing. [Classify release scope](#hud-004-account-for-every-control) before the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host). Some of the remainder belongs to NET-008. |
+| Which connected controls still need work? | [Connected scope](#connected-scope-for-v20) covers operating an existing company. The [inventory](controls/README.md) has a host path for each required player change. Check the visible result in both roles, automatic outcomes, touch input, stale requests and shortcuts to deferred actions before the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host). |
 | Can we ship the 3D build? | The [solo checks](#qa-001-play-a-solo-company-through-multiple-days) cover all eight properties. The [service-shift recovery test](#qa-002-verify-repairs-and-persistence) now passes. Verify mid-shift view switching, frame budgets, two-hour soak and [platform matrix](#platform-matrix). |
 
 The [Bevy 0.20.1 architecture review](ARCHITECTURE_REVIEW.md) covers the original five crates and the new company library, records the replay and autosave fixes, and gives test cases for host retries, atomic construction and Company extraction.
@@ -62,7 +62,7 @@ Copy these lines under a task as needed. Keep large logs and captures in linked 
 - **Game.** The root Bevy game and [live 3D view](../v2/live/mod.rs) are the production path. Reuse the regular HUD for solo, controller and observer play. Launch in 3D by default. Retain explicit 2D launch and F6 switching in the same company.
 - **Rust.** `kwt-engine` owns station rules. `kwt-server` coordinates stations. [`kwt-company`](../crates/kwt-company/src/company.rs) owns finances, progression, player commands and gameplay snapshots. Station observations alone cannot populate the game. Keep rendering and input in the game.
 - **Embedding.** Ship Rust dependencies by Git tag and a downloadable private `@kwt/host` package. Keep `kwt-ocpp` and `kwt-ocpi` independent. The host owns credentials, transport, authorization, scheduling and persistence. One Company clock advances the network. Each `?network` tab renders confirmed state and sends player intents through the embedding page.
-- **Support.** Require core operations in connected play. Test the full solo game on desktop and web. Keep the existing native in-process demo. Relion Inc. releases its original work under [`GPL-3.0-only`](../README.md#license). Keep the [third-party notices](../NOTICE.md) with the packages.
+- **Support.** Ship [connected station operations](#connected-scope-for-v20) and test the full solo game on desktop and web. Keep the existing native in-process demo. Relion Inc. releases its original work under [`GPL-3.0-only`](../README.md#license). Keep the [third-party notices](../NOTICE.md) with the packages.
 
 ## Protocol interoperability gate
 
@@ -271,6 +271,20 @@ For each result, record the revision, host archive digest, peer implementation a
 
 Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [control inventory](controls/README.md) for coverage and the [HUD acceptance scenarios](HUD_PARITY.md#acceptance-scenarios) for expected behavior. For each supported company change, verify acceptance, refusal as an observer, a stale action after handoff or target replacement, and the confirmed result after restore. Record evidence once and link it from related tasks.
 
+### Connected scope for v2.0
+
+**Release decision · 2026-12-19.** Players join a company the host has already created. One connection controls all its stations. Each tab can choose a site, inspect it and manage its own camera, preferences and read state. The host owns time, permissions and recovery. The full solo campaign, classic view and hands-on Garage still ship and need [solo QA](#qa-001-play-a-solo-company-through-multiple-days).
+
+| Required in connected play | What has to work |
+| --- | --- |
+| Station operations | Inspect the four supported layouts, control demand, admit or decline a driver, pause, resume, stop, change availability and apply limits. Respect independent power constraints. Match the meter, tariff, receipt and ledger. |
+| Manage and finances | Keep all six Manage entries. Ground solar and PV canopies must follow engine weather and local daylight, including zero output at night. Verify actual import, storage, export, pricing, maintenance and warranty. Show confirmed costs, credits and repair invoices. |
+| Service | Keep Garage access to the crew, queue and equipment. Resolve faults and stuck plugs through the inspector, hero or technician without entering the workshop. Show travel, progress and a single settlement across recovery. |
+| Construction and upgrades | Every offered purchase, sale and upgrade on a supported site must affect the shared simulation, equipment and accounts as advertised. Recheck placement, prerequisites and funds. Reject stale edits after a refit. |
+| Control and feedback | An observer can inspect and request control. Preserve shared work through handoff, lost replies, reconnect and restore. Keep rejections private. Never show completion for a pending request. |
+
+For [deferred features](#deferred-work), hide the action or disable it with a reason, including shortcuts, touch and notifications. Reject unsupported player commands at the company boundary before any change or charge. Keep existing host scheduling, fleet and protocol capabilities independent of the player menus. Future shared jobs and property changes must use the same company clock, stable identities and checkpoint boundary.
+
 ### NET-001 Check the browser callback surface
 
 - [x] **Done** · Codex · `v2` · 2026-12-19
@@ -360,10 +374,38 @@ Use the [connected play guide](CONNECTED_PLAY.md) for the host boundary, the [co
 
 - [ ] **Open** · Unassigned
   - [x] Check that the inventory accounts for all registered controls and bindings.
-  - [ ] Mark each [inventory](controls/README.md) entry required for v2.0, intentionally solo-only or deferred with a task ID. Keep scope separate from access and implementation status. Preserve host and internal boundaries.
+  - [x] Mark each [inventory](controls/README.md) entry required for v2.0, intentionally solo-only or deferred with a task ID. Keep scope separate from access and implementation status. Preserve host and internal boundaries.
   - [ ] Link each required behavior to a passing test or recorded walkthrough for the applicable roles. Include readings, automatic outcomes, shortcuts and aliases. Review every Partial, Gap and Local risk entry and close gaps in required behavior.
   - [ ] Hide unsupported actions or disable them with a reason across buttons, keys, touch and notices. Verify that none can mutate a local copy or show false success. Keep Garage access, inspection and technician dispatch in scope.
-  - Evidence — `cargo test --locked --test control_inventory --features v2 --config .cargo/v2-fast.toml -- --nocapture` passed. The [inventory check](../tests/control_inventory.rs) counts 575 controls and outcomes, 1,165 bindings, 127 enum families and 26 object policies. “Routed” records a command path. The scenarios above verify its effects.
+  - [x] Verify stuck-connector assistance from a connected tab. Check the same visit in another tab, observer refusal, competing responders, handoff and restore. Require one release and no duplicate bill.
+  - [x] Test the connected and solo catalogs. Refuse direct connected commands for site security, cable protection, Cyber Firewall and Agentic SOC before a debit, refund or refit.
+  - [x] Exercise each offered construction tool and upgrade on a compatible lot. Check prerequisites, charge, restore, stale retries and resale where applicable.
+  - [x] Retry a lost purchase reply through a handoff and restore. Preserve the new charger and one debit. Reject an old sale on the same pad.
+  - [x] Check that a drag advances through its own confirmed installations. Skip repeated cells and revalidate each edit after a refusal. Stop on a different refit, site, tool or grant.
+  - [x] Walk, run and steer in Hero view. Check a neutral hold, different snapshot intervals, loss of control and restore during a stride.
+  - [x] Verify delivery-based ad income, UTC carbon credits on an open visit, marketing demand and the four-hour Demand Blitz countdown through recovery.
+  - [x] Check Low and High patience drivers together. For each amenity, verify that waiting costs, hourly expenses and removal match the advertised effect. Compare RF booster coverage with its preview.
+  - [x] Buy solar and storage. Verify curtailment, charging from excess solar, export revenue and the energy balance. Retain charge across a refit and restore.
+  - [x] Verify sustained overload trips the affected property, reports one fire, preserves damage and costs through restore and requires replacement to reconnect power.
+  - [ ] Verify all advertised benefits from the HUD and the matching cash and equipment in another tab. Include a lost HTTP response, touch placement and a stale purchase after changing stations.
+  - [x] Miss a [cart drop](controls/hero.md), park at a charger, restore, repair and return to the locker. Require one kit and one charge.
+  - [x] Verify [ground solar and charger canopies](controls/building.md) under all five engine weather conditions and at night. Restore one tick before a forecast change. Match production to local daylight on the next tick.
+  - [x] Keep [grid import](controls/operations.md) limits independent of charging density and cabinet ceilings. Clear and expire utility and operator limits in both orders through a restore.
+  - [x] Compare weather, solar generation, battery charge and export in both tabs across a restart and a site switch.
+  - [x] Store engine weather directly in [solo saves](../src/save/tests/recovery.rs) and [station checkpoints](../crates/kwt-engine/tests/headless.rs). Require the current formats and reject missing weather. Keep the saved forecast through a restart.
+  - [x] Hand off a grid limit and verify actual kW, expiry and the observer's controls.
+  - Evidence — [Inventory check](../tests/control_inventory.rs) prints totals by scope and status and names the outstanding controls with `cargo test --locked --test control_inventory -- --nocapture`. A routed command still needs the applicable [acceptance checks](HUD_PARITY.md#acceptance-scenarios).
+  - Evidence — [Service test](../v2/tests/service-3d.mjs) in Chromium with a Wasm company. The observer used Watch, took control and dispatched for the same trapped visit. A conflicting hero request and duplicate dispatch were refused. A mid-repair restore produced one release, one $1.04 invoice and a separate idle fee.
+  - Evidence — [Company tests](../crates/kwt-company/src/company/tests.rs) exercise all 18 connected construction tools, seven upgrades, economic effects, fire recovery, the free release and late Stop. [Client tests](../src/network/tests.rs) check the starter lot’s outage and notice after rejoin. [Catalog tests](../src/ui/sidebar/mod.rs) keep radio and maintenance available in connected play.
+  - Evidence — [Player session tests](../crates/kwt-company/src/player/tests.rs) replay the original purchase receipt after restore. [Station input tests](../src/ui/station_input.rs) check delayed and repeated replies, an occupied cell, competing changes and cancellation.
+  - Evidence — The [drag test](../v2/tests/network-3d.mjs) sold two cabinets in one gesture in Chromium and ignored a repeated cell. [Hero view](../v2/tests/service-3d.mjs) passed in Chromium and Firefox. In Chromium a missed cart drop issued no order, the field repair consumed one kit and $200, and restocking preserved the balance.
+  - Evidence — The [engine forecast test](../crates/kwt-engine/src/weather.rs) compares 50 weather changes across restore. The [company tests](../crates/kwt-company/src/company/tests.rs) check a 25 kW array and a 6 kW canopy at noon and midnight, rain’s effect on demand, heatwave charging and independent limits at the meter and cabinet. A one-hour offset change kept the same forecast while the array produced 7.5 kW at 15:00 and 3.75 kW at 16:00.
+  - Evidence — Earlier Linux Mesa run · game Wasm SHA-256 `5d38d3ba8f10029bd5cbd369d80082036dfe7e27f07694fed86271a0a8c4a9a7` · installed host archive SHA-256 `1f7c73a5ab13d594825be259445089597a73aa3523e102c4b1ccbf7197d231c7`. The [solar case](../v2/tests/pricing-3d.mjs) passed in Chromium 149 and Firefox 151. Both tabs showed the forecast change after restore. At 16:00 cloud cover reduced export from about 6.25 to 3.75 kW. The other station stayed sunny.
+  - Evidence — Eight Chromium save checks passed. [Continue](../tests/e2e/specs/early-launch.spec.ts) opened `KWT4` and stayed hidden for `KWT3`. [Reload](../tests/e2e/specs/gameplay-flow.spec.ts) preserved a purchase and its backup, settled a resumed repair once and required confirmation to replace two damaged copies. Native tests verified the exact temperature, two forecast periods and campaign news after restart.
+  - Evidence — The [pricing and power tests](../v2/tests/pricing-3d.mjs) in Chromium kept the utility’s 45 kW cap across a restore, handoff and operator reset. Both tabs showed 150 kW after expiry and 25 kW after the new controller applied a preset. Only the controller could edit the limit. Across the 09:00 tariff boundary both inspectors, the ledger and the OCPI receipt agreed on $2.32.
+  - Evidence — `sh tools/network/test-package.sh` passed offline. The [installed SDK check](../tools/network/test-contract.mjs) verified the forecast at the period boundary and rejected a negative operator limit without changing either ceiling. The [native utility tests](../tools/network/test_network.py) verified cancellation and preserved an operator-only limit.
+  - Evidence — Interface 6 · Company checkpoint 3 · station checkpoint 4 · game Wasm SHA-256 `99be0060faa4016dcac65e7af7f2c2ebfb288375962b7c50ff299b4daf792654` · host archive SHA-256 `822d230e34b4cc7f1a88a024973c2535fbffde3e16aa8fb792b9f860d31d188b`. All 53 offline package tests passed. Chromium 149 on Linux Mesa repeated the [two-tab solar and grid handoff checks](../v2/tests/pricing-3d.mjs) across restore.
+  - Handoff — Codex · `v2` · 2026-12-20 · working tree over `8eae828`. The 128 targeted Rust tests, standalone engine build, Clippy and browser checks passed. Start a new company for earlier save formats. Next verify the [outstanding readings](controls/README.md#maintaining-the-inventory), especially ledger totals, equipment history and notices. Check both roles, deferred shortcuts, touch placement, lost HTTP replies and stale site changes before [NET-007](#net-007-audit-connected-controls-and-verify-the-packaged-host).
 
 ### NET-007 Audit connected controls and verify the packaged host
 
@@ -566,8 +608,12 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 These are candidates for v2.1 or later. Keep their IDs when promoting them into a future milestone.
 
-- [ ] **NET-008** · ⚪ Deferred · Full connected construction, upgrades, hands-on Garage workshop, campaign and progression parity. [Manage station](#hud-002-verify-manage-station), including Garage access, inspection and technician dispatch, remains required for v2.0.
+- [ ] **NET-008** · ⚪ Deferred · Full connected campaign and workshop parity. Keep [station operations](#connected-scope-for-v20) required.
+  - Company creation, choosing an operator, tutorial and progression, new properties and rental purchases, returning-customer bookings, player fleet contracts, challenges, awards and campaign closeout.
+  - Additional maps, equipment and upgrades beyond the supported connected lots. Existing offers still need verified effects or a clear restriction.
+  - Hands-on Garage jobs, including entry from the hero or connector bench, bay reservations, workshop crew and parts, tools, panel and component steps, tests, cancellation and unfinished work. Keep the shared service queue, inspection, field repairs and dispatch.
 - [ ] **NET-009** · ⚪ Deferred · Direct remote connections from desktop and hosted multiplayer infrastructure.
+- [ ] **NET-010** · ⚪ Deferred · Connected theft, attacks, interception and advanced security. This includes site security systems, anti-theft cable purchases and resale, Cyber Firewall and Agentic SOC. Keep radio coverage, RF boosters and ordinary equipment faults in scope.
 - [ ] **SDK-004** · ⚪ Deferred · Public crates.io and npm releases.
 - [ ] **PROTO-006** · ⚪ Deferred · OCPP 2.1 adapter support and independent interoperability verification.
 - [ ] **PROTO-007** · ⚪ Deferred · Production OpenADR adapter for the connected Company. Keep the existing solo feed and local pilot in their current scope.

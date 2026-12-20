@@ -29,7 +29,7 @@ fn current_writer_round_trips_a_browser_repair_without_silent_schema_changes() {
     slot.write(&dev, &company, false).unwrap();
     assert!(
         raw(&mut slot) == original,
-        "KWT3 changed. Check the writer and fixture together."
+        "KWT4 changed. Check the writer and fixture together."
     );
 }
 
@@ -118,7 +118,7 @@ fn continue_keeps_its_backup_and_records_the_first_change() {
         std::fs::read_to_string(&a).unwrap(),
         FIRST_STREET.trim_end()
     );
-    assert!(std::fs::read_to_string(&b).unwrap().starts_with("KWT3:4:"));
+    assert!(std::fs::read_to_string(&b).unwrap().starts_with("KWT4:4:"));
     drop(app);
 
     let mut app = boot_in_view(&folder, Launch::Continue, true);
@@ -155,6 +155,51 @@ fn reopen(folder: &TestFolder) -> App {
     }
     restore(app.world_mut());
     app
+}
+
+#[test]
+fn continue_restores_the_engine_forecast_and_campaign_news() {
+    let folder = TestFolder::new();
+    let mut app = boot(&folder, Launch::New);
+    let w = app.world_mut();
+    add_sites(w, &[SiteArchetype::ParkingLot]);
+    let weather = Weather {
+        current_weather: WeatherType::Rainy,
+        temperature_f: 62.375,
+        forecast: [WeatherType::Cold, WeatherType::Sunny],
+    };
+    w.insert_resource(EnvironmentState {
+        weather,
+        active_news: Some("Local EV Rally Today!".into()),
+        news_demand_multiplier: 1.25,
+        last_weather_change: 28_800.,
+        last_news_change: 28_803.25,
+    });
+    assert!(checkpoint(w, false, false));
+    drop(app);
+
+    let mut saved = Slot::company()
+        .read::<serde_json::Value>(&folder.device(), |_| true)
+        .unwrap()
+        .unwrap();
+    let fields = saved["environment"].as_object_mut().unwrap();
+    assert_eq!(fields.remove("weather"), Some(serde_json::json!(weather)));
+    assert!(serde_json::from_value::<Company>(saved).is_err());
+
+    let mut resumed = reopen(&folder);
+    let mut environment = resumed.world_mut().resource_mut::<EnvironmentState>();
+    assert_eq!(environment.weather, weather);
+    assert_eq!(
+        environment.active_news.as_deref(),
+        Some("Local EV Rally Today!")
+    );
+    environment.roll_weather_change(57_599.);
+    assert_eq!(environment.weather, weather);
+    environment.roll_weather_change(57_600.);
+    assert_eq!(environment.weather.current_weather, weather.forecast[0]);
+    assert_eq!(environment.weather.forecast[0], weather.forecast[1]);
+    assert_eq!(environment.news_demand_multiplier, 1.25);
+    assert_eq!(environment.last_news_change, 28_803.25);
 }
 
 #[test]
@@ -276,7 +321,7 @@ fn technician_booked_before_opening_keeps_the_rate_and_bills_parts_once() {
 
 #[test]
 fn earlier_company_formats_require_confirmation_to_replace() {
-    for version in [1, 2] {
+    for version in [1, 2, 3] {
         let folder = TestFolder::new();
         let mut app = boot(&folder, Launch::New);
         let w = app.world_mut();
@@ -297,7 +342,7 @@ fn earlier_company_formats_require_confirmation_to_replace() {
         assert!(!checkpoint(w, false, false));
         assert_eq!(std::fs::read(&file).unwrap(), old);
         assert!(checkpoint(w, false, true));
-        assert!(std::fs::read_to_string(file).unwrap().starts_with("KWT3:"));
+        assert!(std::fs::read_to_string(file).unwrap().starts_with("KWT4:"));
         let mut reopened = reopen(&folder);
         assert_eq!(
             reopened.world_mut().resource::<GameState>().cash,

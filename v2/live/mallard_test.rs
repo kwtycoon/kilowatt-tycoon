@@ -43,7 +43,7 @@ fn ease(t: f32) -> f32 {
 fn turn(
     mut tour: ResMut<Turn>,
     mut clock: ResMut<GameClock>,
-    mut weather: ResMut<EnvironmentState>,
+    mut environment: ResMut<EnvironmentState>,
     state: Res<State<AppState>>,
     hosts: Query<(&Host, &Transform)>,
     mut mode: ResMut<ViewMode>,
@@ -65,7 +65,7 @@ fn turn(
     };
     assert_eq!(host.kind, CharacterKind::Mallard);
     clock.game_time = 16.35 * 3600.;
-    weather.current_weather = WeatherType::Sunny;
+    environment.weather.current_weather = WeatherType::Sunny;
     keys.release(KeyCode::KeyO);
     keys.release(KeyCode::F8);
     tour.elapsed += if !film.active() && tour.elapsed >= PREROLL {

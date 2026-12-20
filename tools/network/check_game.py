@@ -28,9 +28,11 @@ MOBILE_GROUPS = tuple(f"mobile-{i}" for i in range(1, 8))
 
 def ci_matrix(event):
     desktop = [(browser, group) for group in DESKTOP_GROUPS for browser in reversed(BROWSERS)]
-    if event == "pull_request":
+    if event in ("pull_request", "integration"):
         desktop = [("chromium", "hosts")]
-    jobs = desktop + [("chromium", group) for group in MOBILE_GROUPS]
+    jobs = desktop
+    if event != "integration":
+        jobs += [("chromium", group) for group in MOBILE_GROUPS]
     return {"include": [{"browser": browser, "group": group} for browser, group in jobs]}
 
 
@@ -131,7 +133,7 @@ def main():
     parser.add_argument("--native-host", type=Path, metavar="FILE",
                         help="also run the loopback test against a compiled Rust game_host")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--matrix", choices=("push", "pull_request"), help="print the CI job matrix and exit")
+    mode.add_argument("--matrix", choices=("push", "pull_request", "integration"), help="print the CI job matrix and exit")
     mode.add_argument("--group", choices=(*DESKTOP_GROUPS, *MOBILE_GROUPS), help="one CI browser group")
     mode.add_argument("--mobile", action="store_true", help="only the CI phone and tablet projects")
     mode.add_argument("--smoke", action="store_true", help="only solo and installed two-tab Manage")

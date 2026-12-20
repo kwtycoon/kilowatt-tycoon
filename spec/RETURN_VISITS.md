@@ -100,9 +100,11 @@ in-progress station. Neither practice nor a scored attempt changes the company.
 
 ## Game updates
 
-Solo companies use `KWT3`. During development, only the current format is
-supported. Continue checks the calendar, ledger, sites, installed equipment
-and active jobs before opening a company. Opening or inspecting it keeps
+Solo companies use `KWT4`. The campaign stores the [engine weather](../crates/kwt-engine/src/weather.rs)
+directly in `environment.weather`, including the temperature and two forecast
+periods. During development, only the current format is supported.
+Continue checks the calendar, ledger, sites, installed equipment and active
+jobs before opening a company. Opening or inspecting it keeps
 both copies untouched. After an edit, the next checkpoint writes the other
 slot. Sound preferences and weekly scores are independent of company saves.
 

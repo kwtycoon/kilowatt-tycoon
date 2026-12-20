@@ -378,6 +378,11 @@ pub enum UpgradeId {
 }
 
 impl UpgradeId {
+    /// A hosted station has no hacker incidents to protect against.
+    pub fn available_in_connected_play(self) -> bool {
+        !matches!(self, Self::CyberFirewall | Self::AgenticSoc)
+    }
+
     pub fn display_name(&self) -> &'static str {
         self.info().name
     }

@@ -12,7 +12,7 @@ pub fn environment_system(mut environment: ResMut<EnvironmentState>, game_clock:
     let game_time = game_clock.game_time;
 
     // Track if changes occurred for logging
-    let old_weather = environment.current_weather;
+    let old_weather = environment.weather.current_weather;
     let old_news = environment.active_news.clone();
 
     // Roll for weather changes
@@ -22,11 +22,11 @@ pub fn environment_system(mut environment: ResMut<EnvironmentState>, game_clock:
     environment.roll_news_event(game_time);
 
     // Log only when actual changes occur
-    if old_weather != environment.current_weather {
+    if old_weather != environment.weather.current_weather {
         info!(
             "Weather changed: {} at {:.0}°F | Demand: {:.0}%",
-            environment.current_weather.display_name(),
-            environment.temperature_f,
+            environment.weather.current_weather.display_name(),
+            environment.weather.temperature_f,
             environment.total_demand_multiplier() * 100.0
         );
     }

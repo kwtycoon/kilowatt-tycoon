@@ -146,10 +146,10 @@ impl Plugin for LivePlugin {
         field_work(app);
         actors(app);
         menu::install(app);
+        welcome::install(app, connected);
         if connected {
             return;
         }
-        welcome::install(app);
         restart::install(app);
         summary::install(app);
         preview::install(app);

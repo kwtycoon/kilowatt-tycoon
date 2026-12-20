@@ -417,16 +417,18 @@ fn mount(
                             .with_child(label(font, "", 14., PAPER));
                         }
                     });
-                    service.spawn(row()).with_children(|r| {
-                        r.spawn((
-                            button(true, 42.),
-                            RadialMenuButton {
-                                action: Action::UpgradeAntiTheft,
-                            },
-                            Name::new("Cable protection"),
-                        ))
-                        .with_child(label(font, "", 15., PAPER));
-                    });
+                    if session.is_none() {
+                        service.spawn(row()).with_children(|r| {
+                            r.spawn((
+                                button(true, 42.),
+                                RadialMenuButton {
+                                    action: Action::UpgradeAntiTheft,
+                                },
+                                Name::new("Cable protection"),
+                            ))
+                            .with_child(label(font, "", 15., PAPER));
+                        });
+                    }
                 });
                 panel.spawn(card()).with_children(|usage| {
                     reading(usage, font, "Sessions", Field::Sessions);
@@ -610,7 +612,12 @@ fn guidance(
         } else if c.anti_theft_cable {
             ("Anti-theft cable installed.".into(), MINT)
         } else if can_guard {
-            ("A guard stops theft and frees stuck plugs.".into(), DIM)
+            let tip = if garage {
+                "A guard stops theft and frees stuck plugs."
+            } else {
+                "A guard frees stuck plugs."
+            };
+            (tip.into(), DIM)
         } else {
             ("No faults detected. Standard cable fitted.".into(), DIM)
         };
@@ -1130,6 +1137,12 @@ fn style_buttons(
     let Ok(c) = chargers.get(entity) else { return };
     let tech = &orders.tech;
     let restricted = ui::station_restriction(session.as_deref()).is_some();
+    let helping = mode.connected
+        && c.connectors.jammed
+        && (patrol.walking_to(entity)
+            || sites
+                .active_site()
+                .is_some_and(|site| orders.hero.guards(site.id, entity)));
     let offer = sites
         .active_site()
         .zip(profile.character)
@@ -1145,7 +1158,8 @@ fn style_buttons(
         let mut stroke = LINE;
         let mut enabled = true;
         if let Some(button) = action {
-            enabled = ui::is_action_enabled(button.action, c, entity, tech, Some(&orders.game));
+            enabled = !(button.action == Action::Dispatch && helping)
+                && ui::is_action_enabled(button.action, c, entity, tech, Some(&orders.game));
             if !enabled {
                 fill = INK;
                 tint = MUTED;
@@ -1158,7 +1172,9 @@ fn style_buttons(
                 tint = if c.anti_theft_cable { PAPER } else { MINT };
             }
         } else if order {
-            enabled = offer.is_some_and(|(cmd, _)| !matches!(cmd, UnitOrder::Short { .. }));
+            enabled = offer.is_some_and(|(cmd, _)| {
+                !matches!(cmd, UnitOrder::Short { .. } | UnitOrder::TechnicianAssigned)
+            });
             if enabled {
                 fill = Color::srgb_u8(23, 71, 69);
                 stroke = Color::srgb_u8(37, 100, 89);
@@ -1205,13 +1221,17 @@ fn style_buttons(
                         .unwrap_or_else(|| "No hero selected".to_string());
                     text.set_if_neq(Text::new(title));
                 } else if let Some(button) = action {
-                    let title = action_text(
-                        button.action,
-                        c,
-                        tech.is_charger_queued(entity),
-                        build.is_open,
-                        !mode.connected,
-                    );
+                    let title = if button.action == Action::Dispatch && helping {
+                        "Operator helping".into()
+                    } else {
+                        action_text(
+                            button.action,
+                            c,
+                            tech.is_charger_queued(entity),
+                            build.is_open,
+                            !mode.connected,
+                        )
+                    };
                     text.set_if_neq(Text::new(title));
                 } else if let Some(cmd @ (Command::Meter | Command::Cable)) = command {
                     text.set_if_neq(Text::new(match (cmd, active) {

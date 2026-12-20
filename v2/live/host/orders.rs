@@ -138,6 +138,7 @@ pub(in crate::live) enum UnitOrder {
     Recall(&'static str),
     Guard,
     Release,
+    TechnicianAssigned,
     Garage,
     BringCart,
     Restock(Spare),
@@ -152,6 +153,7 @@ impl UnitOrder {
             Self::Recall(reason) => format!("Recall {name}   ·   {reason}"),
             Self::Guard => format!("Send {name} to guard   [H]"),
             Self::Release => format!("Send {name} to free cable   [H]"),
+            Self::TechnicianAssigned => "Technician assigned".into(),
             Self::Garage => format!("Garage with {name}   [H]"),
             Self::BringCart => format!("Bring cart with {name}   [H]"),
             Self::Restock(part) => format!("Restock {}   [H]", part.name().to_lowercase()),
@@ -198,7 +200,7 @@ pub(in crate::live) struct Patrol {
     pub(in crate::live) transfer: Option<crate::live::cart::Transfer>,
     pub(super) redirect: bool,
     next: Option<Target>,
-    stop: bool,
+    interruption: Option<kilowatt_tycoon::network::Order>,
     trip: Option<Trip>,
     sidestep: Vec<Vec2>,
     recheck: f32,
@@ -212,6 +214,15 @@ pub(in crate::live) struct Patrol {
 }
 
 impl Patrol {
+    fn recall(&mut self, connected: bool, entrance: Vec2) {
+        if connected {
+            self.next = None;
+            self.interruption = Some(kilowatt_tycoon::network::Order::Recall);
+        } else {
+            self.next = Some(Target::Point(entrance));
+        }
+    }
+
     pub(in crate::live) fn restocking(&self) -> bool {
         self.trip
             .as_ref()
@@ -331,6 +342,9 @@ impl Patrol {
         }
         let present = hero.guards(site.id, entity);
         if c.connectors.callout.is_some() || tech.is_charger_queued(entity) {
+            if orders.session.is_some() && c.connectors.jammed && !present {
+                return UnitOrder::TechnicianAssigned;
+            }
             return if present
                 && tech.active_charger() == Some(entity)
                 && tech.status() == kilowatt_tycoon::resources::TechStatus::Repairing
@@ -521,6 +535,7 @@ fn order(
             })
             && !hero.guards(site.id, id)
             && !patrol.walking_to(id)
+            && !orders.tech.is_charger_queued(id)
         {
             patrol.next = Some(Target::Unit(id, None));
             patrol.choosing = false;
@@ -697,13 +712,16 @@ fn order(
         // If the operator arrived while the button was down, leave the
         // new post intact. Stopping a walk must never become a recall.
         if patrol.trip.take().is_some() {
-            patrol.stop = mode.connected;
+            if mode.connected {
+                patrol.next = None;
+                patrol.interruption = Some(kilowatt_tycoon::network::Order::Stop);
+            }
             patrol.notice = None;
         }
         return;
     }
     if cmd == Some(Order::Recall) {
-        patrol.next = Some(Target::Point(super::entrance(&scene, site).xz()));
+        patrol.recall(mode.connected, super::entrance(&scene, site).xz());
         patrol.choosing = false;
         return;
     }
@@ -717,9 +735,10 @@ fn order(
         }
         match patrol.command(id, c, site, &orders) {
             UnitOrder::Recall(_) => {
-                patrol.next = Some(Target::Point(super::entrance(&scene, site).xz()))
+                patrol.recall(mode.connected, super::entrance(&scene, site).xz())
             }
             UnitOrder::Guard | UnitOrder::Release => patrol.next = Some(Target::Unit(id, None)),
+            UnitOrder::TechnicianAssigned => patrol.notify("Technician already assigned"),
             UnitOrder::BringCart => patrol.next = Some(Target::Park(id)),
             UnitOrder::Restock(_) => patrol.next = Some(Target::Locker),
             UnitOrder::Repair(quote) => patrol.next = Some(Target::Unit(id, Some(quote))),
@@ -806,6 +825,14 @@ fn order(
         .or_else(|| picker.pick(ray))
         .filter(|id| units.contains(*id));
     if let Some(id) = target {
+        if mode.connected
+            && orders.tech.is_charger_queued(id)
+            && units.get(id).is_ok_and(|(_, c, _)| c.connectors.jammed)
+        {
+            patrol.choosing = false;
+            patrol.notify("Technician already assigned");
+            return;
+        }
         // A map tap is always free. For parts, first open the inspector
         // with the actual quote and wait for the explicit repair action.
         if let Ok((_, c, _)) = units.get(id)

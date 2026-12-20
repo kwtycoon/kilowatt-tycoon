@@ -472,8 +472,8 @@ impl Network {
             sites.push(json!({"id":id,"name":state.name,"tick":s.tick(),"outlets":o.outlets,"incidents":incidents,
                 "installation":state.installation,"layout":s.config.layout,"layout_revision":s.engine.layout_revision(),"utc_offset_seconds":s.config.offset_seconds(),"local_seconds":clock.local_seconds(s.config.offset_seconds()),
                 "visits":o.active,"driver_tokens":tokens,"events":o.trace,"arrivals":o.arrivals,"exits":o.exits,"sessions":state.sessions,
-                "price":state.pricing.flat.price_kwh,"tariff":state.pricing,
-                "import_limit_kw":s.engine.world().get_resource::<kwt_engine::control::ImportLimit>().and_then(|l|l.kw),
+                "weather":state.weather,"price":state.pricing.flat.price_kwh,"tariff":state.pricing,
+                "import_limit_kw":s.import_limits().effective_kw(),"import_limits":s.import_limits(),
                 "grid":state.grid_import,"phases":state.phases,"voltage":state.voltage,"limit":state.capacity,"energy":state.meter.energy,
                 "period":s.engine.periods.len(),"utility":state.meter.net_bill(),
                 "technician":{"position":worker,"state":s.technician().status(),"remaining":s.technician().repair_remaining()}}));

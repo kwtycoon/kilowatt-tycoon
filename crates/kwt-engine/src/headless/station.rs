@@ -26,6 +26,7 @@ use crate::{
     site::{BelongsToSite, SiteId},
     technician::TechnicianState,
     traffic::{Arrivals, Departures, FailedPaths, FailedReroutes, MovingVehicles},
+    weather::{Weather, WeatherClock},
 };
 use bevy::prelude::*;
 use rand::SeedableRng;
@@ -58,7 +59,6 @@ pub struct Station {
 /// The host can change station policy between ticks. Standalone stations
 /// start with standard service, rated power and unmodified utility rates.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug)]
-#[serde(default)]
 pub struct OperatingPolicy {
     pub repair: crate::technician::RepairPolicy,
     pub power_density: f32,
@@ -66,6 +66,9 @@ pub struct OperatingPolicy {
     pub import_multiplier: f32,
     pub export_multiplier: f32,
     pub traffic_multiplier: f32,
+    /// Local conditions scale waiting time. Each driver owns the patience
+    /// balance and the base depletion rate used by Driver::patience_expired.
+    pub waiting_cost_factor: f32,
     pub demand_charge_multiplier: f32,
 }
 
@@ -78,6 +81,7 @@ impl Default for OperatingPolicy {
             import_multiplier: 1.,
             export_multiplier: 1.,
             traffic_multiplier: 1.,
+            waiting_cost_factor: 1.,
             demand_charge_multiplier: 1.,
         }
     }
@@ -85,10 +89,8 @@ impl Default for OperatingPolicy {
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Resource)]
 pub struct StationSite {
-    #[serde(default)]
     pub policy: OperatingPolicy,
     pub repair_bill: RepairBill,
-    #[serde(default)]
     pub utilization: f32,
     #[serde(skip)]
     pub event_surcharge: f32,
@@ -96,19 +98,17 @@ pub struct StationSite {
     pub event_export: f32,
     pub id: SiteId,
     pub name: String,
-    #[serde(default)]
     pub popularity: f32,
-    #[serde(default)]
     pub challenge_level: u8,
     pub pads: Vec<(i32, i32)>,
-    /// Weather and transformer settings supplied by the station host.
-    pub temperature_f: f32,
+    /// Weather is independent of demand, faults and the operator's settings.
+    pub weather: Weather,
+    weather_clock: WeatherClock,
+    /// Ambient temperature for transformer protection.
     pub ambient_c: f32,
     pub shed_load: bool,
     pub monitoring: Monitoring,
-    #[serde(default)]
     pub radio: RfEnvironment,
-    #[serde(default)]
     pub connector_demand: crate::driver::ConnectorDemand,
     pub grid_import: crate::energy::GridImport,
     pub grid: SiteGrid,
@@ -126,7 +126,6 @@ pub struct StationSite {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fixed_repair_ticks: Option<u32>,
     /// Travel already advanced by the coordinator for this field visit.
-    #[serde(default)]
     pub repair_travel_ticks: u64,
     pub sessions: u64,
     pub revenue: f64,
@@ -137,9 +136,7 @@ pub struct StationSite {
     pub phases: PhaseLoads,
     pub voltage: VoltageState,
     /// Increases only when the host commits a change to installed equipment.
-    #[serde(default)]
     pub installation: u64,
-    #[serde(default)]
     pub solar_policy: SolarExportPolicy,
 }
 
@@ -201,6 +198,7 @@ impl Station {
         let mut app = app::<(), ()>(GameSpeed::Service);
         let periods = Periods::default();
         periods.sync_clock(&mut app.world_mut().resource_mut::<GameClock>(), 0, start);
+        let (weather_clock, weather) = WeatherClock::new(seed, id, start);
         app.insert_resource(StationSite {
             id,
             layout,
@@ -213,8 +211,9 @@ impl Station {
             utilization: 0.,
             event_surcharge: 0.,
             event_export: 0.,
-            temperature_f: 77.,
-            ambient_c: 25.,
+            weather,
+            weather_clock,
+            ambient_c: layout.location().ambient_temp_c(),
             shed_load: true,
             monitoring: default(),
             radio: default(),
@@ -343,6 +342,11 @@ impl Station {
         self.generate_traffic(&TrafficProfile::Accelerated, 0, TrafficLevel::High);
     }
     pub fn step(&mut self) {
+        let tick = self.tick + 1;
+        {
+            let site = &mut *self.site_mut();
+            site.weather_clock.advance(&mut site.weather, tick);
+        }
         self.periods
             .advance::<StationSite>(&mut self.app, &mut self.tick, self.start);
     }
@@ -447,7 +451,8 @@ fn enforce(mut units: ChargerOperations<()>, clock: Res<GameClock>, time: Res<Ti
 }
 fn scan(sources: RadioSources<()>, mut site: ResMut<StationSite>, clock: Res<GameClock>) {
     let s = &mut *site;
-    sources.scan(s.id, &s.grid, &mut s.radio, s.temperature_f, clock.hour());
+    let temperature_f = s.weather.temperature_for(s.layout.location());
+    sources.scan(s.id, &s.grid, &mut s.radio, temperature_f, clock.hour());
 }
 
 fn wear(
@@ -493,7 +498,11 @@ fn patience(patience: Patience<()>, mut site: ResMut<StationSite>, time: Res<Tim
         &mut *site,
         time.delta_secs(),
         time.delta_secs(),
-        |s, _| Some((&mut s.queue, 1.)),
+        |s, _| {
+            let factor =
+                s.policy.waiting_cost_factor * s.weather.current_weather.patience_multiplier();
+            Some((&mut s.queue, factor))
+        },
         || {},
     );
 }
@@ -554,8 +563,11 @@ fn dispatch(
             limit_kva: service.dispatch_limit_kva(s.policy.capacity_reduction, 0.),
             throttle: s.throttle,
             bypass_throttle: false,
-            sunlight: 1.,
-            demand_multiplier: s.policy.power_density,
+            sunlight: s.weather.current_weather.solar_multiplier(),
+            demand_multiplier: s.policy.power_density
+                * s.weather
+                    .current_weather
+                    .charging_multiplier(s.weather.temperature_for(s.layout.location())),
             solar_policy: s.solar_policy,
             import_multiplier: s.policy.import_multiplier,
             export_multiplier: s.policy.export_multiplier,

@@ -19,9 +19,8 @@ use bevy_northstar::prelude::{
 use rand_chacha::ChaCha12Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-use std::time::Duration;
 
-const VERSION: u32 = 3;
+const VERSION: u32 = 4;
 
 /// The stream cursor counts 32-bit words, including a partially used block.
 #[derive(Serialize, Deserialize)]
@@ -164,12 +163,9 @@ struct Worker {
 #[derive(Serialize, Deserialize)]
 pub struct StationCheckpoint {
     version: u32,
-    #[serde(default)] // Let pre-revision checkpoints reach the explicit version check.
     layout_revision: [u8; 32],
     tick: u64,
     start: u32,
-    elapsed: Duration,
-    delta: Duration,
     clock: GameClock,
     site: StationSite,
     periods: Periods,
@@ -322,8 +318,6 @@ impl Station {
             layout_revision,
             tick,
             start,
-            elapsed: w.resource::<Time>().elapsed(),
-            delta: w.resource::<Time>().delta(),
             clock: w.resource::<GameClock>().clone(),
             site: s.clone(),
             closed: periods.iter().map(MeterState::capture).collect(),
@@ -348,7 +342,7 @@ impl Station {
                 .collect::<Result<_, _>>()?,
             scripted: Stream::capture(&w.resource::<ScriptRandom>().0),
             faults: w.resource::<FaultRolls>().0.as_ref().map(Stream::capture),
-            limit: w.get_resource::<ImportLimit>().cloned(),
+            limit: w.get_resource::<ImportLimit>().copied(),
             units,
             banks: banks.iter(w).cloned().collect(),
             vehicles,
@@ -380,7 +374,6 @@ impl Station {
             || saved.start >= 86400
             || saved.closed.len() != saved.periods.len()
             || !saved.periods.valid_carry()
-            || saved.delta > saved.elapsed
             || saved.cursor.0 > saved.site.arrivals.drivers.len()
             || saved.cursor.1 > saved.site.arrivals.scripted_events.len()
         {
@@ -548,8 +541,7 @@ impl Station {
         s.solar.generated_carry = saved.generated;
         s.battery.carry = saved.battery;
         w.insert_resource(saved.site);
-        // Reconstruct elapsed time from ticks, including older snapshots that
-        // truncated every 1/30 s interval to a whole number of nanoseconds.
+        // Derive elapsed time and the last interval from the same fixed tick.
         saved
             .periods
             .sync_clock(&mut saved.clock, saved.tick, saved.start);

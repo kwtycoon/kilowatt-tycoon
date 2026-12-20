@@ -6,7 +6,7 @@ use kwt_engine::{
     clock::GameClock,
     driver::{Driver, DriverState},
     handling::{ConnectorOperation, PlugPhase},
-    headless::{Layout, Maps, Station},
+    headless::{Layout, Maps, Station, StationCheckpoint},
     lifecycle::ChargerIndex,
     period::HZ,
     power::Transformer,
@@ -119,6 +119,37 @@ fn midnight_preserves_open_receipts_and_prices_in_isolated_worlds() {
     assert!((east.periods[0].energy.settled - before).abs() < 1e-5);
     assert!((east.site().meter.energy.settled + before - 5.).abs() < 1e-5);
     assert!((east.site().revenue - (0.30 * before + 0.60 * (5. - before))).abs() < 1e-4);
+}
+
+#[test]
+fn a_checkpoint_requires_the_installed_layout_weather_and_operating_policy() {
+    let mut original = station(1, Layout::FirstStreet, 16 * 3600 - 1);
+    original.step();
+    let data = serde_json::to_value(original.checkpoint().unwrap()).unwrap();
+    for (parent, field) in [
+        ("", "layout_revision"),
+        ("/site", "weather"),
+        ("/site", "weather_clock"),
+        ("/site/weather", "forecast"),
+        ("/site", "policy"),
+        ("/site/policy", "waiting_cost_factor"),
+        ("/site", "solar_policy"),
+    ] {
+        let mut incomplete = data.clone();
+        let object = incomplete
+            .pointer_mut(parent)
+            .unwrap()
+            .as_object_mut()
+            .unwrap();
+        assert!(object.remove(field).is_some());
+        assert!(
+            serde_json::from_value::<StationCheckpoint>(incomplete).is_err(),
+            "missing {parent}/{field}"
+        );
+    }
+    let saved = serde_json::from_value(data).unwrap();
+    let resumed = Station::restore(Maps::Bundled, saved).unwrap();
+    assert_eq!(resumed.site().weather, original.site().weather);
 }
 
 #[test]

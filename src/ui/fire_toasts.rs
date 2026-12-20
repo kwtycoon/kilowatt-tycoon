@@ -90,19 +90,23 @@ pub fn spawn_fire_started_toast(
     for entity in &old {
         commands.entity(entity).try_despawn();
     }
-    let fine = super::whole_dollars(crate::systems::power::FIRE_INCIDENT_FINE * count as f32);
-    let mut msg = ToastNotification::new(
-        NoticeKind::Fire,
-        "Transformer fire",
-        format!(
-            "Fire crew dispatched. {fine} fine and a reputation hit. Power stays off until you replace the transformer."
-        ),
-    );
+    let mut msg = fire_notice(count);
     if let Some(site) = sites.viewed_site_id {
         msg = msg.at(site);
     }
     let id = msg.post(&mut commands, *container);
     commands.entity(id).insert(FireStartedToast);
+}
+
+pub(crate) fn fire_notice(count: usize) -> ToastNotification {
+    let fine = super::whole_dollars(crate::resources::FIRE_INCIDENT_FINE * count as f32);
+    ToastNotification::new(
+        NoticeKind::Fire,
+        "Transformer fire",
+        format!(
+            "Fire crew dispatched. {fine} fine and a reputation hit. Replace all damaged transformers to restore power."
+        ),
+    )
 }
 
 pub fn spawn_hacker_attack_toast(

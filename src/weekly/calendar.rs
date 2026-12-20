@@ -7,7 +7,7 @@ use crate::{
     components::{PatienceLevel, VehicleType},
     resources::{
         CharacterKind, ChargerPadType, DAY_LENGTH_SECONDS, DriverData, DriverSchedule,
-        EnvironmentState, SiteArchetype, SiteState, WeatherType,
+        EnvironmentState, SiteArchetype, SiteState, Weather, WeatherType,
     },
 };
 
@@ -333,9 +333,11 @@ impl Challenge {
         let period = |n| options[((self.seed() + n) as usize) % options.len()];
         let (current_weather, temperature_f) = period(day);
         EnvironmentState {
-            current_weather,
-            temperature_f,
-            forecast: [period(day + 1).0, period(day + 2).0],
+            weather: Weather {
+                current_weather,
+                temperature_f,
+                forecast: [period(day + 1).0, period(day + 2).0],
+            },
             // No weather or news reroll until tomorrow's new forecast.
             last_weather_change: DAY_LENGTH_SECONDS,
             last_news_change: DAY_LENGTH_SECONDS,

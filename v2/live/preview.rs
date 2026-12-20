@@ -136,7 +136,7 @@ fn equip(
     mut game: ResMut<GameState>,
     mut build: ResMut<BuildState>,
     mut clock: ResMut<GameClock>,
-    mut weather: ResMut<EnvironmentState>,
+    mut environment: ResMut<EnvironmentState>,
 ) {
     if !sites.owned_sites.is_empty() {
         return;
@@ -190,7 +190,7 @@ fn equip(
     *sites = company;
     *game = opening;
     build.cancel_placement();
-    weather.current_weather = WeatherType::Sunny;
+    environment.weather.current_weather = WeatherType::Sunny;
     clock.game_time = start;
     clock.total_game_time = clock.game_time;
 }

@@ -11,11 +11,14 @@ use crate::ui::input::Interaction;
 use bevy::prelude::*;
 
 #[derive(Component)]
-pub(crate) struct PlacementHint(Tab);
+pub(crate) struct PlacementHint {
+    tab: Tab,
+    connected: bool,
+}
 
-pub(super) fn spawn(panel: &mut ChildSpawnerCommands, section: Tab) {
+pub(super) fn spawn(panel: &mut ChildSpawnerCommands, tab: Tab, connected: bool) {
     panel.spawn((
-        PlacementHint(section),
+        PlacementHint { tab, connected },
         Text::default(),
         TextFont {
             font_size: FontSize::Px(12.),
@@ -345,13 +348,26 @@ pub(crate) fn update_placement_guide(
         None
     };
     for (hint, mut text, mut color) in &mut hints {
-        let radio = tool == BuildTool::RfBooster && hint.0 == Tab::BuildSecurity;
+        let radio = tool == BuildTool::RfBooster && hint.tab == Tab::BuildSecurity;
         if !changed && !hint.is_added() && !radio {
             continue;
         }
         let (message, warning) = match preview {
             Some(position) if radio => (booster_effect(site, position), false),
-            _ => advice(site, hint.0, tool, &guide),
+            _ if hint.connected && hint.tab == Tab::BuildSecurity && !radio => {
+                if site.grid.count_content(crate::resources::TileContent::Lot) == 0 {
+                    (
+                        "No open pavement for an RF booster. Security is solo only.".into(),
+                        true,
+                    )
+                } else {
+                    (
+                        "RF boosters sit on pavement. Security is solo only.".into(),
+                        false,
+                    )
+                }
+            }
+            _ => advice(site, hint.tab, tool, &guide),
         };
         text.set_if_neq(Text::new(message));
         color.0 = if warning {
@@ -526,7 +542,10 @@ mod tests {
         let hint = app
             .world_mut()
             .spawn((
-                PlacementHint(Tab::BuildInfra),
+                PlacementHint {
+                    tab: Tab::BuildInfra,
+                    connected: false,
+                },
                 Text::default(),
                 TextColor::default(),
             ))

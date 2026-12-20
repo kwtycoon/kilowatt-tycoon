@@ -6,100 +6,100 @@ The game already has a [priority queue and history](../../src/ui/toast/feed.rs),
 
 ## Reading and responding
 
-| Control | Object | Access | Today | Context and expected outcome | Source |
-| --- | --- | --- | --- | --- | --- |
-| Bell and unread count | Notices | Read | Routed | Backfill recent company activity in scope at join. Keep up to 48 entries, including local feedback. Reading, dismissing and counting unread records are per tab. | Records.Notifications, [Ui.NoticeHistory](../../src/ui/toast/feed.rs) |
-| Show or defer cards | Notices | Local | View | Show one operational card and one achievement when space permits. On compact screens show the highest priority item. Respect day, site, modal, preferences and visible time. | [Fn.present_notices](../../src/ui/toast/feed.rs), [Ui.ToastContainer](../../src/ui/toast.rs) |
-| Card timing | Notices | Local | View | Use displayed seconds. Badge 5.5, confirmation and protection 4, save, fire, demand and tips 10, other kinds 8. Hover holds a visible action. Hidden cards should not expire from wall time alone. | [Ui.ToastNotification](../../src/ui/toast.rs), [Fn.mount_notices](../../src/ui/toast/view.rs) |
-| Dismiss a card | Notices | Local | View | Remove the local card and mark it read. Do not repair the incident, dismiss a colleague’s card or erase shared history. | Toast.Dismiss |
-| Open an earned badge | Awards | Local | View | Navigate to the associated badge, including from history. Never award it again on inspection. | Toast.Collection |
-| Activate a shortcut | Notices | Local | View | Resolve the current target again before opening its panel or requesting a change. | Toast.Do, [Fn.handle_toast_clicks](../../src/ui/toast/feed.rs), [Fn.hover_controls](../../src/ui/toast/view.rs) |
-| Inspect the affected charger | Incident | Local | View | Resolve the stable equipment identity on this site to the current inspector selection. | Link.Inspect |
-| Review visit | Attempt | Read | View | Inspect the waiting contact without automatically starting or refusing the visit. Both roles can inspect. | Link.Admission |
-| View the recommended upgrade | Upgrades | Local | View | Open the correct offer for this site. A newly owned upgrade should lead to the setting. Never purchase on navigation. | [Ui.UpgradeHint](../../src/ui/toast.rs) |
-| Mute station tips | Preferences | Local | View | Suppress tips for this player. Keep urgent alerts and other tabs independent. | Link.MuteTips |
-| Review power controls | Notices | Local | View | Observers can open the current station’s Power controls without applying the recommendation. Discard any placement draft. | [Ui.ReviewPower](../../src/ui/toast.rs), Link.Review |
-| Reduce charging power | Power | Write | Routed | Check the original alert, active site, unlock and override before reducing the target. Never raise a lower setting. | Link.Limit, Game.PowerOffer |
-| Enable grid export | Power | Write | Routed | Recheck that this occurrence is still active. Apply Max Export and storage Grid Export in one change. | Link.Sell |
+| Control | Object | Access | Today | Release | Context and expected outcome | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| Bell and unread count | Notices | Read | Routed | Required | Backfill recent company activity in scope at join. Keep up to 48 entries, including local feedback. Reading, dismissing and counting unread records are per tab. | Records.Notifications, [Ui.NoticeHistory](../../src/ui/toast/feed.rs) |
+| Show or defer cards | Notices | Local | View | Required | Show one operational card and one achievement when space permits. On compact screens show the highest priority item. Respect day, site, modal, preferences and visible time. | [Fn.present_notices](../../src/ui/toast/feed.rs), [Ui.ToastContainer](../../src/ui/toast.rs) |
+| Card timing | Notices | Local | View | Required | Use displayed seconds. Badge 5.5, confirmation and protection 4, save, fire, demand and tips 10, other kinds 8. Hover holds a visible action. Hidden cards should not expire from wall time alone. | [Ui.ToastNotification](../../src/ui/toast.rs), [Fn.mount_notices](../../src/ui/toast/view.rs) |
+| Dismiss a card | Notices | Local | View | Required | Remove the local card and mark it read. Do not repair the incident, dismiss a colleague’s card or erase shared history. | Toast.Dismiss |
+| Open an earned badge | Awards | Local | View | NET-008 | Navigate to the associated badge, including from history. Never award it again on inspection. | Toast.Collection |
+| Activate a shortcut | Notices | Local | View | Required | Resolve the current target again before opening its panel or requesting a change. | Toast.Do, [Fn.handle_toast_clicks](../../src/ui/toast/feed.rs), [Fn.hover_controls](../../src/ui/toast/view.rs) |
+| Inspect the affected charger | Incident | Local | View | Required | Resolve the stable equipment identity on this site to the current inspector selection. | Link.Inspect |
+| Review visit | Attempt | Read | View | Required | Inspect the waiting contact without automatically starting or refusing the visit. Both roles can inspect. | Link.Admission |
+| View the recommended upgrade | Upgrades | Local | View | Required | Open the correct offer for this site. A newly owned upgrade should lead to the setting. Never purchase on navigation. | [Ui.UpgradeHint](../../src/ui/toast.rs) |
+| Mute station tips | Preferences | Local | View | Required | Suppress tips for this player. Keep urgent alerts and other tabs independent. | Link.MuteTips |
+| Review power controls | Notices | Local | View | Required | Observers can open the current station’s Power controls without applying the recommendation. Discard any placement draft. | [Ui.ReviewPower](../../src/ui/toast.rs), Link.Review |
+| Reduce charging power | Power | Write | Routed | Required | Check the original alert, active site, unlock and override before reducing the target. Never raise a lower setting. | Link.Limit, Game.PowerOffer |
+| Enable grid export | Power | Write | Routed | Required | Recheck that this occurrence is still active. Apply Max Export and storage Grid Export in one change. | Link.Sell |
 
 ## All notification families, highest priority first
 
-| Control | Object | Access | Today | Context and expected outcome | Source |
-| --- | --- | --- | --- | --- | --- |
-| Transformer fire | Notices | Auto | Gap | Show the affected site and failure. Retain the underlying equipment damage even after the card expires. | Notice.Fire, [Fn.spawn_fire_started_toast](../../src/ui/fire_toasts.rs) |
-| Transformer overload | Notices | Auto | Routed | Warn on the actual threshold transition. Offer a permitted reduction or link to the upgrade. Avoid one card per hot frame. | Notice.Overload, [Fn.spawn_overload_warning_toast](../../src/ui/fire_toasts.rs) |
-| Security breach | Notices | Auto | Gap | Report the attack, target and temporary impact. Offer inspect or the appropriate protection upgrade when applicable. | Notice.Attack, [Fn.spawn_hacker_attack_toast](../../src/ui/fire_toasts.rs) |
-| Company save problem | Notices | Auto | Partial | Solo surfaces local save errors. The host must distinguish confirmed durability, failure and retry. A browser observation is not a successful save. | Notice.Save |
-| New service fault | Notices | Auto | Routed | Process ordered detection and reported recovery events once, even when both fall between observations. An automatically resolved fault before detection has no player card. On join show the current condition without replaying notices. Shared cards still need grouping and a stable Inspect link. | Notice.Fault, [Fn.spawn_fault_toasts](../../src/ui/toast.rs), [Fn.post_activity](../../src/network/notices.rs) |
-| Failed repair | Notices | Auto | Routed | Link the failure to the same incident, attempt and next service option. Do not post a second failure on retry delivery. | [Fn.spawn_repair_failed_toasts](../../src/ui/toast.rs) |
-| Demand charge warning | Notices | Auto | Routed | The company detects sustained demand burden. Offer a reduction where unlocked or explain the power upgrade. | Notice.Demand, [Fn.spawn_demand_burden_toast](../../src/ui/demand_toasts.rs) |
-| Confirmed change | Notices | Auto | Routed | Show success for an applied action. A pending command still awaits its physical result. | Notice.Confirmed |
-| Shared activity | Notices | Read | Routed | The company records a bounded history with a stable sequence. Repeated frames do not duplicate cards or resurrect dismissed ones. | Notice.Activity |
-| Command rejected | Notices | Read | Routed | Show the reason to the originating tab and keep a local history entry. Other players only receive the resulting company activity. | Notice.Command |
-| Fleet contract ended | Notices | Auto | Routed | Show the contract, breach count and fine from the company’s termination event. | Notice.Contract, [Fn.spawn_fleet_terminated_toasts](../../src/ui/toast.rs) |
-| Grid event | Notices | Auto | Routed | Show the affected station’s grid conditions and the available response. Expired events cannot authorize a change. | Notice.Grid, [Fn.spawn_grid_event_toast](../../src/ui/toast.rs) |
-| Achievement earned | Notices | Auto | Routed | Show a newly earned badge once and open the same award from history. See the collection below for individual triggers. | Notice.Badge, [Fn.spawn_achievement_toasts](../../src/ui/toast.rs) |
-| Local news | Notices | Auto | Gap | Mirror the scenario effect once. Existing cases include monsoon flooding, brownout, competing battery swaps and demand surge. | Notice.Scenario |
-| Threat blocked | Notices | Auto | Gap | Show defense outcome and scope. Reuse the recorded result instead of resampling the attack on each client. | Notice.Protected, [Fn.spawn_hacker_detected_toast](../../src/ui/fire_toasts.rs) |
-| Station tip | Notices | Auto | Routed | Show one eligible, unseen tip at a time, with a relevant link. Eligibility needs station and action history. Mute and presentation are local. | Notice.Tip, [Fn.spawn_tip_toast](../../src/ui/toast.rs) |
+| Control | Object | Access | Today | Release | Context and expected outcome | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| Transformer fire | Notices | Auto | Routed | Required | A fire supersedes the overheating alert at the affected site. The host trips power, dispatches suppression and retains the damage after the card expires. Remove and replace each failed bank to restore power. | Notice.Fire, [Fn.spawn_fire_started_toast](../../src/ui/fire_toasts.rs) |
+| Transformer overload | Notices | Auto | Routed | Required | Warn on the actual threshold transition. Offer a permitted reduction or link to the upgrade. Avoid one card per hot frame. | Notice.Overload, [Fn.spawn_overload_warning_toast](../../src/ui/fire_toasts.rs) |
+| Security breach | Notices | Auto | Gap | NET-010 | Report the attack, target and temporary impact. Offer inspect or the appropriate protection upgrade when applicable. | Notice.Attack, [Fn.spawn_hacker_attack_toast](../../src/ui/fire_toasts.rs) |
+| Company save problem | Notices | Auto | Partial | Required | Solo surfaces local save errors. The host must distinguish confirmed durability, failure and retry. A browser observation is not a successful save. | Notice.Save |
+| New service fault | Notices | Auto | Routed | Required | Process ordered detection and reported recovery events once, even when both fall between observations. An automatically resolved fault before detection has no player card. On join show the current condition without replaying notices. Shared cards still need grouping and a stable Inspect link. | Notice.Fault, [Fn.spawn_fault_toasts](../../src/ui/toast.rs), [Fn.post_activity](../../src/network/notices.rs) |
+| Failed repair | Notices | Auto | Routed | Required | Link the failure to the same incident, attempt and next service option. Do not post a second failure on retry delivery. | [Fn.spawn_repair_failed_toasts](../../src/ui/toast.rs) |
+| Demand charge warning | Notices | Auto | Routed | Required | The company detects sustained demand burden. Offer a reduction where unlocked or explain the power upgrade. | Notice.Demand, [Fn.spawn_demand_burden_toast](../../src/ui/demand_toasts.rs) |
+| Confirmed change | Notices | Auto | Routed | Required | Show success for an applied action. A pending command still awaits its physical result. | Notice.Confirmed |
+| Shared activity | Notices | Read | Routed | Required | The company records a bounded history with a stable sequence. Repeated frames do not duplicate cards or resurrect dismissed ones. | Notice.Activity |
+| Command rejected | Notices | Read | Routed | Required | Show the reason to the originating tab and keep a local history entry. Other players only receive the resulting company activity. | Notice.Command |
+| Fleet contract ended | Notices | Auto | Routed | Required | Show the contract, breach count and fine from the company’s termination event. | Notice.Contract, [Fn.spawn_fleet_terminated_toasts](../../src/ui/toast.rs) |
+| Grid event | Notices | Auto | Routed | Required | Show the affected station’s grid conditions and the available response. Expired events cannot authorize a change. | Notice.Grid, [Fn.spawn_grid_event_toast](../../src/ui/toast.rs) |
+| Achievement earned | Notices | Auto | Routed | NET-008 | Show a newly earned badge once and open the same award from history. See the collection below for individual triggers. | Notice.Badge, [Fn.spawn_achievement_toasts](../../src/ui/toast.rs) |
+| Local news | Notices | Auto | Gap | NET-008 | Mirror the scenario effect once. Existing cases include monsoon flooding, brownout, competing battery swaps and demand surge. | Notice.Scenario |
+| Threat blocked | Notices | Auto | Gap | NET-010 | Show defense outcome and scope. Reuse the recorded result instead of resampling the attack on each client. | Notice.Protected, [Fn.spawn_hacker_detected_toast](../../src/ui/fire_toasts.rs) |
+| Station tip | Notices | Auto | Routed | Required | Show one eligible, unseen tip at a time, with a relevant link. Eligibility needs station and action history. Mute and presentation are local. | Notice.Tip, [Fn.spawn_tip_toast](../../src/ui/toast.rs) |
 
 ## Context behind grid and advice cards
 
-| Control | Object | Access | Today | Context and expected outcome | Source |
-| --- | --- | --- | --- | --- | --- |
-| Record demand or heat emergency | Power | Auto | Routed | Use the actual site event and tariff interval. Update rates, output and bill together. | Grid.RecordDemand, Grid.HeatEmergency |
-| Generator trip or plant outage | Power | Auto | Routed | Publish the temporary price changes, affected period and any export opportunity. | Grid.GeneratorTrip, Grid.UnexpectedPlantOutage |
-| Transmission constraint or grid congestion | Power | Auto | Routed | Identify the event, start and end. Restore active state, not an old action button. | Grid.TransmissionConstraint, Grid.GridCongestion |
-| Renewable shortfall | Power | Auto | Routed | Apply matching import and export multipliers until the event ends. | Grid.RenewableShortfall |
-| Brownout | Power | Auto | Routed | Show the 40% capacity reduction and resulting limits. Distinguish reduced supply from a player-imposed ceiling. | Grid.Brownout |
-| Maintenance advice | Notices | Auto | Routed | At least two faults and maintenance at most $10 per hour. Offer context for the Running costs panel. | Tip.Reliability |
-| Detection advice | Notices | Auto | Routed | Multiple manual reboots and faults with no monitoring. Link to Detect. | Tip.OmDetect |
-| Dispatch advice | Notices | Auto | Routed | Repeated manual dispatches with the prerequisite tier. Link to Optimize. | Tip.OmOptimize |
-| Warranty advice | Notices | Auto | Routed | Repair costs over $2,000 with no coverage. Point to the plan and premium. | Tip.Warranty |
-| Price advice | Notices | Auto | Routed | Charging revenue below energy cost when that cost exceeds $10. Show the same report inputs as the Pricing panel. | Tip.PriceLow |
-| Traffic advice | Notices | Auto | Routed | Low sessions after the early hours, adequate reputation and no active boost. Respect the game’s suppression for preview shifts. | Tip.DemandBoost |
+| Control | Object | Access | Today | Release | Context and expected outcome | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| Record demand or heat emergency | Power | Auto | Routed | Required | Use the actual site event and tariff interval. Update rates, output and bill together. | Grid.RecordDemand, Grid.HeatEmergency |
+| Generator trip or plant outage | Power | Auto | Routed | Required | Publish the temporary price changes, affected period and any export opportunity. | Grid.GeneratorTrip, Grid.UnexpectedPlantOutage |
+| Transmission constraint or grid congestion | Power | Auto | Routed | Required | Identify the event, start and end. Restore active state, not an old action button. | Grid.TransmissionConstraint, Grid.GridCongestion |
+| Renewable shortfall | Power | Auto | Routed | Required | Apply matching import and export multipliers until the event ends. | Grid.RenewableShortfall |
+| Brownout | Power | Auto | Routed | Required | Show the 40% capacity reduction and resulting limits. Distinguish reduced supply from a player-imposed ceiling. | Grid.Brownout |
+| Maintenance advice | Notices | Auto | Routed | Required | At least two faults and maintenance at most $10 per hour. Offer context for the Running costs panel. | Tip.Reliability |
+| Detection advice | Notices | Auto | Routed | Required | Multiple manual reboots and faults with no monitoring. Link to Detect. | Tip.OmDetect |
+| Dispatch advice | Notices | Auto | Routed | Required | Repeated manual dispatches with the prerequisite tier. Link to Optimize. | Tip.OmOptimize |
+| Warranty advice | Notices | Auto | Routed | Required | Repair costs over $2,000 with no coverage. Point to the plan and premium. | Tip.Warranty |
+| Price advice | Notices | Auto | Routed | Required | Charging revenue below energy cost when that cost exceeds $10. Show the same report inputs as the Pricing panel. | Tip.PriceLow |
+| Traffic advice | Notices | Auto | Routed | Required | Low sessions after the early hours, adequate reputation and no active boost. Respect the game’s suppression for preview shifts. | Tip.DemandBoost |
 
 ## Achievement collection
 
-| Control | Object | Access | Today | Context and expected outcome | Source |
-| --- | --- | --- | --- | --- | --- |
-| Open collection and reputation | Awards | Read | Partial | Read company reputation, unlocked count, locked goals, tiers and progress. A default counter must not imply an unearned award. | Deck.Rating, Gauge.Rating, [Ui.AchievementBadgeButton](../../src/ui/hud.rs), Sheet.Badges, Records.Collection, [Fn.handle_achievement_badge_click](../../src/ui/hud.rs) |
-| Inspect or close a badge | Awards | Local | View | Open a specific badge, see its requirement and progress and return. No gameplay mutation. | Records.Badge, [Ui.AchievementCloseButton](../../src/ui/achievement_modal.rs), Tier.Bronze, Tier.Silver, Tier.Gold, Progress.Count, Progress.Goal, [Fn.handle_achievement_close_button](../../src/ui/achievement_modal.rs), [Fn.handle_achievement_escape_key](../../src/ui/achievement_modal.rs), [Fn.highlight](../../v2/live/records/awards.rs), [Fn.navigate](../../v2/live/records/awards.rs) |
-| Plug & Play | Awards | Auto | Routed | First completed charging session. Count a completed receipt exactly once. | Award.PlugAndPlay |
-| Lemonade Stand | Awards | Auto | Partial | Gross revenue reaches $100. Include all revenue sources in the same ledger. | Award.LemonadeStand |
-| Dinosaur Tears | Awards | Auto | Partial | Reputation reaches 10 or below. Requires the full set of reputation losses and recoveries. | Award.DinosaurTears |
-| The Golden Bean | Awards | Auto | Routed | Open the first amenity. Verify the placement and saved achievement after rejoining. | Award.TheGoldenBean |
-| Power Baron | Awards | Auto | Gap | Own every station type at once. Four fixtures currently represent only two archetypes. | Award.PowerBaron |
-| 1.21 Gigawatts! | Awards | Auto | Routed | Deliver 1,000 kWh across the company. Metered vehicle energy, not a power reading, drives the goal. | Award.OnePointTwentyOneGigawatts |
-| Mad Scientist | Awards | Auto | Routed | Install Optimize O&M at a station. Evaluate on the confirmed upgrade. | Award.MadScientist |
-| Fleet Perfection | Awards | Auto | Gap | Complete 50 fleet charges without a charger fault. Carry the streak through restore. | Award.FleetPerfection |
-| Oops… Too Many Plugs | Awards | Auto | Gap | Record demand beyond the site grid limit. The company needs the same overload trigger as solo. | Award.OopsTooManyPlugs |
-| Hamster Wheel Tech | Awards | Auto | Gap | Complete a day charging without grid power. Evaluate once at the correct day close. | Award.HamsterWheelTech |
+| Control | Object | Access | Today | Release | Context and expected outcome | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| Open collection and reputation | Awards | Read | Partial | NET-008 | Read company reputation, unlocked count, locked goals, tiers and progress. A default counter must not imply an unearned award. | Deck.Rating, Gauge.Rating, [Ui.AchievementBadgeButton](../../src/ui/hud.rs), Sheet.Badges, Records.Collection, [Fn.handle_achievement_badge_click](../../src/ui/hud.rs) |
+| Inspect or close a badge | Awards | Local | View | NET-008 | Open a specific badge, see its requirement and progress and return. No gameplay mutation. | Records.Badge, [Ui.AchievementCloseButton](../../src/ui/achievement_modal.rs), Tier.Bronze, Tier.Silver, Tier.Gold, Progress.Count, Progress.Goal, [Fn.handle_achievement_close_button](../../src/ui/achievement_modal.rs), [Fn.handle_achievement_escape_key](../../src/ui/achievement_modal.rs), [Fn.highlight](../../v2/live/records/awards.rs), [Fn.navigate](../../v2/live/records/awards.rs) |
+| Plug & Play | Awards | Auto | Routed | NET-008 | First completed charging session. Count a completed receipt exactly once. | Award.PlugAndPlay |
+| Lemonade Stand | Awards | Auto | Partial | NET-008 | Gross revenue reaches $100. Include all revenue sources in the same ledger. | Award.LemonadeStand |
+| Dinosaur Tears | Awards | Auto | Partial | NET-008 | Reputation reaches 10 or below. Requires the full set of reputation losses and recoveries. | Award.DinosaurTears |
+| The Golden Bean | Awards | Auto | Routed | NET-008 | Open the first amenity. Verify the placement and saved achievement after rejoining. | Award.TheGoldenBean |
+| Power Baron | Awards | Auto | Gap | NET-008 | Own every station type at once. Four fixtures currently represent only two archetypes. | Award.PowerBaron |
+| 1.21 Gigawatts! | Awards | Auto | Routed | NET-008 | Deliver 1,000 kWh across the company. Metered vehicle energy, not a power reading, drives the goal. | Award.OnePointTwentyOneGigawatts |
+| Mad Scientist | Awards | Auto | Routed | NET-008 | Install Optimize O&M at a station. Evaluate on the confirmed upgrade. | Award.MadScientist |
+| Fleet Perfection | Awards | Auto | Gap | NET-008 | Complete 50 fleet charges without a charger fault. Carry the streak through restore. | Award.FleetPerfection |
+| Oops… Too Many Plugs | Awards | Auto | Gap | NET-008 | Record demand beyond the site grid limit. The company needs the same overload trigger as solo. | Award.OopsTooManyPlugs |
+| Hamster Wheel Tech | Awards | Auto | Gap | NET-008 | Complete a day charging without grid power. Evaluate once at the correct day close. | Award.HamsterWheelTech |
 
 ## Development controls
 
-| Control | Object | Access | Today | Context and expected outcome | Source |
-| --- | --- | --- | --- | --- | --- |
-| Debug threat, Shift+H | Internal | Internal | Internal | The debug system requests a simulated hacker. Never expose it as an ordinary connected hero command. | [Fn.debug_spawn_hacker](../../src/systems/hacker.rs) |
+| Control | Object | Access | Today | Release | Context and expected outcome | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| Debug threat, Shift+H | Internal | Internal | Internal | Required | The debug system requests a simulated hacker. Never expose it as an ordinary connected hero command. | [Fn.debug_spawn_hacker](../../src/systems/hacker.rs) |
 
 ## Changes between displayed frames
 
 The [company](../../crates/kwt-company/src/company/activity.rs) records [ordered transitions](../NETWORK_INTERFACE.md) between frames. The [game](../../src/network/notices.rs) adds them to recent history and shows cards for events that need attention. Routine meter samples, repeated status changes and undiscovered faults stay out of the bell. The latest snapshot supplies current readings.
 
-| Control | Object | Access | Today | Context and expected outcome | Source |
-| --- | --- | --- | --- | --- | --- |
-| Cabinet added or removed | Cabinet | Read | Routed | Record installation and removal in recent activity. Reconcile the lot and drop stale selections when equipment changes. | Event.ChargerInstalled, Event.ChargerRemoved |
-| Operating state changed | Cabinet | Read | Partial | Refresh Operations and the inspector. A state change alone never settles a visit. Only the latest state is visible between snapshots today. | Event.ChargerStatusChanged |
-| Vehicle fitted or disconnected | Attempt | Read | Routed | Record connection and release between frames. The inspector follows the current attempt. | Event.VehicleConnected, Event.VehicleDisconnected |
-| Admission requested or resolved | Attempt | Read | Routed | Read the decision in recent activity. Open the inspector only while the exact same attempt awaits authorization. | Event.AuthorizationRequested, Event.AuthorizationDecided |
-| Sale started | Attempt | Read | Partial | Bind the session to the fitted attempt and opening meter. The game reads the current visit. Show the opening register when an audit is required. | Event.ChargingStarted |
-| Power suspended or resumed | Attempt | Read | Routed | Record each suspension and resumption while keeping the same visit and meter. | Event.ChargingSuspended, Event.ChargingResumed |
-| Meter advanced | Attempt | Read | Partial | Update the physical register and the sale’s own energy without generating a card per sample. Use the cumulative readings to recover between frames. | Event.MeterUpdated |
-| Sale stopped | Attempt | Read | Partial | Match the final reading, interruption flag and revenue with one receipt. Never create a transaction in response to a repeated final frame. A per-session timeline is still missing. | Event.ChargingStopped |
-| Fault begins before discovery | Incident | Auto | Routed | Keep the physical event separate from the operator alert. An immediate automatic repair may precede detection. | Event.FaultRaised |
-| Fault detected and reported recovery | Notices | Auto | Routed | Post the detected fault once and a recovery only if it was reported. Keep the correct site even when another tab is elsewhere. | Event.FaultDetected, Event.FaultCleared |
-| Outlet or site ceiling changed | Power | Read | Partial | Refresh the matching policy and subsequent measured delivery. An outlet limit and a site import constraint can both be active. The HUD does not expose every expiry. | Event.LimitChanged, Event.ImportLimitChanged |
-| Availability or reset changed | Cabinet | Read | Routed | Record availability changes and reboots. Only a reported recovery closes the incident. | Event.AvailabilityChanged, Event.ChargerReset |
-| Reservation begins | Cabinet | Read | Partial | Show Reserved on the correct charger. A booking detail page for this host operation is absent. | Event.ReservationCreated |
-| Reservation ends | Cabinet | Read | Partial | Distinguish cancelled, expired and used. Only release a matching hold. The HUD reflects current availability and lacks the historical reason. | Event.ReservationEnded, Hold.Cancelled, Hold.Expired, Hold.Used |
-| Site tariff changed | Pricing | Read | Routed | Show the pricing mode in recent history and update open panels from the station. Apply the new price on the next metered interval. | Event.TariffChanged |
+| Control | Object | Access | Today | Release | Context and expected outcome | Source |
+| --- | --- | --- | --- | --- | --- | --- |
+| Cabinet added or removed | Cabinet | Read | Routed | Required | Record installation and removal in recent activity. Reconcile the lot and drop stale selections when equipment changes. | Event.ChargerInstalled, Event.ChargerRemoved |
+| Operating state changed | Cabinet | Read | Partial | Required | Refresh Operations and the inspector. A state change alone never settles a visit. Only the latest state is visible between snapshots today. | Event.ChargerStatusChanged |
+| Vehicle fitted or disconnected | Attempt | Read | Routed | Required | Record connection and release between frames. The inspector follows the current attempt. | Event.VehicleConnected, Event.VehicleDisconnected |
+| Admission requested or resolved | Attempt | Read | Routed | Required | Read the decision in recent activity. Open the inspector only while the exact same attempt awaits authorization. | Event.AuthorizationRequested, Event.AuthorizationDecided |
+| Sale started | Attempt | Read | Partial | Required | Bind the session to the fitted attempt and opening meter. The game reads the current visit. Show the opening register when an audit is required. | Event.ChargingStarted |
+| Power suspended or resumed | Attempt | Read | Routed | Required | Record each suspension and resumption while keeping the same visit and meter. | Event.ChargingSuspended, Event.ChargingResumed |
+| Meter advanced | Attempt | Read | Partial | Required | Update the physical register and the sale’s own energy without generating a card per sample. Use the cumulative readings to recover between frames. | Event.MeterUpdated |
+| Sale stopped | Attempt | Read | Partial | Required | Match the final reading, interruption flag and revenue with one receipt. Never create a transaction in response to a repeated final frame. A per-session timeline is still missing. | Event.ChargingStopped |
+| Fault begins before discovery | Incident | Auto | Routed | Required | Keep the physical event separate from the operator alert. An immediate automatic repair may precede detection. | Event.FaultRaised |
+| Fault detected and reported recovery | Notices | Auto | Routed | Required | Post the detected fault once and a recovery only if it was reported. Keep the correct site even when another tab is elsewhere. | Event.FaultDetected, Event.FaultCleared |
+| Outlet or site ceiling changed | Power | Read | Partial | Required | Identify the source of a grid import change. Show separate operator and utility deadlines in Power controls. Verify the selected cabinet’s effective cap and measured delivery. The inspector still lacks individual cabinet expiry times. | Event.LimitChanged, Event.ImportLimitChanged |
+| Availability or reset changed | Cabinet | Read | Routed | Required | Record availability changes and reboots. Only a reported recovery closes the incident. | Event.AvailabilityChanged, Event.ChargerReset |
+| Reservation begins | Cabinet | Read | Partial | Required | Show Reserved on the correct charger. A booking detail page for this host operation is absent. | Event.ReservationCreated |
+| Reservation ends | Cabinet | Read | Partial | Required | Distinguish cancelled, expired and used. Only release a matching hold. The HUD reflects current availability and lacks the historical reason. | Event.ReservationEnded, Hold.Cancelled, Hold.Expired, Hold.Used |
+| Site tariff changed | Pricing | Read | Routed | Required | Show the pricing mode in recent history and update open panels from the station. Apply the new price on the next metered interval. | Event.TariffChanged |

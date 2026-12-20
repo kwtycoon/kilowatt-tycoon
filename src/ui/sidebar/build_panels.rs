@@ -68,7 +68,11 @@ pub struct WiringLabel;
 
 // ============ Spawn Functions ============
 
-pub fn spawn_build_panels(parent: &mut ChildSpawnerCommands, images: &ImageAssets) {
+pub fn spawn_build_panels(
+    parent: &mut ChildSpawnerCommands,
+    images: &ImageAssets,
+    connected: bool,
+) {
     for &tab in Tab::tabs_for_primary(super::PrimaryNav::Build) {
         let mut container = match tab {
             Tab::BuildChargers => spawn_panel_container(parent, tab, BuildChargersPanel, false),
@@ -163,8 +167,11 @@ pub fn spawn_build_panels(parent: &mut ChildSpawnerCommands, images: &ImageAsset
             if tab == Tab::BuildAmenities {
                 amenities::spawn(panel);
             }
-            placement::spawn(panel, tab);
+            placement::spawn(panel, tab, connected);
             for &tool in tab.tools() {
+                if connected && !tool.available_in_connected_play() {
+                    continue;
+                }
                 if tool == BuildTool::Sell {
                     spawn_separator(panel);
                 }

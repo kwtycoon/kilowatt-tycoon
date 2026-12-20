@@ -185,6 +185,11 @@ fn update(
             commands
                 .spawn((
                     kind,
+                    #[cfg(target_arch = "wasm32")]
+                    kilowatt_tycoon::systems::test_bridge::DragHandle(match kind {
+                        Pin::Cart => "PartsCart",
+                        Pin::Locker => "PartsLocker",
+                    }),
                     Node {
                         border_radius: BorderRadius::all(px(10. * size)),
                         ..node

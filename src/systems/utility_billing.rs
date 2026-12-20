@@ -42,7 +42,7 @@ pub fn grid_event_system(
     }
 
     let game_time = game_clock.game_time;
-    let weather = environment.current_weather;
+    let weather = environment.weather.current_weather;
 
     let mut rng = rand::rng();
 

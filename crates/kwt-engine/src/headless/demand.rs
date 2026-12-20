@@ -100,7 +100,8 @@ impl TrafficProfile {
         let hour = (local_ticks(tick, start) / (3600 * HZ)) as usize;
         let probability = settings.probability(layout, hour)
             * f64::from(level.factor())
-            * f64::from(site.policy.traffic_multiplier);
+            * f64::from(site.policy.traffic_multiplier)
+            * f64::from(site.weather.current_weather.demand_multiplier());
         let second = tick / HZ;
         // Address one ChaCha block per site and elapsed second. There is
         // no mutable RNG cursor to lose on restore. An offset change repeats

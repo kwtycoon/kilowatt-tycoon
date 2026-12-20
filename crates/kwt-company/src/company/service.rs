@@ -2,7 +2,6 @@
 //! Quotes belong to physical repair requests and survive travel and retries.
 use super::*;
 use kwt_engine::{
-    charger::FaultType,
     faults::Inspection,
     headless::{LabourPercent, StationRepairs},
     technician::RepairRequestId,
@@ -74,17 +73,13 @@ impl Company {
                 continue;
             }
             for (index, unit) in station.observations().outlets.iter().enumerate() {
-                let Some(fault) = unit.active_fault.filter(|_| unit.fault_reported) else {
+                if unit.active_fault.is_none() || !unit.fault_reported {
                     continue;
-                };
+                }
                 let Some(incident) = station.incident(index) else {
                     continue;
                 };
-                if fault == FaultType::StuckConnector
-                    && station
-                        .entity(index)
-                        .is_ok_and(|e| self.campaign.heroes[&id].assignment.guards(SiteId(id), e))
-                {
+                if self.campaign.heroes[&id].covering_jam(unit, incident) {
                     continue;
                 }
                 // Respect manual dispatch, cancellation, and host scheduling.

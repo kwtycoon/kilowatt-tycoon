@@ -169,6 +169,15 @@ pub struct OverloadUpdate {
 }
 
 impl Transformer {
+    /// Extinguishing a bank leaves it out of service until it is replaced.
+    pub fn extinguish(&mut self) {
+        self.on_fire = false;
+        self.destroyed = true;
+        self.firetruck_dispatched = false;
+        self.current_temp_c = self.ambient_temp_c + 10.;
+        self.overload_seconds = 0.;
+    }
+
     /// Emit each threshold crossing and ignition once. The host handles
     /// emergency dispatch and any financial consequences.
     pub fn advance_overload(&mut self, seconds: f32) -> OverloadUpdate {

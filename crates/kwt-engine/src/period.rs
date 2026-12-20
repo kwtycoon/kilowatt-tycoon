@@ -140,10 +140,10 @@ impl Periods {
         if local == 0 {
             self.repeated_midnight = false;
         }
-        if let Some(mut limit) = world.get_resource_mut::<ImportLimit>()
-            && limit.until.is_some_and(|end| *tick >= end)
-        {
-            *limit = default();
+        if let Some(mut limit) = world.get_resource_mut::<ImportLimit>() {
+            for source in limit.expiring(*tick) {
+                *limit.constraint_mut(source) = None;
+            }
         }
         *tick += 1;
         world

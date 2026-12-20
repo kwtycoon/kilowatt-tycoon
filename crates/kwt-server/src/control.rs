@@ -206,6 +206,39 @@ impl Station {
         self.apply_control(input).map(|_| ())
     }
 
+    pub fn import_limits(&self) -> ImportLimit {
+        self.world()
+            .get_resource::<ImportLimit>()
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub(super) fn set_import(
+        &mut self,
+        source: ImportSource,
+        kw: Option<f32>,
+        until: Option<u64>,
+    ) -> Result<CommandStatus, &'static str> {
+        if kw.is_some_and(|v| !v.is_finite() || v < 0.)
+            || until.is_some_and(|end| end <= self.tick())
+        {
+            return Err("invalid import constraint");
+        }
+        let mut limits = self.import_limits();
+        let setting = limits.constraint_mut(source);
+        let next = kw.map(|kw| PowerConstraint { kw, until });
+        if *setting != next {
+            *setting = next;
+            self.engine.world_mut().insert_resource(limits);
+            self.emit(Transition::ImportLimitChanged {
+                source,
+                kw,
+                until: kw.and(until),
+            });
+        }
+        Ok(CommandStatus::Applied)
+    }
+
     pub(super) fn apply_control(&mut self, input: &Input) -> Result<CommandStatus, &'static str> {
         use CommandStatus::{Applied, Pending};
         use Input::*;
@@ -232,26 +265,7 @@ impl Station {
                 self.set_tariff(&tariff)?;
                 return Ok(Applied);
             }
-            Import { kw, until } => {
-                if kw.is_some_and(|v| !v.is_finite() || v < 0.)
-                    || until.is_some_and(|end| end <= tick)
-                {
-                    return Err("invalid import constraint");
-                }
-                let until = kw.and(until);
-                if self
-                    .world()
-                    .get_resource::<kwt_engine::control::ImportLimit>()
-                    .map_or((None, None), |v| (v.kw, v.until))
-                    != (kw, until)
-                {
-                    self.engine
-                        .world_mut()
-                        .insert_resource(kwt_engine::control::ImportLimit { kw, until });
-                    self.emit(Transition::ImportLimitChanged { kw, until });
-                }
-                return Ok(Applied);
-            }
+            Import { kw, until } => return self.set_import(ImportSource::Utility, kw, until),
             Limit { outlet, kw, until } => {
                 self.set_ceiling(outlet, "operator", kw, until)?;
                 return Ok(Applied);

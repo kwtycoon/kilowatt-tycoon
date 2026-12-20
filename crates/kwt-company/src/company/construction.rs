@@ -28,6 +28,17 @@ pub(super) fn build(
     }
     let id = site.id.0;
     let station = network.sites.get(&id).ok_or("unknown site")?;
+    if tool == BuildTool::Sell
+        && let Some(bank) = station
+            .site()
+            .grid
+            .sale_target(tile.0, tile.1)
+            .and_then(|item| item.transformer)
+            .and_then(|e| station.world().get::<Transformer>(e))
+        && bank.on_fire
+    {
+        return Err("wait for the fire crew before removing this transformer");
+    }
     let mut lot = site.clone();
     lot.grid = station.site().grid.clone();
     let mut ledger = game.clone();

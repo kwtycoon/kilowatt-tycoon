@@ -205,92 +205,12 @@ pub fn sync_amenity_from_grid(mut multi_site: ResMut<MultiSiteManager>) {
     site.service_strategy.amenity_counts = counts;
 }
 
-/// Weather type enumeration
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
-pub enum WeatherType {
-    #[default]
-    Sunny,
-    Overcast,
-    Rainy,
-    Heatwave,
-    Cold,
-}
+pub use kwt_engine::weather::{Weather, WeatherType};
 
-impl WeatherType {
-    /// Get display name for weather type
-    pub fn display_name(&self) -> &'static str {
-        match self {
-            WeatherType::Sunny => "☀ Sunny",
-            WeatherType::Overcast => "☁ Overcast",
-            WeatherType::Rainy => "🌧 Rainy",
-            WeatherType::Heatwave => "🔥 Heatwave",
-            WeatherType::Cold => "❄ Cold",
-        }
-    }
-
-    /// Get emoji icon for weather
-    pub fn icon(&self) -> &'static str {
-        match self {
-            WeatherType::Sunny => "☀",
-            WeatherType::Overcast => "☁",
-            WeatherType::Rainy => "🌧",
-            WeatherType::Heatwave => "🔥",
-            WeatherType::Cold => "❄",
-        }
-    }
-
-    /// Get solar generation multiplier for this weather
-    pub fn solar_multiplier(&self) -> f32 {
-        match self {
-            WeatherType::Sunny => 1.0,
-            WeatherType::Overcast => 0.6,
-            WeatherType::Rainy => 0.3,
-            WeatherType::Heatwave => 1.2, // Hot but very sunny
-            WeatherType::Cold => 0.9,     // Clear but winter sun
-        }
-    }
-
-    /// Get patience depletion multiplier for this weather
-    pub fn patience_multiplier(&self) -> f32 {
-        match self {
-            WeatherType::Sunny => 1.0,
-            WeatherType::Overcast => 1.0,
-            WeatherType::Rainy => 0.9,    // Drivers more patient in rain
-            WeatherType::Heatwave => 1.5, // Very impatient in heat
-            WeatherType::Cold => 1.2,     // Somewhat impatient in cold
-        }
-    }
-
-    /// Get charger health derating multiplier
-    pub fn charger_health_multiplier(&self) -> f32 {
-        match self {
-            WeatherType::Sunny => 1.0,
-            WeatherType::Overcast => 1.0,
-            WeatherType::Rainy => 0.98,    // Slight moisture risk
-            WeatherType::Heatwave => 0.85, // Significant heat stress
-            WeatherType::Cold => 0.95,     // Cold affects efficiency
-        }
-    }
-
-    /// Get demand multiplier (arrival rate modifier)
-    pub fn demand_multiplier(&self) -> f32 {
-        match self {
-            WeatherType::Sunny => 1.0,
-            WeatherType::Overcast => 1.0,
-            WeatherType::Rainy => 0.8,    // Fewer trips
-            WeatherType::Heatwave => 0.9, // Some avoid travel
-            WeatherType::Cold => 0.85,    // Reduced travel
-        }
-    }
-}
-
-/// Environment state - weather and news events
+/// The campaign adds news and a local clock to the engine's weather.
 #[derive(Resource, Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct EnvironmentState {
-    /// Current weather type
-    pub current_weather: WeatherType,
-    /// Ambient temperature (Fahrenheit)
-    pub temperature_f: f32,
+    pub weather: Weather,
     /// Active news headline (if any)
     pub active_news: Option<String>,
     /// Demand multiplier from news events (1.0 = normal, >1.0 = increased demand)
@@ -299,20 +219,16 @@ pub struct EnvironmentState {
     pub last_weather_change: f32,
     /// Game time when news last changed
     pub last_news_change: f32,
-    /// Weather forecast (next 2 periods)
-    pub forecast: [WeatherType; 2],
 }
 
 impl Default for EnvironmentState {
     fn default() -> Self {
         Self {
-            current_weather: WeatherType::Sunny,
-            temperature_f: 75.0,
+            weather: Weather::default(),
             active_news: None,
             news_demand_multiplier: 1.0,
             last_weather_change: 0.0,
             last_news_change: 0.0,
-            forecast: [WeatherType::Sunny, WeatherType::Overcast],
         }
     }
 }
@@ -320,53 +236,21 @@ impl Default for EnvironmentState {
 impl EnvironmentState {
     /// Get total demand multiplier (weather + news combined)
     pub fn total_demand_multiplier(&self) -> f32 {
-        self.current_weather.demand_multiplier() * self.news_demand_multiplier
-    }
-
-    /// Get the base temperature for current weather (before site offset)
-    fn base_temperature_f(&self) -> f32 {
-        match self.current_weather {
-            WeatherType::Sunny => 75.0 + (rand::random::<f32>() * 10.0),
-            WeatherType::Overcast => 65.0 + (rand::random::<f32>() * 10.0),
-            WeatherType::Rainy => 60.0 + (rand::random::<f32>() * 10.0),
-            WeatherType::Heatwave => 95.0 + (rand::random::<f32>() * 10.0),
-            WeatherType::Cold => 35.0 + (rand::random::<f32>() * 10.0),
-        }
-    }
-
-    /// Get temperature for current weather
-    pub fn update_temperature(&mut self) {
-        self.temperature_f = self.base_temperature_f();
+        self.weather.current_weather.demand_multiplier() * self.news_demand_multiplier
     }
 
     /// Get the effective temperature for a specific site, accounting for its climate offset.
     /// Sites in hotter regions will show higher temperatures, colder regions lower.
     pub fn temperature_for_site(&self, archetype: crate::resources::SiteArchetype) -> f32 {
-        self.temperature_f + archetype.temperature_offset_f()
+        self.weather.temperature_for(archetype.location())
     }
 
     /// Roll for random weather change
     pub fn roll_weather_change(&mut self, game_time: f32) {
-        // Change weather every ~8 game hours (28800 seconds)
-        // This ensures weather doesn't change too fast at high game speeds
-        if game_time - self.last_weather_change < 28800.0 {
+        if game_time - self.last_weather_change < kwt_engine::weather::PERIOD_SECONDS as f32 {
             return;
         }
-
-        // Shift forecast forward
-        self.current_weather = self.forecast[0];
-        self.forecast[0] = self.forecast[1];
-
-        // Generate new forecast
-        self.forecast[1] = match rand::random::<f32>() {
-            x if x < 0.35 => WeatherType::Sunny,
-            x if x < 0.55 => WeatherType::Overcast,
-            x if x < 0.70 => WeatherType::Rainy,
-            x if x < 0.85 => WeatherType::Cold,
-            _ => WeatherType::Heatwave,
-        };
-
-        self.update_temperature();
+        self.weather.advance(&mut rand::rng());
         self.last_weather_change = game_time;
     }
 
@@ -408,6 +292,7 @@ impl EnvironmentState {
         self.last_news_change = 0.0;
     }
 }
+
 /// A single increment or decrement in station management.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

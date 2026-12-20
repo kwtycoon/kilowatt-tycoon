@@ -5,7 +5,7 @@ use super::{Plume, Scene, unit};
 use bevy::prelude::*;
 use kilowatt_tycoon::{
     helpers::SiteProjection,
-    resources::{EnvironmentState, SiteGrid, SiteState, WeatherType},
+    resources::{SiteGrid, SiteState, Weather, WeatherType},
 };
 
 #[derive(Clone, Copy, PartialEq)]
@@ -36,11 +36,11 @@ pub(super) fn draw(
     particles: &mut Plume,
     scene: &Scene,
     site: &SiteState,
-    weather: &EnvironmentState,
+    weather: &Weather,
     eye: &GlobalTransform,
     time: f32,
 ) {
-    let temp = weather.temperature_for_site(site.archetype);
+    let temp = weather.temperature_for(site.archetype.location());
     let Some(kind) = precipitation(weather.current_weather, temp) else {
         return;
     };
@@ -140,13 +140,16 @@ mod tests {
 
     #[test]
     fn a_cold_rain_freezes_in_the_northeast_and_at_the_resort() {
-        let weather = EnvironmentState {
+        let weather = Weather {
             current_weather: WeatherType::Rainy,
             temperature_f: 65.,
             ..default()
         };
         for &site in SiteArchetype::all_variants() {
-            let kind = precipitation(weather.current_weather, weather.temperature_for_site(site));
+            let kind = precipitation(
+                weather.current_weather,
+                weather.temperature_for(site.location()),
+            );
             let snowy = matches!(site, SiteArchetype::GasStation | SiteArchetype::Frostpeak);
             assert_eq!(kind == Some(Kind::Snow), snowy);
             assert_eq!(kind == Some(Kind::Rain), !snowy);

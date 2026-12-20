@@ -30,3 +30,4 @@ pub mod site;
 pub mod technician;
 #[cfg(feature = "northstar")]
 pub mod traffic;
+pub mod weather;

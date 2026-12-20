@@ -237,7 +237,8 @@ class Ven:
                 key=lambda w: w["kw"],
                 default=None,
             )
-            applied = r.state and r.state["sites"][index]["import_limit_kw"]
+            utility = r.state and r.state["sites"][index]["import_limits"]["utility"]
+            applied = utility and utility["kw"]
             if (
                 previous != current
                 or applied != (current["kw"] if current else None)

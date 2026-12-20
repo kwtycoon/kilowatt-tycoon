@@ -11,9 +11,24 @@ fn request(target: Target, site: &network::Site, units: &Query<&Cabinet>) -> Opt
         Target::Park(id) => Request::Cart {
             outlet: outlet(id)?,
         },
-        Target::Unit(id, None) => Request::Guard {
-            outlet: outlet(id)?,
-        },
+        Target::Unit(id, None) => {
+            let outlet = outlet(id)?;
+            let unit = site.outlets.get(outlet)?;
+            if unit.jammed {
+                // A free release is still a repair of one occurrence. An
+                // unqualified guard order could reach the next customer.
+                if unit.active_fault != Some(FaultType::StuckConnector) {
+                    return None;
+                }
+                Request::Repair {
+                    outlet,
+                    incident: (*site.incidents.get(outlet)?)?,
+                    price: 0.,
+                }
+            } else {
+                Request::Guard { outlet }
+            }
+        }
         Target::Unit(id, Some(quote)) => {
             let outlet = outlet(id)?;
             Request::Repair {
@@ -69,8 +84,8 @@ pub(super) fn project(
     let Some(session) = station_input.session() else {
         return;
     };
-    let input = if std::mem::take(&mut patrol.stop) {
-        Some(Request::Stop)
+    let input = if let Some(interruption) = patrol.interruption.take() {
+        Some(interruption)
     } else if let Some(next) = patrol.next.take() {
         request(next, s, &units)
     } else if let Some(stride) = mode.nav.frame.stride
@@ -84,11 +99,15 @@ pub(super) fn project(
         )
         && *last_stride != Some((session.generation(), s.id, s.tick))
     {
-        *last_stride = Some((session.generation(), s.id, s.tick));
         let (direction, gait) = stride.step(position, &orbit, 1. / kwt_server::HZ as f32);
-        Some(Request::Stride {
-            direction: direction.normalize_or_zero(),
-            run: gait == Action::Run,
+        // A hold in the camera's neutral zone is not a move. Leave the
+        // current job alone and let a drag out of it use this same tick.
+        direction.try_normalize().map(|direction| {
+            *last_stride = Some((session.generation(), s.id, s.tick));
+            Request::Stride {
+                direction,
+                run: gait == Action::Run,
+            }
         })
     } else {
         None

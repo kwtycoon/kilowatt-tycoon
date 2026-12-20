@@ -74,6 +74,14 @@ pub(super) fn sample(
         });
         visit.seen = true;
         visit.cursor = visit.plan.observed_cursor(observed);
+        // A late join can start at the trapped handle without observing
+        // insertion or the two unsuccessful pulls. Sample the same pose
+        // as solo, driven solely by the reported fault and company clock.
+        visit.latch.waiting = (op.phase == PlugPhase::Stuck).then(|| {
+            visit.plan.catch_latch(&mut visit.cursor);
+            let now = display.0.tick as f32 / kwt_server::HZ as f32;
+            (now - unit.fault_occurred_at.unwrap_or(now)).max(latch::CALL)
+        });
         let mut pose = visit.frame(matches!(op.phase, PlugPhase::Returning | PlugPhase::Stuck));
         pose.caught = unit.connectors.jammed;
         work.poses.insert(id, pose);

@@ -42,23 +42,24 @@ struct View {
     expanded: bool,
 }
 
-pub(super) fn install(app: &mut App) {
-    app.init_resource::<Disclosure>()
-        .add_systems(
+pub(super) fn install(app: &mut App, connected: bool) {
+    app.init_resource::<Disclosure>().add_systems(
+        PostUpdate,
+        (draw, assistance::track_pin)
+            .chain()
+            .after(deck::layout)
+            .before(crate::live::hud::WorldLabels)
+            .before(super::refresh),
+    );
+    if !connected {
+        app.add_systems(
             OnEnter(AppState::Loading),
             |mut panel: ResMut<Disclosure>| {
                 *panel = Disclosure::default();
             },
         )
-        .add_systems(Update, respond.run_if(in_state(AppState::Playing)))
-        .add_systems(
-            PostUpdate,
-            (draw, assistance::track_pin)
-                .chain()
-                .after(deck::layout)
-                .before(crate::live::hud::WorldLabels)
-                .before(super::refresh),
-        );
+        .add_systems(Update, respond.run_if(in_state(AppState::Playing)));
+    }
 }
 
 fn respond(
@@ -96,7 +97,7 @@ fn draw(
     (sites, clock, build): (Res<MultiSiteManager>, Res<GameClock>, Res<BuildState>),
     (visits, flow): (Res<ReturnVisits>, Res<ServiceFlow>),
     calls: assistance::Calls,
-    weekly: Res<Weekly>,
+    (weekly, session): (Res<Weekly>, Option<Res<kilowatt_tycoon::network::Session>>),
     mut panel: ResMut<Disclosure>,
     (face, assets, scale, window): (Res<Face>, Res<AssetServer>, Res<UiScale>, Single<&Window>),
     existing: Query<Entity, With<Briefing>>,
@@ -117,7 +118,8 @@ fn draw(
                 && !mode.view_controls
                 && mode.portrait.is_none()));
     let next = sites.viewed_site_id.filter(|_| visible).and_then(|site| {
-        if let Some(call) = calls.current(site, &mode, clock.day_ending) {
+        let can_act = ui::station_restriction(session.as_deref()).is_none();
+        if let Some(call) = calls.current(site, &mode, clock.day_ending, can_act) {
             return Some(View {
                 call: Some(call),
                 service: None,
@@ -129,7 +131,11 @@ fn draw(
                 expanded: false,
             });
         }
-        if tutorial.is_active() || mode.follow.enabled || (!mode.flat && !mode.compact) {
+        if mode.connected
+            || tutorial.is_active()
+            || mode.follow.enabled
+            || (!mode.flat && !mode.compact)
+        {
             return None;
         }
         let service = (!mode.flat

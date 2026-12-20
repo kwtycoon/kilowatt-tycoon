@@ -202,7 +202,7 @@ impl<O: Send + Sync + 'static> StationDispatch<'_, '_, O> {
             solar_policy: settings.solar_policy,
             export_multiplier: settings.export_multiplier,
             limit_kva: site_limit_kva,
-            import_limit_kw: import_limit.as_ref().and_then(|l| l.kw),
+            import_limit_kw: import_limit.as_ref().and_then(|l| l.effective_kw()),
         };
         let (bess_contribution_kw, binding) =
             dispatch.allocate(supply, site.battery, &mut active_sessions);

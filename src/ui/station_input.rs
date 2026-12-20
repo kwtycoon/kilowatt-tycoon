@@ -3,7 +3,7 @@
 //! An ordinary tick, including a new meter reading, must not cancel a click.
 use crate::{
     network::{Action, Displayed, Session, Site},
-    resources::SiteId,
+    resources::{BuildState, BuildTool, SiteId},
     states::PauseMenuUI,
 };
 use bevy::{ecs::system::SystemParam, prelude::*};
@@ -57,8 +57,9 @@ pub(super) fn install(app: &mut App) {
 }
 
 fn remember(
-    session: Res<Session>,
+    mut session: ResMut<Session>,
     site: Option<Res<Displayed>>,
+    build: Option<Res<BuildState>>,
     menu: Query<(), With<PauseMenuUI>>,
     mut last: ResMut<Presented>,
 ) {
@@ -67,6 +68,10 @@ fn remember(
     } else {
         None
     };
+    let tool = build
+        .filter(|_| last.0.is_some())
+        .map_or(BuildTool::Select, |b| b.selected_tool);
+    session.cancel_placement_unless(tool);
 }
 
 /// A shared session stays shared even while disconnected. Never fall
@@ -88,8 +93,23 @@ impl StationInput<'_> {
     }
 
     pub fn act(&mut self, site: SiteId, action: Action) -> Result<(), &'static str> {
+        self.send(site, action, false)
+    }
+
+    pub(crate) fn place(
+        &mut self,
+        site: SiteId,
+        tool: BuildTool,
+        tile: (i32, i32),
+        kit: crate::systems::garage::Kit,
+        continuing: bool,
+    ) -> Result<(), &'static str> {
+        self.send(site, Action::Build { tool, tile, kit }, continuing)
+    }
+
+    fn send(&mut self, site: SiteId, action: Action, continuing: bool) -> Result<(), &'static str> {
         let label = crate::network::action_label(&action);
-        let result = self.submit(site, action);
+        let result = self.submit(site, action, continuing);
         if let Err(reason) = result
             && let Some(session) = self.session.as_deref_mut()
         {
@@ -98,12 +118,17 @@ impl StationInput<'_> {
         result
     }
 
-    fn submit(&mut self, site: SiteId, action: Action) -> Result<(), &'static str> {
+    fn submit(
+        &mut self,
+        site: SiteId,
+        action: Action,
+        continuing: bool,
+    ) -> Result<(), &'static str> {
         let session = self.session.as_deref_mut().ok_or("No shared game")?;
         if let Some(reason) = station_restriction(Some(session)) {
             return Err(reason);
         }
-        let target = self
+        let mut target = self
             .last
             .as_ref()
             .and_then(|l| l.0)
@@ -112,6 +137,12 @@ impl StationInput<'_> {
             .displayed_frame()
             .and_then(|frame| frame.sites.iter().find(|s| s.id == site.0))
             .and_then(|s| Target::for_site(session, s));
+        if continuing
+            && let Some(now) = current
+            && session.confirmed_refit(site.0, target.installation, now.installation)
+        {
+            target.installation = now.installation;
+        }
         if current != Some(target)
             || self
                 .shown
@@ -120,7 +151,11 @@ impl StationInput<'_> {
         {
             return Err("Station or control changed. Try again.");
         }
-        session.act(site.0, action)
+        if let Action::Build { tool, tile, kit } = action {
+            session.place(site.0, target.installation, tool, kit, tile, continuing)
+        } else {
+            session.act(site.0, action)
+        }
     }
 }
 
@@ -160,6 +195,181 @@ mod tests {
             assert!(batch.is_none());
         }
         outcome.is_ok()
+    }
+
+    #[test]
+    fn a_drag_waits_for_its_own_refits_and_rechecks_each_distinct_cell() {
+        use crate::{resources::BuildTool, systems::garage::Kit};
+        use kwt_server::CommandStatus;
+
+        let mut company = Company::new(vec![Config::accelerated(1, Layout::Express)]).unwrap();
+        company.step();
+        let mut session = Session::default();
+        let frame: Snapshot = serde_json::from_value(company.snapshot_for(|_| true)).unwrap();
+        session.resync(frame.clone()).unwrap();
+        session.set_control(grant(1, true)).unwrap();
+        let mut app = App::new();
+        install(&mut app);
+        let tool = BuildTool::RfBooster;
+        app.insert_resource(session)
+            .insert_resource(BuildState {
+                selected_tool: tool,
+                ..default()
+            })
+            .insert_resource(Displayed(frame.sites[0].clone()));
+        app.update();
+
+        let grid = &company.network().sites[&1].site().grid;
+        let tiles = grid
+            .iter_tiles()
+            .map(|(tile, _)| tile)
+            .filter(|&(x, y)| {
+                crate::systems::build_input::validate_placement(&tool, grid, company.game(), x, y)
+            })
+            .take(3)
+            .collect::<Vec<_>>();
+        let before = company.network().accounts.cash_cents;
+        let occupied = frame.sites[0].outlets[0].pad;
+        for (i, tile) in [tiles[0], occupied, tiles[0], tiles[1]]
+            .into_iter()
+            .enumerate()
+        {
+            app.world_mut()
+                .run_system_once(move |mut input: StationInput| {
+                    input.place(SiteId(1), tool, tile, Kit::default(), i > 0)
+                })
+                .unwrap()
+                .unwrap();
+        }
+        for (tile, installation, status) in [
+            (tiles[0], 0, CommandStatus::Applied),
+            (occupied, 1, CommandStatus::Rejected),
+            (tiles[1], 1, CommandStatus::Applied),
+            (tiles[2], 2, CommandStatus::Applied),
+        ] {
+            let mut session = app.world_mut().resource_mut::<Session>();
+            let batch = session.take_batch().unwrap();
+            assert_eq!(batch.requests.len(), 1);
+            let request = &batch.requests[0];
+            let Intent::Command(command) = &request.intent else {
+                panic!()
+            };
+            assert_eq!(command.installation, installation);
+            assert!(matches!(command.action, Action::Build {tile: at, ..} if at == tile));
+            assert!(session.take_batch().is_none());
+            let outcome = company.execute_game(command);
+            assert_eq!(outcome.status, status);
+            assert!(session.outcome(request.id, outcome.clone()));
+            assert!(!session.outcome(request.id, outcome));
+            if status == CommandStatus::Applied {
+                assert!(
+                    session.take_batch().is_none(),
+                    "wait for the updated station"
+                );
+                company.step();
+                let next: Snapshot =
+                    serde_json::from_value(company.snapshot_for(|_| true)).unwrap();
+                session.push(next.clone()).unwrap();
+                app.insert_resource(Displayed(next.sites[0].clone()));
+                if installation == 0 {
+                    // The host published our first refit between drawing the
+                    // previous cell and sampling the next one in this drag.
+                    let last = tiles[2];
+                    app.world_mut()
+                        .run_system_once(move |mut input: StationInput| {
+                            input.place(SiteId(1), tool, last, Kit::default(), true)
+                        })
+                        .unwrap()
+                        .unwrap();
+                }
+                app.update();
+            }
+        }
+        let mut session = app.world_mut().resource_mut::<Session>();
+        assert!(session.take_batch().is_none());
+        let frame = session.latest().unwrap();
+        assert_eq!(frame.sites[0].installation, 3);
+        assert_eq!(frame.cash_cents, before - 3 * i64::from(tool.cost()) * 100);
+    }
+
+    #[test]
+    fn queued_cells_do_not_cross_an_unrelated_refit_or_a_change_of_control() {
+        use crate::systems::garage::Kit;
+
+        let mut company = Company::new(vec![
+            Config::accelerated(1, Layout::Express),
+            Config::accelerated(2, Layout::FirstStreet),
+        ])
+        .unwrap();
+        company.step();
+        let frame: Snapshot = serde_json::from_value(company.snapshot_for(|_| true)).unwrap();
+        let kit = Kit::default();
+        let first = frame.sites[0].outlets[0].pad;
+        let second = frame.sites[0].outlets[1].pad;
+        let drag = || {
+            let mut session = Session::default();
+            session.resync(frame.clone()).unwrap();
+            session.set_control(grant(1, true)).unwrap();
+            session
+                .place(1, 0, BuildTool::Sell, kit, first, false)
+                .unwrap();
+            session
+                .place(1, 0, BuildTool::Sell, kit, second, true)
+                .unwrap();
+            session
+        };
+        let mut switched = drag();
+        switched.select(2).unwrap();
+        switched.select(1).unwrap();
+        assert!(switched.take_batch().is_none());
+        let mut cancelled = drag();
+        cancelled.cancel_placement_unless(BuildTool::Select);
+        assert!(cancelled.take_batch().is_none());
+        let mut transfer = drag();
+        transfer.take_batch().unwrap();
+        transfer.set_control(grant(2, false)).unwrap();
+        transfer.set_control(grant(3, true)).unwrap();
+        assert!(transfer.take_batch().is_none());
+        assert!(
+            transfer
+                .place(1, 0, BuildTool::Sell, kit, second, true)
+                .is_err()
+        );
+
+        let mut session = drag();
+        let batch = session.take_batch().unwrap();
+        let request = &batch.requests[0];
+        let Intent::Command(command) = &request.intent else {
+            panic!()
+        };
+        let receipt = company.execute_game(command);
+        assert_eq!(receipt.status, kwt_server::CommandStatus::Applied);
+        let mut other_edit = command.clone();
+        other_edit.installation += 1;
+        other_edit.action = Action::Build {
+            tool: BuildTool::ChargerDCFC50,
+            tile: first,
+            kit,
+        };
+        company.play(&other_edit).unwrap();
+        company.step();
+        session
+            .push(serde_json::from_value(company.snapshot_for(|_| true)).unwrap())
+            .unwrap();
+        assert!(
+            session.take_batch().is_none(),
+            "the snapshot alone is not a receipt"
+        );
+        assert!(session.outcome(request.id, receipt));
+        assert!(
+            session.take_batch().is_none(),
+            "the second refit was not ours"
+        );
+        assert!(
+            session
+                .place(1, 2, BuildTool::Sell, kit, second, true)
+                .is_err()
+        );
     }
 
     #[test]

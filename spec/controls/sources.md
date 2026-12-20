@@ -105,7 +105,7 @@ In [browser surfaces](browser.md), `Html` names an input or button ID in [index.
 | Automation | [OemTier](../../crates/kwt-company/src/resources/site_upgrades.rs) |
 | Availability | [UpgradeStatus](../../crates/kwt-company/src/resources/site_upgrades.rs) |
 | Units | [UnitPreference](../../src/resources/unit_system.rs) |
-| Weather | [WeatherType](../../crates/kwt-company/src/resources/strategy.rs) |
+| Weather | [WeatherType](../../crates/kwt-engine/src/weather.rs) |
 | Tier | [AchievementTier](../../crates/kwt-company/src/resources/achievements.rs) |
 | Progress | [AchievementProgress](../../crates/kwt-company/src/resources/achievements.rs) |
 | Stop | [CartStop](../../crates/kwt-company/src/resources/parts_cart.rs) |

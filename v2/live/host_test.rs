@@ -97,7 +97,7 @@ fn drive(
     mut tour: ResMut<Tour>,
     movie: Res<Recording>,
     mut clock: ResMut<GameClock>,
-    mut weather: ResMut<EnvironmentState>,
+    mut environment: ResMut<EnvironmentState>,
     state: Res<State<AppState>>,
     hosts: Query<&Transform, With<Host>>,
     mut profile: ResMut<PlayerProfile>,
@@ -190,7 +190,7 @@ fn drive(
         // Keep the real solar rig active for both daylight and night portraits.
         17 | 64 => {
             clock.game_time = if tour.frame == 17 { first } else { second } * 3600.;
-            weather.current_weather = WeatherType::Sunny;
+            environment.weather.current_weather = WeatherType::Sunny;
         }
         22 => {
             assert!(!mode.locations);

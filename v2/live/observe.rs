@@ -552,7 +552,12 @@ pub(super) fn track(
             KeyCode::ArrowUp,
             KeyCode::ArrowDown,
         ]);
-    let ViewMode { follow, focus, .. } = &mut *mode;
+    let ViewMode {
+        connected,
+        follow,
+        focus,
+        ..
+    } = &mut *mode;
     if visible && keys.just_pressed(KeyCode::KeyF) {
         follow.enabled = !follow.enabled;
     }
@@ -768,6 +773,15 @@ pub(super) fn track(
                 if line.is_empty() {
                     follow.enabled = false;
                 }
+            } else if *connected
+                && subjects
+                    .drivers
+                    .get(id)
+                    .is_ok_and(|(_, owner)| Some(owner.site_id) == scene.site)
+            {
+                // A late join can already have a live visit and a Watch
+                // button while the vehicle models are still loading.
+                line = subjects.status(id, false);
             } else {
                 follow.enabled = false;
             }

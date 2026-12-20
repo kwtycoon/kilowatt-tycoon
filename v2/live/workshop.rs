@@ -520,11 +520,13 @@ pub(super) fn control(
             || selected != Some(w.unit);
         if exit {
             commands.entity(id).despawn();
-            if clock.is_paused() {
+            if !mode.connected && clock.is_paused() {
                 clock.set_speed(w.prior);
             }
         } else {
-            clock.pause();
+            if !mode.connected {
+                clock.pause();
+            }
             let (charger, _) = chargers.get(w.unit).unwrap();
             if escape || action == Some(Action::Cancel) {
                 w.confirming = false;
@@ -552,7 +554,7 @@ pub(super) fn control(
                             next.reset_view(w.view, None);
                             next.eye = studio::lens(&next);
                             commands.entity(id).despawn();
-                            panel::mount(&mut commands, &assets, charger, next);
+                            panel::mount(&mut commands, &assets, charger, next, mode.connected);
                             return;
                         }
                         w.head = i;
@@ -576,7 +578,7 @@ pub(super) fn control(
                         }
                         w.drag = None;
                     }
-                    Action::Replace if !w.testing() => {
+                    Action::Replace if !mode.connected && !w.testing() => {
                         let busy = service.busy(w.unit);
                         let available = connector_quote(charger, w.head, busy, &game).is_ok();
                         if service.needs_garage(w.unit, charger) || w.confirming && available {
@@ -621,8 +623,10 @@ pub(super) fn control(
         if followed.is_none() && selection.0 != Some(unit) {
             selection.0 = Some(unit);
         }
-        clock.pause();
-        panel::mount(&mut commands, &assets, c, inspect);
+        if !mode.connected {
+            clock.pause();
+        }
+        panel::mount(&mut commands, &assets, c, inspect, mode.connected);
     } else {
         return;
     }

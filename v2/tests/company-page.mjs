@@ -115,6 +115,7 @@ async function inspectCabinet(page, pad) {
   await click(page, 'Cabinet_' + pad.join('_'))
   await shown(page, 'Close inspector')
   await shown(page, 'Garage · work on site', false)
+  await shown(page, 'Cable protection', false)
   assert.equal(await take(page), null, 'inspection is local')
 }
 

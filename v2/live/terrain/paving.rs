@@ -142,12 +142,12 @@ fn update(
     streets: Res<Paving>,
     mut surfaces: ResMut<Assets<Surface>>,
     sites: Res<MultiSiteManager>,
-    climate: Res<EnvironmentState>,
+    environment: Res<EnvironmentState>,
 ) {
     let Some(site) = sites.active_site() else {
         return;
     };
-    let film = finish(site.archetype, climate.current_weather);
+    let film = finish(site.archetype, environment.weather.current_weather);
     if let Some(surface) = surfaces.get(&streets.asphalt) {
         let roughness = 0.92 - 0.65 * film.x;
         if surface.perceptual_roughness != roughness {
@@ -164,12 +164,12 @@ fn update(
     streets: Res<Paving>,
     mut surfaces: ResMut<Assets<Surface>>,
     sites: Res<MultiSiteManager>,
-    climate: Res<EnvironmentState>,
+    environment: Res<EnvironmentState>,
 ) {
     let Some(site) = sites.active_site() else {
         return;
     };
-    let film = finish(site.archetype, climate.current_weather);
+    let film = finish(site.archetype, environment.weather.current_weather);
     let (ground, finish) = if site.archetype == SiteArchetype::FleetDepot {
         (&streets.gravel, 4.)
     } else {

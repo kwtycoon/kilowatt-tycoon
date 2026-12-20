@@ -1065,13 +1065,13 @@ fn corrupt_head_recovers_older_company_without_paying_or_overwriting_during_setu
     assert_eq!(std::fs::read(&backup).unwrap(), good);
     assert_eq!(std::fs::read(&head).unwrap(), [255, 0, 127]);
     // Both broken. Creating a station must not silently replace the player's only copies.
-    std::fs::write(&backup, b"KWT3:truncated").unwrap();
+    std::fs::write(&backup, b"KWT4:truncated").unwrap();
     let mut replacement = boot(&folder, Launch::New);
     let w = replacement.world_mut();
     assert!(w.resource::<CompanySaves>().needs_confirmation_save());
     add_sites(w, &[SiteArchetype::ScooterHub]);
     assert!(!checkpoint(w, false, false));
-    assert_eq!(std::fs::read(&backup).unwrap(), b"KWT3:truncated");
+    assert_eq!(std::fs::read(&backup).unwrap(), b"KWT4:truncated");
     assert!(checkpoint(w, false, true));
     let fresh = boot(&folder, Launch::Continue);
     assert_eq!(
@@ -1110,12 +1110,12 @@ fn concurrent_save_failed_write_and_newer_formats_preserve_disk_data() {
     assert!(!checkpoint(stale.world_mut(), false, true));
     let head = folder.0.join("kwtycoon.company.b");
     assert_eq!(std::fs::read(&backup).unwrap(), original);
-    std::fs::write(&head, b"KWT4:newer").unwrap();
+    std::fs::write(&head, b"KWT5:newer").unwrap();
     let mut old_version = boot(&folder, Launch::New);
     let w = old_version.world_mut();
     add_sites(w, &[SiteArchetype::Marina]);
     assert!(!checkpoint(w, false, true));
-    assert_eq!(std::fs::read(&head).unwrap(), b"KWT4:newer");
+    assert_eq!(std::fs::read(&head).unwrap(), b"KWT5:newer");
     assert_eq!(std::fs::read(&backup).unwrap(), original);
 }
 

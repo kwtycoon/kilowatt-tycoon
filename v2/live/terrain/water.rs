@@ -92,7 +92,7 @@ pub(in super::super) fn install(app: &mut App) {
 fn conditions(
     lakes: Query<&MeshMaterial3d<Surface>, With<Lake>>,
     clock: Res<GameClock>,
-    weather: Res<EnvironmentState>,
+    environment: Res<EnvironmentState>,
     light: Single<&Transform, (With<DirectionalLight>, Without<lighting::WorkLight>)>,
     mut surfaces: ResMut<Assets<Surface>>,
 ) {
@@ -101,8 +101,13 @@ fn conditions(
         return;
     };
     let prev = &surface.extension;
-    let cloud = 1. - weather.current_weather.solar_multiplier().min(1.);
-    let rain = if weather.current_weather == WeatherType::Rainy {
+    let cloud = 1.
+        - environment
+            .weather
+            .current_weather
+            .solar_multiplier()
+            .min(1.);
+    let rain = if environment.weather.current_weather == WeatherType::Rainy {
         1.
     } else {
         0.

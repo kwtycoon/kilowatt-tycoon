@@ -138,6 +138,27 @@ test('structured company, game, operator, and player messages agree with their s
   assert.equal(readClock(company).tick, TICK_HZ)
 })
 
+test('a site publishes its forecast and preserves each writer’s grid limit', t => {
+  const company = createCompany({ ...options, nowMs: now + (16 * 3600 - 1) * 1000 })
+  t.after(() => company.free())
+  const utility = { kind: OperationKind.Import, location: 1, kw: 45 }
+  const operator = { kind: OperationKind.OperatorImport, location: 1, kw: 50, until: 60 }
+  for (const operation of [utility, operator]) {
+    check('Operation', operation)
+    assert.equal(operate(company, operation).status, CommandStatus.Applied)
+  }
+  const before = JSON.parse(company.advance(TICK_HZ - 1)).sites[0]
+  assert.equal(before.weather.current_weather, 'Sunny')
+  assert.deepEqual(before.import_limits, { utility: { kw: 45, until: null }, operator: { kw: 50, until: 60 } })
+  assert.equal(before.import_limit_kw, 45)
+  assert.equal(operate(company, { ...operator, kw: -1 }).status, CommandStatus.Rejected)
+  const after = JSON.parse(company.advance(1)).sites[0]
+  assert.equal(after.weather.current_weather, 'Overcast')
+  assert.equal(after.weather.current_weather, before.weather.forecast[0])
+  assert.equal(after.weather.forecast[0], before.weather.forecast[1])
+  assert.deepEqual(after.import_limits, before.import_limits)
+})
+
 test('bad options, misspellings and lossy numbers never become decisions', t => {
   for (const bad of [{ layout: 'express' }, { traffic_profile: 'acelerated' }, { siet: 1 }]) {
     check('SiteConfig', { ...site, ...bad }, false)

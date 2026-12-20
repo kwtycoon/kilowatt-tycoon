@@ -57,27 +57,33 @@ enum NameLabel {
 #[derive(Component)]
 struct Coach;
 
-pub(super) fn install(app: &mut App) {
-    home::install(app);
-    briefing::install(app);
+pub(super) fn install(app: &mut App, connected: bool) {
+    briefing::install(app, connected);
     assistance::install(app);
     let font = app
         .world()
         .resource::<AssetServer>()
         .load("kw://v2/art/Lato-Bold.ttf");
-    app.insert_resource(Face(font))
-        .add_systems(
-            PreUpdate,
-            navigate
-                .after(UiSystems::Focus)
-                .run_if(in_state(AppState::Playing)),
-        )
-        .add_systems(
-            PostUpdate,
-            (launch, setup, tutorial, position_guide, refresh)
-                .chain()
-                .before(UiSystems::Prepare),
-        );
+    app.insert_resource(Face(font));
+    if connected {
+        // The connected company owns the shift. Only the trapped driver's
+        // assistance card and its button highlights are shared with solo.
+        app.add_systems(PostUpdate, refresh.before(UiSystems::Prepare));
+        return;
+    }
+    home::install(app);
+    app.add_systems(
+        PreUpdate,
+        navigate
+            .after(UiSystems::Focus)
+            .run_if(in_state(AppState::Playing)),
+    )
+    .add_systems(
+        PostUpdate,
+        (launch, setup, tutorial, position_guide, refresh)
+            .chain()
+            .before(UiSystems::Prepare),
+    );
 }
 
 fn row(gap: f32) -> Node {

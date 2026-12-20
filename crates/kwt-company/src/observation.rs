@@ -29,7 +29,6 @@ pub struct Site {
     pub name: String,
     pub layout: Layout,
     pub layout_revision: [u8; 32],
-    #[serde(default)]
     pub installation: u64,
     #[serde(default)]
     pub lot: Option<kwt_engine::grid::SiteGrid>,
@@ -37,18 +36,17 @@ pub struct Site {
     pub tick: u64,
     pub utc_offset_seconds: i32,
     pub local_seconds: f32,
-    #[serde(default)]
+    pub weather: kwt_engine::weather::Weather,
     pub period: u32,
     pub price: f32,
     pub limit: f32,
     pub grid: kwt_engine::energy::GridImport,
-    #[serde(default)]
     pub phases: kwt_engine::power::PhaseLoads,
-    #[serde(default)]
     pub voltage: kwt_engine::power::VoltageState,
     pub energy: kwt_engine::energy::EnergyBalance,
     pub sessions: u64,
     pub import_limit_kw: Option<f32>,
+    pub import_limits: kwt_server::ImportLimit,
     pub visits: BTreeMap<String, Visit>,
     pub outlets: Vec<Outlet>,
     pub incidents: Vec<Option<u64>>,

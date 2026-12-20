@@ -160,6 +160,7 @@ impl ActionNeededPulse {
 
 /// Spawn radial menu when charger is selected
 pub fn spawn_radial_menu(
+    #[cfg(feature = "v2")] session: Option<Res<crate::network::Session>>,
     mut commands: Commands,
     selected: Res<SelectedChargerEntity>,
     chargers: Query<(&Charger, &GlobalTransform)>,
@@ -321,6 +322,10 @@ pub fn spawn_radial_menu(
                 "Dispatch",
             );
 
+            #[cfg(feature = "v2")]
+            if session.is_some() {
+                return;
+            }
             // === Bottom Button: Upgrade anti-theft cable or Sell ===
             let upgrade_label = anti_theft_button_label(charger);
             let upgrade_icon = if charger.anti_theft_cable {
@@ -852,12 +857,12 @@ pub fn handle_radial_menu_buttons(
                         },
                         RadialMenuAction::Dispatch => {
                             let Some(incident) = incident else { continue };
+                            if s.property.hero.covering_jam(&s.outlets[outlet], incident) {
+                                continue;
+                            }
                             Action::Dispatch { outlet, incident }
                         }
-                        RadialMenuAction::UpgradeAntiTheft => Action::CableProtection {
-                            outlet,
-                            enabled: !charger.anti_theft_cable,
-                        },
+                        RadialMenuAction::UpgradeAntiTheft => continue,
                     };
                     if station_input
                         .act(crate::resources::SiteId(s.id), action)

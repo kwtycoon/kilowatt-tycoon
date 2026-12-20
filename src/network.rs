@@ -8,6 +8,7 @@ pub use company::{Action, Company, CompanyFrame, GameCommand, Hero, Order, Prope
 use kwt_company::company;
 mod feedback;
 mod notices;
+mod placement;
 pub(crate) use feedback::action_label;
 pub use kwt_company::player::{Batch, Control, ControlRequest, Intent, Submission};
 mod projection;
@@ -28,6 +29,7 @@ pub struct Session {
     plans: Vec<(Layout, Plan)>,
     control: Option<Control>,
     pending: Vec<(Intent, feedback::Request)>,
+    placement: Option<placement::Placement>,
     pub(crate) feedback: feedback::Tracker,
     dirty: bool,
     connected: bool,
@@ -73,6 +75,7 @@ impl Session {
             }
         }
         self.pending.clear();
+        self.placement = None;
         self.feedback.clear();
         self.control = Some(next);
         Ok(())
@@ -129,6 +132,7 @@ impl Session {
         self.control = None;
         self.connected = false;
         self.pending.clear();
+        self.placement = None;
         self.feedback.clear();
         self.previous = None;
         self.dirty = true;
@@ -249,7 +253,10 @@ impl Session {
         {
             return Err("unknown site");
         }
-        self.viewed = Some(id);
+        if self.viewed != Some(id) {
+            self.placement = None;
+            self.viewed = Some(id);
+        }
         self.dirty = true;
         Ok(())
     }

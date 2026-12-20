@@ -116,7 +116,7 @@ pub fn driver_spawn_system(
                 .demand_state
                 .calculate_effective_demand_for_archetype(
                     game_state.reputation,
-                    environment.current_weather.demand_multiplier(),
+                    environment.weather.current_weather.demand_multiplier(),
                     environment.news_demand_multiplier,
                     site_state.site_upgrades.demand_multiplier(),
                     hour,
@@ -521,7 +521,7 @@ pub fn patience_system(
     if clock.is_paused() || clock.day_ending {
         return;
     }
-    let weather = environment.current_weather;
+    let weather = environment.weather.current_weather;
     let penalty = if weather == crate::resources::WeatherType::Heatwave {
         -5
     } else {

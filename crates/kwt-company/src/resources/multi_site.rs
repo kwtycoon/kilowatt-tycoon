@@ -120,41 +120,13 @@ impl SiteArchetype {
     /// Sites have varying climates - some may trigger cold weather penalties.
     /// Positive = hotter climate, negative = colder climate.
     pub fn temperature_offset_f(&self) -> f32 {
-        match self {
-            SiteArchetype::ParkingLot => 5.0, // Mild climate, beginner-friendly
-            SiteArchetype::GasStation => -35.0, // NJ winter: can dip below 0F during cold snaps
-            SiteArchetype::FleetDepot => 15.0, // Industrial area, hot
-            SiteArchetype::Curbside => -12.0, // Canal district in autumn
-            SiteArchetype::Frostpeak => -57.0, // High winter in the Laurentians
-            SiteArchetype::Dirtworks => 11.0, // Exposed quarry benches
-            SiteArchetype::Marina => -5.0,    // Kingston boating season
-            SiteArchetype::ScooterHub => 15.0, // Ho Chi Minh City tropical climate
-        }
+        self.location().temperature_offset_f()
     }
 
     /// Get the base ambient temperature in Celsius for transformer calculations.
     /// Based on the site's climate characteristics.
     pub fn ambient_temp_c(&self) -> f32 {
-        // Convert offset from Fahrenheit to Celsius and add to base 25°C
-        let offset_c = self.temperature_offset_f() * 5.0 / 9.0;
-        25.0 + offset_c
-    }
-
-    /// Get charging speed multiplier based on site temperature.
-    /// Cold temperatures slow battery charging due to lithium-ion chemistry.
-    /// Returns 1.0 for temps >= 32F (0C), scales down to 0.5 at -4F (-20C).
-    pub fn cold_charging_multiplier(&self, base_temp_f: f32) -> f32 {
-        let effective_temp = base_temp_f + self.temperature_offset_f();
-        if effective_temp >= 32.0 {
-            1.0 // No penalty at or above freezing (32F / 0C)
-        } else if effective_temp <= -4.0 {
-            0.5 // Max 50% penalty at -4F (-20C) or colder
-        } else {
-            // Linear interpolation: 32F -> 1.0, -4F -> 0.5
-            // Range is 36 degrees (from 32 to -4)
-            let ratio = (effective_temp + 4.0) / 36.0; // 0.0 at -4F, 1.0 at 32F
-            0.5 + ratio * 0.5
-        }
+        self.location().ambient_temp_c()
     }
 
     /// Whether this archetype is a fleet/commercial depot

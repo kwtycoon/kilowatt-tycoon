@@ -184,7 +184,7 @@ mod tests {
         install_classic(&mut app);
         app.add_systems(Startup, |mut commands: Commands| {
             commands.spawn_empty().with_children(|parent| {
-                super::super::spawn_build_panels(parent, &ImageAssets::test());
+                super::super::spawn_build_panels(parent, &ImageAssets::test(), false);
             });
         });
         app.world_mut()

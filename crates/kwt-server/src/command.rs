@@ -69,7 +69,14 @@ pub enum Operation {
         charger: ChargerId,
         id: String,
     },
+    /// Limit requested by the utility or an external grid program.
     Import {
+        location: LocationId,
+        kw: Option<f32>,
+        until: Option<u64>,
+    },
+    /// Limit chosen in the game's power controls.
+    OperatorImport {
         location: LocationId,
         kw: Option<f32>,
         until: Option<u64>,
@@ -142,7 +149,7 @@ impl Operation {
                     .session
                     .ok_or("no active session")?,
             },
-            Input::Import { kw, until } => Self::Import {
+            Input::Import { kw, until } => Self::OperatorImport {
                 location,
                 kw,
                 until,
@@ -167,7 +174,9 @@ impl Operation {
             | Reset { charger }
             | Reserve { charger, .. }
             | CancelReservation { charger, .. } => charger.location,
-            Import { location, .. } | SetTariff { location, .. } => location,
+            Import { location, .. }
+            | OperatorImport { location, .. }
+            | SetTariff { location, .. } => location,
         }
     }
 }
@@ -301,6 +310,9 @@ impl Station {
                 enabled,
             },
             Import { kw, until, .. } => Input::Import { kw, until },
+            OperatorImport { kw, until, .. } => {
+                return self.set_import(ImportSource::Operator, kw, until);
+            }
             SetTariff { ref tariff, .. } => {
                 self.set_tariff(tariff)?;
                 return Ok(CommandStatus::Applied);

@@ -16,6 +16,11 @@ import check_game
 
 
 class GameChecks(TestCase):
+    def test_integration_bundle_exercises_the_installed_host_once(self):
+        self.assertEqual(check_game.ci_matrix("integration")["include"], [
+            {"browser": "chromium", "group": "hosts"},
+        ])
+
     def test_ci_covers_each_desktop_file_and_mobile_group_once(self):
         cases = {file.name.removesuffix("-3d.mjs") for file in (check_game.ROOT / "v2/tests").glob("*-3d.mjs")}
         cases -= {"interop", "soak"}  # Separate live peers and extended trials.

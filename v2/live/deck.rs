@@ -210,8 +210,16 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
         .with_children(|row| {
             speaker(row, &assets);
             super::records::bell(row, &assets);
-            row.spawn((button(Action::Weather), ui::UnitToggleButton))
-                .with_child((text("", 15., PAPER), Label::Weather));
+            row.spawn((
+                button(Action::Weather),
+                ui::UnitToggleButton,
+                ui::TemperatureHoverArea,
+                Name::new("Weather and units"),
+            ))
+            .with_children(|weather| {
+                weather.spawn((text("", 15., PAPER), Label::Weather));
+                weather.spawn(ui::temperature_tooltip(48.));
+            });
             row.spawn((
                 text("", 17., PAPER),
                 Label::Time,
@@ -857,7 +865,7 @@ fn readings(
     mode: Res<ViewMode>,
     clock: Res<GameClock>,
     tutorial: Res<TutorialState>,
-    weather: Res<EnvironmentState>,
+    environment: Res<EnvironmentState>,
     units: Res<UnitSystem>,
     sites: Res<MultiSiteManager>,
     game: Res<GameState>,
@@ -910,8 +918,8 @@ fn readings(
                 summary.clone()
             }
             Label::Weather => {
-                let temperature = weather.temperature_for_site(site.archetype);
-                let name = match weather.current_weather {
+                let temperature = environment.temperature_for_site(site.archetype);
+                let name = match environment.weather.current_weather {
                     WeatherType::Rainy if temperature <= 32. => "Snow",
                     WeatherType::Rainy => "Rain",
                     WeatherType::Cold if temperature <= 32. => "Flurries",
@@ -921,10 +929,10 @@ fn readings(
                     WeatherType::Overcast => "Cloudy",
                 };
                 let local = units.format_temp(temperature).replace(' ', "°");
-                let limit = site
-                    .archetype
-                    .cold_charging_multiplier(weather.temperature_f)
-                    * weather.current_weather.charger_health_multiplier();
+                let limit = environment
+                    .weather
+                    .current_weather
+                    .charging_multiplier(temperature);
                 if limit < 0.995 {
                     color.set_if_neq(TextColor(GOLD));
                     format!("{name}  {local}\n{:.0}% power", 100. * limit)

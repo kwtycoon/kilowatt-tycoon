@@ -26,6 +26,7 @@ use kwt_engine::{
 };
 pub use kwt_engine::{
     charger::{ChargerType, ConnectorStandard, FaultType},
+    control::{ImportLimit, ImportSource, PowerConstraint},
     driver::{PatienceLevel, VehicleType},
     headless::{Layout, TrafficProfile, TrafficSettings},
     lifecycle::TrafficLevel,
@@ -35,7 +36,7 @@ pub use kwt_engine::{
     site::CampaignLocation,
 };
 pub use network::{Command, Network};
-pub use observe::{Event as VisitEvent, Observations, Outlet, PowerConstraint, Visit};
+pub use observe::{Event as VisitEvent, Observations, Outlet, Visit};
 use serde::{Deserialize, Serialize};
 mod checkpoint;
 mod clock;
@@ -170,18 +171,7 @@ impl Station {
             config.start,
             config.seed,
         )?;
-        // Match the original station fixtures' weather and base equipment.
-        let offset_f = if config.layout.parking_lot() {
-            5.
-        } else {
-            -35.
-        };
-        {
-            let mut site = engine.site_mut();
-            site.temperature_f = 75. + offset_f;
-            site.ambient_c = 25. + offset_f * 5. / 9.;
-            site.shed_load = false;
-        }
+        engine.site_mut().shed_load = false;
         if config.random_faults {
             engine
                 .app_mut()
@@ -254,13 +244,9 @@ impl Station {
 
     pub fn step(&mut self) {
         self.world_mut().resource_mut::<PendingEvents>().0.clear();
-        if self
-            .world()
-            .get_resource::<kwt_engine::control::ImportLimit>()
-            .and_then(|l| l.until)
-            .is_some_and(|end| self.tick() >= end)
-        {
+        for source in self.import_limits().expiring(self.tick()) {
             self.emit(Transition::ImportLimitChanged {
+                source,
                 kw: None,
                 until: None,
             });

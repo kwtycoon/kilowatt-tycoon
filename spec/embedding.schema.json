@@ -1606,9 +1606,43 @@
         },
         {
           "additionalProperties": false,
+          "description": "Limit requested by the utility or an external grid program.",
           "properties": {
             "kind": {
               "const": "import",
+              "type": "string"
+            },
+            "kw": {
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "location": {
+              "$ref": "#/definitions/SiteId"
+            },
+            "until": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "location"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Limit chosen in the game's power controls.",
+          "properties": {
+            "kind": {
+              "const": "operator_import",
               "type": "string"
             },
             "kw": {
@@ -2689,7 +2723,7 @@
         "name": "Canal Street"
       }
     ],
-    "interface": 5,
+    "interface": 6,
     "max_requests": 32,
     "ocpi": {
       "commands": [

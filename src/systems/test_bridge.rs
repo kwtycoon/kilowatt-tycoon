@@ -56,6 +56,8 @@ struct BridgeSnapshot {
     feedback: Option<String>,
     #[cfg(feature = "v2")]
     inspector: BTreeMap<String, String>,
+    #[cfg(feature = "v2")]
+    grid_limits: Option<String>,
     unread: usize,
     notices: Vec<String>,
     drive_bys: usize,
@@ -63,6 +65,11 @@ struct BridgeSnapshot {
     active_sessions: usize,
     active_kwh: f32,
     site_kw: f32,
+    weather: kwt_engine::weather::Weather,
+    weather_details: Option<String>,
+    solar_kw: f32,
+    battery_kwh: f64,
+    export_kw: f32,
     sessions_completed: i32,
     energy_kwh: f32,
     selected_build_tool: Option<String>,
@@ -114,11 +121,26 @@ fn to_rect(ugt: &UiGlobalTransform, cn: &ComputedNode, dpr: f32) -> ElementRect 
     }
 }
 
+/// World gestures use screen-space handles that deliberately ignore UI
+/// picking. Publish their actual bounds without turning them into buttons.
+#[derive(Component)]
+pub struct DragHandle(pub &'static str);
+
 /// Bundled UI element queries to keep the system under Bevy's 16-param limit.
 #[derive(SystemParam)]
 pub struct UiElementQueries<'w, 's> {
+    weather_details: Query<
+        'w,
+        's,
+        (
+            &'static Text,
+            &'static InheritedVisibility,
+            &'static ComputedNode,
+        ),
+        With<crate::ui::TemperatureTooltip>,
+    >,
     #[cfg(feature = "v2")]
-    inspector: Query<
+    named_text: Query<
         'w,
         's,
         (
@@ -138,6 +160,16 @@ pub struct UiElementQueries<'w, 's> {
             &'static InheritedVisibility,
         ),
         With<Button>,
+    >,
+    drag_handles: Query<
+        'w,
+        's,
+        (
+            &'static UiGlobalTransform,
+            &'static ComputedNode,
+            &'static DragHandle,
+            &'static InheritedVisibility,
+        ),
     >,
     next_btns: Query<
         'w,
@@ -272,7 +304,7 @@ pub fn update_test_bridge(
         Res<crate::resources::UnitSystem>,
     ),
     tutorial: Res<TutorialState>,
-    game_clock: Res<GameClock>,
+    (game_clock, environment): (Res<GameClock>, Res<crate::resources::EnvironmentState>),
     game_state: Res<GameState>,
     build_state: Res<BuildState>,
     guide: Res<crate::ui::PlacementGuide>,
@@ -301,13 +333,17 @@ pub fn update_test_bridge(
         // Capture the fields the player can actually read. The simulation
         // may already have a newer visit than a stale UI label.
         inspector: ui
-            .inspector
+            .named_text
             .iter()
             .filter(|(_, _, visible, node)| visible.get() && !node.is_empty())
             .filter_map(|(name, text, _, _)| {
                 Some((name.strip_prefix("Inspector/")?.to_owned(), text.0.clone()))
             })
             .collect(),
+        #[cfg(feature = "v2")]
+        grid_limits: ui.named_text.iter()
+            .find(|(name, _, visible, node)| name.as_str() == "Grid import limits" && visible.get() && !node.is_empty())
+            .map(|(_, text, _, _)| text.0.clone()),
         unread: history.map_or(0, |h| h.unread()),
         notices: history.map_or_else(Vec::new, |h| {
             h.recent().iter().take(8).map(|n| n.title.clone()).collect()
@@ -337,6 +373,13 @@ pub fn update_test_bridge(
         site_kw: multi_site
             .active_site()
             .map_or(0., |site| site.grid_import.vehicle_kw),
+        weather: environment.weather,
+        weather_details: ui.weather_details.iter()
+            .find(|(_, visible, node)| visible.get() && !node.is_empty())
+            .map(|(text, _, _)| text.0.clone()),
+        solar_kw: multi_site.active_site().map_or(0., |site| site.solar_state.current_generation_kw),
+        battery_kwh: multi_site.active_site().map_or(0., |site| site.bess_state.stored_kwh()),
+        export_kw: multi_site.active_site().map_or(0., |site| site.grid_import.export_kw),
         sessions_completed: game_state.sessions_completed,
         energy_kwh: game_state.total_energy_delivered_kwh,
         selected_build_tool: if build_state.selected_tool != BuildTool::Select {
@@ -358,6 +401,13 @@ pub fn update_test_bridge(
             snapshot
                 .elements
                 .insert(format!("Button_{name}"), to_rect(ugt, cn, dpr));
+        }
+    }
+    for (ugt, cn, handle, visible) in &ui.drag_handles {
+        if visible.get() && !cn.is_empty() {
+            snapshot
+                .elements
+                .insert(handle.0.into(), to_rect(ugt, cn, dpr));
         }
     }
 

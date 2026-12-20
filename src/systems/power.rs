@@ -9,12 +9,13 @@ use crate::components::power::Transformer;
 use crate::events::{
     TransformerFireEvent, TransformerOverloadWarningEvent, TransformerWarningEvent,
 };
-use crate::resources::{GameClock, GameState, ImageAssets, MultiSiteManager, SiteGrid};
+use crate::resources::{
+    FIRE_SUPPRESSION_SECONDS, GameClock, GameState, ImageAssets, MultiSiteManager, SiteGrid,
+};
 use kwt_engine::power::ThermalStep;
 
-pub(crate) const FIRE_INCIDENT_FINE: f32 = 5_000.0;
+use crate::resources::FIRE_INCIDENT_FINE;
 const FIRETRUCK_SPEED: f32 = 300.0;
-const FIRE_SUPPRESSION_SECONDS: f32 = 10.0;
 const WATER_SPRAY_SPAWN_SECONDS: f32 = 0.1;
 
 #[derive(Component, Debug, Clone, Copy, PartialEq, Eq)]
@@ -183,9 +184,7 @@ pub fn update_transformer_overload_fire_state(
             });
         }
         if update.ignited {
-            game_state.record_penalty(FIRE_INCIDENT_FINE, "Transformer fire fine");
-            let incident = crate::resources::ReputationSource::TransformerFire;
-            game_state.record_reputation(incident);
+            game_state.record_transformer_fire();
             fire_events.write(TransformerFireEvent {
                 grid_pos: transformer.grid_pos,
             });
@@ -193,7 +192,7 @@ pub fn update_transformer_overload_fire_state(
                 "Transformer at {:?} ignited after overload. Fine: ${:.0}, Rep: {}",
                 transformer.grid_pos,
                 FIRE_INCIDENT_FINE,
-                incident.delta()
+                crate::resources::ReputationSource::TransformerFire.delta()
             );
         }
     }
@@ -260,7 +259,7 @@ pub fn dispatch_firetrucks_to_transformer_fires(
                 target_world,
                 exit_world,
                 phase: FiretruckPhase::Responding,
-                spray_seconds_remaining: FIRE_SUPPRESSION_SECONDS,
+                spray_seconds_remaining: FIRE_SUPPRESSION_SECONDS as f32,
                 spray_spawn_cooldown: 0.0,
                 speed: FIRETRUCK_SPEED,
                 waypoints,
@@ -305,7 +304,7 @@ pub fn update_emergency_firetruck_response(
                         transform.rotation = Quat::from_rotation_z(heading);
                     }
                     firetruck.phase = FiretruckPhase::Spraying;
-                    firetruck.spray_seconds_remaining = FIRE_SUPPRESSION_SECONDS;
+                    firetruck.spray_seconds_remaining = FIRE_SUPPRESSION_SECONDS as f32;
                     firetruck.spray_spawn_cooldown = 0.0;
                 }
             }
@@ -356,11 +355,7 @@ pub fn update_emergency_firetruck_response(
                 if firetruck.spray_seconds_remaining <= 0.0 {
                     if let Ok(mut transformer) = transformers.get_mut(firetruck.transformer_entity)
                     {
-                        transformer.on_fire = false;
-                        transformer.destroyed = true;
-                        transformer.firetruck_dispatched = false;
-                        transformer.current_temp_c = transformer.ambient_temp_c + 10.0;
-                        transformer.overload_seconds = 0.0;
+                        transformer.extinguish();
                     }
                     // Build return waypoints by reversing approach path toward exit
                     let reverse: Vec<Vec2> = firetruck.waypoints.iter().copied().rev().collect();

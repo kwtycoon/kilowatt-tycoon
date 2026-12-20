@@ -108,6 +108,7 @@ pub enum Transition {
         until: Option<u64>,
     },
     ImportLimitChanged {
+        source: ImportSource,
         kw: Option<f32>,
         until: Option<u64>,
     },

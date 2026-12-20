@@ -8,6 +8,7 @@ use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
     components::{BelongsToSite, Charger, ConnectorOperation, FaultType, PlugPhase},
     events::TechnicianDispatchEvent,
+    network::{Action, Cabinet, Displayed},
     resources::{
         HeroAssignment, RepairRequestRegistry, SiteId, TechStatus, TechnicianRate, TechnicianState,
     },
@@ -17,7 +18,7 @@ use kilowatt_tycoon::{
 #[derive(Component, Clone, Copy)]
 pub(in crate::live) enum Response {
     Watch(Entity, Entity),
-    Dispatch(Entity, Entity),
+    Dispatch(Entity, Entity, Option<u64>),
 }
 
 #[derive(Component)]
@@ -40,6 +41,8 @@ pub(super) struct Call {
     status: String,
     hero: Option<&'static str>,
     dispatch: bool,
+    incident: Option<u64>,
+    can_act: bool,
     rate: TechnicianRate,
     overhead: bool,
     operator: bool,
@@ -49,6 +52,8 @@ pub(super) struct Call {
 pub(in crate::live) struct Calls<'w, 's> {
     operations: Query<'w, 's, (Entity, &'static ConnectorOperation, &'static BelongsToSite)>,
     units: Query<'w, 's, &'static Charger>,
+    cabinets: Query<'w, 's, &'static Cabinet>,
+    display: Option<Res<'w, Displayed>>,
     hero: Res<'w, HeroAssignment>,
     patrol: Res<'w, Patrol>,
     profile: Res<'w, PlayerProfile>,
@@ -57,7 +62,51 @@ pub(in crate::live) struct Calls<'w, 's> {
 }
 
 impl Calls<'_, '_> {
-    pub(super) fn current(&self, site: SiteId, mode: &ViewMode, closing: bool) -> Option<Call> {
+    fn ticket(&self, site: SiteId, unit: Entity) -> Option<(usize, u64)> {
+        let s = &self.display.as_ref()?.0;
+        let outlet = self.cabinets.get(unit).ok()?.0;
+        let state = s.outlets.get(outlet)?;
+        if s.id != site.0 || !state.jammed || state.active_fault != Some(FaultType::StuckConnector)
+        {
+            return None;
+        }
+        Some((outlet, (*s.incidents.get(outlet)?)?))
+    }
+
+    fn progress(
+        &self,
+        driver: Entity,
+        session: Option<&kilowatt_tycoon::network::Session>,
+    ) -> Option<f32> {
+        let Some(session) = session else {
+            return self.work.release_progress(driver, &self.hero, &self.tech);
+        };
+        let (_, op, owner) = self.operations.get(driver).ok()?;
+        let (outlet, incident) = self.ticket(owner.site_id, op.charger)?;
+        if self.hero.guards(owner.site_id, op.charger) && self.hero.releasing_connector() {
+            return Some(self.hero.progress());
+        }
+        let calendar = &session.displayed_frame()?.calendar;
+        let job = calendar.orders.get(calendar.active.as_ref()?)?;
+        if job.site != owner.site_id.0
+            || job.outlet != outlet
+            || job.incident != incident
+            || self.tech.status() != TechStatus::Repairing
+            || job.work == 0
+        {
+            return None;
+        }
+        let seconds = job.work as f32 / kwt_server::HZ as f32;
+        Some((1. - self.tech.repair_remaining()? / seconds).clamp(0., 1.))
+    }
+
+    pub(super) fn current(
+        &self,
+        site: SiteId,
+        mode: &ViewMode,
+        closing: bool,
+        can_act: bool,
+    ) -> Option<Call> {
         let visiting = |id| self.patrol.walking_to(id) || self.hero.guards(site, id);
         let (driver, id, c) = self
             .operations
@@ -92,7 +141,13 @@ impl Calls<'_, '_> {
             .filter(|_| !mode.flat);
         let queued = self.tech.is_charger_queued(id);
         let released = !c.connectors.jammed;
-        let ready = !released && !closing && !queued && !visiting(id);
+        let incident = self.ticket(site, id).map(|(_, incident)| incident);
+        let ready = can_act
+            && (!mode.connected || incident.is_some())
+            && !released
+            && !closing
+            && !queued
+            && !visiting(id);
         let at_plug = self.work.get(driver).and_then(|p| p.rescue);
         let status = if let Some(r) = at_plug.filter(|r| !r.clear()) {
             let who = match r.helper {
@@ -119,8 +174,12 @@ impl Calls<'_, '_> {
             "Technician queued".into()
         } else if closing && !visiting(id) {
             "Calling the closing crew".into()
+        } else if self.hero.guards(site, id) && self.hero.releasing_connector() {
+            format!("{} freeing the plug", name.unwrap_or("Hero"))
         } else if visiting(id) {
             format!("{} walking to plug", name.unwrap_or("Hero"))
+        } else if !can_act {
+            "Driver needs help · View only".into()
         } else {
             "Driver needs help".into()
         };
@@ -135,6 +194,8 @@ impl Calls<'_, '_> {
             status,
             hero: name.filter(|_| ready),
             dispatch: ready,
+            incident,
+            can_act,
             rate: TechnicianRate::quote(c, self.profile.character, self.hero.guards(site, id)),
             overhead: !mode.flat && !mode.follow.enabled,
             operator: !queued && visiting(id),
@@ -309,7 +370,7 @@ impl Call {
                     Response::Watch(self.driver, self.unit),
                     false,
                 );
-                if self.operator {
+                if self.operator && self.can_act {
                     control(p, face, "Recall", Order::Recall, false);
                 }
             }
@@ -333,7 +394,7 @@ impl Call {
                     p,
                     face,
                     &format!("Call tech   ${:.0}/h", self.rate.hourly()),
-                    Response::Dispatch(self.driver, self.unit),
+                    Response::Dispatch(self.driver, self.unit, self.incident),
                     self.hero.is_none(),
                 );
             });
@@ -404,13 +465,12 @@ pub(in crate::live) fn track_pin(
 
 fn release_meters(
     mut meters: Query<(&ReleaseMeter, &mut BorderGradient)>,
-    work: Res<crate::live::handling::Handling>,
-    hero: Res<HeroAssignment>,
-    tech: Res<TechnicianState>,
+    calls: Calls,
+    session: Option<Res<kilowatt_tycoon::network::Session>>,
 ) {
     use std::f32::consts::TAU;
     for (meter, mut ring) in &mut meters {
-        if let Some(fraction) = work.release_progress(meter.0, &hero, &tech) {
+        if let Some(fraction) = calls.progress(meter.0, session.as_deref()) {
             let angle = fraction * TAU;
             *ring = ConicGradient::new(
                 default(),
@@ -431,6 +491,7 @@ fn release_meters(
 pub(in crate::live) fn respond(
     buttons: Query<(&Response, &Interaction), Changed<Interaction>>,
     calls: Calls,
+    mut station: ui::StationInput,
     sites: Res<MultiSiteManager>,
     registry: Res<RepairRequestRegistry>,
     mut orders: MessageWriter<TechnicianDispatchEvent>,
@@ -441,7 +502,7 @@ pub(in crate::live) fn respond(
             continue;
         }
         let (driver, unit) = match response {
-            Response::Watch(driver, unit) | Response::Dispatch(driver, unit) => (driver, unit),
+            Response::Watch(driver, unit) | Response::Dispatch(driver, unit, _) => (driver, unit),
         };
         let Ok((_, op, owner)) = calls.operations.get(driver) else {
             continue;
@@ -462,12 +523,21 @@ pub(in crate::live) fn respond(
                 mode.follow.person = false;
                 mode.detail = None;
             }
-            Response::Dispatch(..) => {
-                if let Some(r) = registry.active_for_charger(unit)
+            Response::Dispatch(_, _, shown) => {
+                if calls.tech.is_charger_queued(unit)
+                    || calls.patrol.walking_to(unit)
+                    || calls.hero.guards(owner.site_id, unit)
+                {
+                    continue;
+                }
+                if station.shared() {
+                    if let Some((outlet, incident)) = calls.ticket(owner.site_id, unit)
+                        && shown == Some(incident)
+                    {
+                        let _ = station.act(owner.site_id, Action::Dispatch { outlet, incident });
+                    }
+                } else if let Some(r) = registry.active_for_charger(unit)
                     && r.fault_type == Some(FaultType::StuckConnector)
-                    && !calls.tech.is_charger_queued(unit)
-                    && !calls.patrol.walking_to(unit)
-                    && !calls.hero.guards(owner.site_id, unit)
                 {
                     orders.write(TechnicianDispatchEvent {
                         charger_entity: unit,

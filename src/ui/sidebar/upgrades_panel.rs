@@ -25,7 +25,11 @@ pub struct UpgradeDescText(UpgradeId, &'static str);
 
 pub use crate::resources::UpgradeStatus;
 
-pub(super) fn spawn_upgrades_panel(parent: &mut ChildSpawnerCommands, art: &ImageAssets) {
+pub(super) fn spawn_upgrades_panel(
+    parent: &mut ChildSpawnerCommands,
+    art: &ImageAssets,
+    connected: bool,
+) {
     use UpgradeId::*;
     spawn_panel_container(parent, SecondaryNav::Upgrades, UpgradesPanel, false).with_children(
         |panel| {
@@ -46,6 +50,9 @@ pub(super) fn spawn_upgrades_panel(parent: &mut ChildSpawnerCommands, art: &Imag
                 TextColor(colors::TEXT_SECONDARY),
             ));
             for offer in SiteUpgrades::upgrade_info() {
+                if connected && !offer.id.available_in_connected_play() {
+                    continue;
+                }
                 let icon = match offer.id {
                     DemandBoost | Marketing => &art.icon_marketing,
                     DynamicPricing => &art.icon_cash,

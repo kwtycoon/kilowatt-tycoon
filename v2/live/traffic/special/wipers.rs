@@ -187,7 +187,7 @@ fn frequency(weather: WeatherType, temp_f: f32) -> f32 {
 #[allow(clippy::too_many_arguments)]
 pub(in super::super) fn sweep_wipers(
     clock: Res<GameClock>,
-    weather: Res<EnvironmentState>,
+    environment: Res<EnvironmentState>,
     sites: Res<MultiSiteManager>,
     mut last_time: Local<f32>,
     sources: Query<&VehicleSource>,
@@ -205,8 +205,8 @@ pub(in super::super) fn sweep_wipers(
         return;
     };
     let hz = frequency(
-        weather.current_weather,
-        weather.temperature_for_site(site.archetype),
+        environment.weather.current_weather,
+        environment.temperature_for_site(site.archetype),
     );
     for (parent, mut motor, mut transform) in &mut blades {
         if hz == 0. && motor.phase == 0. {
@@ -351,7 +351,10 @@ mod tests {
         let mut sites = world.resource_mut::<MultiSiteManager>();
         sites.viewed_site_id = Some(site.id);
         sites.owned_sites.insert(site.id, site);
-        world.resource_mut::<EnvironmentState>().current_weather = WeatherType::Rainy;
+        world
+            .resource_mut::<EnvironmentState>()
+            .weather
+            .current_weather = WeatherType::Rainy;
         let truck = world.spawn(VehicleMovement::default()).id();
         let root = world
             .commands()

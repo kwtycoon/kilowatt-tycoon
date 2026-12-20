@@ -391,6 +391,9 @@ fn spawn_power_strategy_panel(parent: &mut ChildSpawnerCommands, image_assets: &
                 ));
             });
 
+            #[cfg(feature = "v2")]
+            super::grid_import::spawn(panel);
+
             spawn_upgrade_lock(panel, UpgradeId::AdvancedPowerManagement, "Unlock power and battery controls");
 
             spawn_slider_control(

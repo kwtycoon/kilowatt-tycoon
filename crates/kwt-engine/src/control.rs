@@ -69,10 +69,52 @@ mod tests {
     }
 }
 
-/// Site-wide real power at the AC meter. This is independent of upstream
-/// apparent power and any one station's downstream requested power.
-#[derive(serde::Serialize, serde::Deserialize, Clone, Resource, Debug, Default)]
-pub struct ImportLimit {
-    pub kw: Option<f32>,
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct PowerConstraint {
+    pub kw: f32,
     pub until: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ImportSource {
+    Utility,
+    Operator,
+}
+
+/// Independent real-power constraints on the AC meter. Neither writer
+/// can raise, clear or extend the other writer's limit.
+#[derive(
+    Resource, Debug, Default, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize,
+)]
+pub struct ImportLimit {
+    pub utility: Option<PowerConstraint>,
+    pub operator: Option<PowerConstraint>,
+}
+
+impl ImportLimit {
+    pub fn effective_kw(self) -> Option<f32> {
+        self.utility
+            .into_iter()
+            .chain(self.operator)
+            .map(|c| c.kw)
+            .reduce(f32::min)
+    }
+
+    pub fn constraint_mut(&mut self, source: ImportSource) -> &mut Option<PowerConstraint> {
+        match source {
+            ImportSource::Utility => &mut self.utility,
+            ImportSource::Operator => &mut self.operator,
+        }
+    }
+
+    /// Expiry applies before the interval starting at this completed tick.
+    pub fn expiring(self, tick: u64) -> impl Iterator<Item = ImportSource> {
+        [
+            (ImportSource::Utility, self.utility),
+            (ImportSource::Operator, self.operator),
+        ]
+        .into_iter()
+        .filter_map(move |(source, limit)| limit?.until.filter(|&end| end <= tick).map(|_| source))
+    }
 }

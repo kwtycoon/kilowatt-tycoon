@@ -273,7 +273,7 @@ fn malformed_or_mismatched_frames_leave_the_last_valid_world_intact() {
     s.resync(frame(&mut network)).unwrap();
     network.step();
     let next = frame(&mut network);
-    for i in 0..7 {
+    for i in 0..8 {
         let mut bad = next.clone();
         match i {
             0 => bad.sites[0].layout_revision[6] ^= 1,
@@ -288,6 +288,7 @@ fn malformed_or_mismatched_frames_leave_the_last_valid_world_intact() {
                     serial: 1,
                 });
             }
+            6 => bad.sites[0].weather.temperature_f = f32::NAN,
             _ => bad.sites[0].outlets.clear(),
         }
         assert!(s.push(bad).is_err());
@@ -300,6 +301,72 @@ fn malformed_or_mismatched_frames_leave_the_last_valid_world_intact() {
     assert!(s.take_batch().is_none());
     assert!(s.set_control(grant(3, true)).is_err());
     assert!(s.act(1, limit(60.)).is_err());
+}
+
+#[test]
+fn a_fire_on_a_starter_lot_survives_rejoin_without_a_second_warning() {
+    use crate::ui::{NoticeHistory, NoticeKind, ToastContainer};
+    let mut host = fixture();
+    host.step();
+    let mut app = client(frame(&mut host));
+    let root = app.world_mut().spawn(ToastContainer).id();
+    app.add_systems(Update, notices::post_activity.after(projection::sync));
+    app.update();
+    host.step();
+    let mut damage = frame(&mut host);
+    let s = &mut damage.sites[0];
+    assert!(s.lot.is_none());
+    let bank = &mut s.property.transformers[0];
+    bank.destroyed = true;
+    let pad = bank.grid_pos;
+    let sequence = damage.company.activity.last().map_or(1, |a| a.sequence + 1);
+    damage.company.activity.push(company::Activity {
+        sequence,
+        tick: damage.tick,
+        day: damage.company.day,
+        seconds: 1,
+        site: Some(s.id),
+        installation: 0,
+        period: 0,
+        event: company::Fact::Overload {
+            active: false,
+            failed: vec![pad],
+        },
+    });
+    app.world_mut()
+        .resource_mut::<Session>()
+        .push(damage.clone())
+        .unwrap();
+    for rejoin in [false, true] {
+        if rejoin {
+            app.world_mut()
+                .resource_mut::<Session>()
+                .resync(damage.clone())
+                .unwrap();
+        }
+        app.update();
+        app.update();
+        let sites = app.world().resource::<MultiSiteManager>();
+        let lot = sites.active_site().unwrap();
+        assert!(lot.grid.transformer_outage());
+        assert_eq!(lot.supply, SiteSupply::Off);
+        assert_eq!(lot.supply_limit, SupplyLimit::Shutdown);
+        let history = app.world().get::<NoticeHistory>(root).unwrap();
+        let fires: Vec<_> = history
+            .recent()
+            .iter()
+            .filter(|r| matches!(r.kind, NoticeKind::Fire))
+            .collect();
+        assert_eq!(fires.len(), 1);
+        assert!(fires[0].detail.contains("Replace"));
+        assert!(fires[0].station.is_some());
+        assert!(
+            !history
+                .recent()
+                .iter()
+                .any(|r| r.title == "Transformer cooling")
+        );
+    }
 }
 
 #[test]
@@ -445,7 +512,7 @@ fn the_game_rejects_incompatible_company_interfaces_before_projection() {
 }
 
 #[test]
-fn a_company_cannot_bypass_compatibility_by_omitting_the_version() {
+fn a_company_frame_requires_the_version_and_complete_station_state() {
     let mut company = Company::new(vec![Config::new(1, Layout::Express)]).unwrap();
     company.step();
     let initial: Snapshot = serde_json::from_value(company.snapshot_for(|_| true)).unwrap();
@@ -453,14 +520,32 @@ fn a_company_cannot_bypass_compatibility_by_omitting_the_version() {
     client.resync(initial).unwrap();
     company.step();
     let current = company.snapshot_for(|_| true);
-    for field in ["interface_version", "company", "property"] {
+    for (parent, field) in [
+        ("", "interface_version"),
+        ("", "company"),
+        ("/company", "activity"),
+        ("/sites/0", "installation"),
+        ("/sites/0", "property"),
+        ("/sites/0", "weather"),
+        ("/sites/0/weather", "forecast"),
+        ("/sites/0", "import_limits"),
+        ("/sites/0", "period"),
+        ("/sites/0", "phases"),
+        ("/sites/0", "voltage"),
+        ("/sites/0/property", "power_history"),
+        ("/sites/0/property", "grid_events"),
+        ("/sites/0/property", "tariff"),
+        ("/sites/0/property", "radio"),
+        ("/sites/0/property", "connector_demand"),
+        ("/sites/0/property", "utilization"),
+    ] {
         let mut invalid = current.clone();
-        let obj = if field == "property" {
-            &mut invalid["sites"][0]
-        } else {
-            &mut invalid
-        };
-        obj.as_object_mut().unwrap().remove(field);
+        let obj = invalid
+            .pointer_mut(parent)
+            .unwrap()
+            .as_object_mut()
+            .unwrap();
+        assert!(obj.remove(field).is_some());
         let message = serde_json::from_value::<Snapshot>(invalid)
             .err()
             .unwrap()

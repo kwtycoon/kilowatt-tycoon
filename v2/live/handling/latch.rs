@@ -4,7 +4,7 @@ use super::{ACTION_RATE, HandlingPose, Plan, PlugPhase, Visit, VisitStep, charge
 use bevy::prelude::*;
 
 use kwt_engine::handling::{CONFIRM, Latch, RETRY, Stroke};
-const CALL: f32 = 1.38;
+pub(super) const CALL: f32 = 1.38;
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Handoff {

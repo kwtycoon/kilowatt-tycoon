@@ -140,6 +140,63 @@ fn handoff_and_retries_share_one_record_with_the_company() {
 }
 
 #[test]
+fn lost_purchase_reply_survives_a_handoff_and_does_not_sell_the_replacement() {
+    use crate::{Action, Snapshot, resources::BuildTool, systems::garage::Kit};
+
+    let mut company = host("private");
+    let mut players = PlayerSessions::new(&company);
+    players.join("a", 10).unwrap();
+    players.join("b", 10).unwrap();
+    let tile = (2, 1);
+    let kit = Kit::default();
+    let edit = |id: u32, installation: u64, tool: BuildTool| {
+        let mut cmd = command();
+        cmd["installation"] = json!(installation);
+        cmd["action"] = json!(Action::Build { tool, tile, kit });
+        json!({"id":id, "intent":{"command":cmd}})
+    };
+    let sale = poll(1, json!([edit(1, 0, BuildTool::Sell)]));
+    let denied = players.poll(&mut company, "b", 11, sale.clone()).unwrap();
+    assert_eq!(denied.replies[0].outcome.status, CommandStatus::Rejected);
+    let sold = players.poll(&mut company, "a", 11, sale).unwrap();
+    assert_eq!(sold.replies[0].outcome.status, CommandStatus::Applied);
+
+    let tool = BuildTool::ChargerDCFC50;
+    let before = company.network().accounts.cash_cents;
+    let order = poll(1, json!([edit(2, 1, tool)]));
+    let lost = players.poll(&mut company, "a", 12, order.clone()).unwrap();
+    assert_eq!(lost.replies[0].outcome.status, CommandStatus::Applied);
+    let request = poll(1, json!([{"id":2,"intent":{"control":"request"}}]));
+    let give = poll(2, json!([{"id":3,"intent":{"control":"handoff"}}]));
+    players.poll(&mut company, "b", 13, request).unwrap();
+    players.poll(&mut company, "a", 14, give).unwrap();
+
+    let saved = players.checkpoint(&company).unwrap();
+    let mut company = Company::restore(&company.checkpoint().unwrap()).unwrap();
+    let mut players = PlayerSessions::restore(&company, &saved).unwrap();
+    let retry = players.poll(&mut company, "a", 15, order).unwrap();
+    assert!(!retry.control.yours);
+    assert_eq!(retry.replies, lost.replies);
+    // A new controller's click on the old installation is still stale,
+    // even when there is once again a sellable cabinet on the same pad.
+    let stale = poll(retry.control.revision, json!([edit(3, 0, BuildTool::Sell)]));
+    let refused = players.poll(&mut company, "b", 16, stale).unwrap();
+    assert!(refused.control.yours);
+    assert_eq!(refused.replies[0].outcome.status, CommandStatus::Rejected);
+    for response in [retry, refused] {
+        let view: Snapshot = serde_json::from_str(&response.snapshot.unwrap()).unwrap();
+        assert_eq!(view.cash_cents, before - i64::from(kit.price(tool)) * 100);
+        assert_eq!(view.sites[0].installation, 2);
+        assert!(
+            view.sites[0]
+                .outlets
+                .iter()
+                .any(|o| o.pad == tile && o.rating == 50.)
+        );
+    }
+}
+
+#[test]
 fn a_malformed_native_batch_or_conflicting_retry_cannot_apply_a_valid_command() {
     let mut company = host("private");
     let mut players = PlayerSessions::new(&company);

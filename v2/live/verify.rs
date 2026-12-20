@@ -729,7 +729,7 @@ fn light_study(
     run: Res<Run>,
     mut study: Local<Study>,
     mut clock: ResMut<GameClock>,
-    mut weather: ResMut<EnvironmentState>,
+    mut environment: ResMut<EnvironmentState>,
     mut actions: Single<&mut Interaction, With<super::photo::PhotoButton>>,
     mut keys: ResMut<ButtonInput<KeyCode>>,
     mode: Res<super::ViewMode>,
@@ -752,7 +752,7 @@ fn light_study(
         1 => {
             study.home = Some(**orbit);
             **actions = Interaction::Pressed;
-            weather.current_weather = WeatherType::Sunny;
+            environment.weather.current_weather = WeatherType::Sunny;
         }
         17 => capture("forecourt"),
         18 => clock.game_time = 17.9 * 3600.,
@@ -768,13 +768,13 @@ fn light_study(
         70 => capture("after-dark"),
         71 => {
             clock.game_time = 15.45 * 3600.;
-            weather.current_weather = WeatherType::Rainy;
-            weather.temperature_f = 60.;
+            environment.weather.current_weather = WeatherType::Rainy;
+            environment.weather.temperature_f = 60.;
         }
         92 => capture("rain"),
         93 => {
-            weather.current_weather = WeatherType::Cold;
-            weather.temperature_f = 20.;
+            environment.weather.current_weather = WeatherType::Cold;
+            environment.weather.temperature_f = 20.;
         }
         114 => capture("flurries"),
         115 => keys.press(KeyCode::Escape),

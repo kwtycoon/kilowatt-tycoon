@@ -116,6 +116,16 @@ impl Hero {
         self.goal.is_some()
     }
 
+    /// A posted guard can release a trapped driver without parts. Reserve the
+    /// same job while walking to the plug, including after a host restart.
+    pub fn covering_jam(&self, outlet: &Outlet, incident: u64) -> bool {
+        outlet.jammed
+            && self.charger_id == Some(outlet.charger_id)
+            && (self.assignment.activity != HeroActivity::Idle
+                || matches!(self.goal, Some(Goal::Guard))
+                || matches!(self.goal, Some(Goal::Repair { incident: id, .. }) if id == incident))
+    }
+
     pub fn restocking(&self) -> bool {
         matches!(self.goal, Some(Goal::Locker))
             || matches!(self.after_collection, Some(Goal::Locker))
@@ -200,6 +210,9 @@ impl Hero {
         let mut collect = None;
         let mut goal = match *order {
             Order::Stop => {
+                if !self.moving() {
+                    return Err("operator is no longer walking");
+                }
                 self.stop();
                 return Ok(());
             }
@@ -256,6 +269,9 @@ impl Hero {
                         }
                     }
                     Order::Cart { .. } => Goal::Cart,
+                    Order::Guard { .. } if station.observations().outlets[outlet].jammed => {
+                        return Err("use the current repair ticket for a stuck plug");
+                    }
                     _ => Goal::Guard,
                 }
             }
@@ -356,7 +372,9 @@ impl Hero {
                 remaining,
             } = goal
             {
-                self.running = run;
+                // The last step still uses running speed, but the published
+                // pose is idle once the input expires.
+                self.running = run && remaining > 1;
                 let speed = if run { 3.2 } else { footpaths::WALK_SPEED };
                 self.position = floor.slide(from, direction * speed / HZ as f32);
                 self.goal = (remaining > 1).then_some(Goal::Stride {

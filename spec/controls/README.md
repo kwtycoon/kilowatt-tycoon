@@ -34,7 +34,16 @@ One connection controls **the entire network**, including all sites and the hero
 | Host | No hosted decision | Host validates identity, scope, request and revision | May request control where eligible |
 | Internal | No ordinary command | No ordinary command | No ordinary command |
 
-**Access** describes the intended effect. **Today** describes the current connected path. Both appear on every row. A row can group aliases or alternatives sharing one decision. The count includes individual fields, outcomes and internal controls. It is not a count of visible buttons or a completion percentage.
+**Access** describes who acts. **Today** describes the current connected path. **Release** records the [v2.0 decision](../V2_RELEASE_PLAN.md#connected-scope-for-v20). A row can group aliases or alternatives sharing one decision. The count includes individual fields, outcomes and internal controls.
+
+| Release | What to verify |
+| --- | --- |
+| Required | Prove the connected behavior on the supported lots. For Host and Internal rows verify the boundary, including refusal of player input. A Partial or Gap here needs work even when other controls in the panel pass. |
+| Solo | Keep the local behavior in solo play. Joining a network must skip local startup, saves and speed controls. Private telemetry stays with the host. |
+| [NET-008](../V2_RELEASE_PLAN.md#deferred-work) | Full campaign, additional properties and hands-on workshop. Keep the connected service queue, inspector, field work, dispatch and actual financial effects of all supported actions. |
+| [NET-010](../V2_RELEASE_PLAN.md#deferred-work) | Theft, attacks and their defenses. Preserve connected radio and maintenance controls. |
+
+Test the absence or explained restriction of deferred and solo actions in connected play. An old button, key, gesture or notification must never update a local copy or spend shared cash. Use [the acceptance scenarios](../HUD_PARITY.md#acceptance-scenarios) for each applicable role. Count a behavior as verified only after checking its confirmed outcome.
 
 | Today | How to read it |
 | --- | --- |
@@ -42,6 +51,7 @@ One connection controls **the entire network**, including all sites and the hero
 | Routed | The game has an authoritative path for this action or reading. Verify the applicable scenarios before relying on full parity. |
 | Partial | Some data, checks, effects or presentation are missing. The row identifies what to verify. |
 | Gap | The connected build lacks the relevant path. A solo-only producer, a disabled subsystem or an empty page can cause this. |
+| Guarded | A deferred purchase is excluded from connected offers and the company explicitly rejects a direct command. |
 | Local risk | A handler or confirmation could imply a change to the shared company after modifying only this tab. Prioritize these paths. |
 | Solo, Host, Internal | Intentional ownership or visibility boundary. |
 
@@ -57,9 +67,9 @@ This is the common design for closing gaps. Several existing handlers still impl
 ## Maintaining the inventory
 
 1. Change the original control or typed action first. Prefer an existing handler. Add an enum family to [sources.md](sources.md) only when a new family appears. A prefix denotes one enum in one file.
-2. Update the relevant six-column table. Assign each source binding once. Group entry points only if they share the same decision. Use a second row if reading and changing, or choosing and buying, require different access. Use the object rules for context and the status key for implementation.
+2. Update the relevant seven-column table. Assign each source binding once. Group entry points only if they share the same decision. Use a second row if reading and changing, or choosing and buying, require different access. Record release scope separately from implementation and cite a deferred task ID for deferred work.
 3. Record the actual guard and consequence, including unlock, alternative input, cancellation and stale state when applicable. Document unexposed branches as Internal. Add a scenario to [parity checks](../HUD_PARITY.md) or extend a linked test.
-4. Run the check from the repository root. It prints the current totals. It also runs in the existing workspace test job.
+4. Run the check from the repository root. It prints totals and lists each required write still missing a complete path, with its catalog and expected behavior. It groups the remaining required gaps by access and status so you can find the readings, local controls and automatic outcomes to check next. It also runs in the workspace test job.
 
 ```sh
 cargo test --locked --test control_inventory -- --nocapture
@@ -67,6 +77,6 @@ cargo test --locked --test control_inventory -- --nocapture
 
 The [check](../../tests/control_inventory.rs) reads the actual source files across build configurations. It checks registered enum variants, common new control-family names, button components, direct Rust input handlers, the web message dispatcher, protocol choices and static HTML buttons and form fields. It rejects duplicate assignments, stale direct links, missing bindings, invalid objects and incompatible access/status combinations.
 
-Give static buttons and form fields in `index.html` unique IDs and reference them as `Html.id`. Link each catalog from this page. Use the same six-column header, unique control names within a file, one physical line per table row and commas between source bindings. The check also rejects an unlisted or empty catalog. Keep the inventory in these files. Any visual summary is a snapshot.
+Give static buttons and form fields in `index.html` unique IDs and reference them as `Html.id`. Link each catalog from this page. Use the same seven-column header, unique control names within a file, one physical line per table row and commas between source bindings. The check also rejects an unlisted or empty catalog. Keep the inventory in these files. Any visual summary is a snapshot.
 
 **Review still matters.** A renamed label, a changed price step, a new branch in an existing handler, a macro-generated input, a dynamically inserted browser control or a change to activation conditions may leave the same source identifiers. Review those changes against the table and exercise the behavior in the game. A passing inventory test checks coverage and consistency. Only a behavior test can establish that a specific player action works.

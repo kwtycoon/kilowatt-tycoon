@@ -271,10 +271,32 @@ fn valid_status(access: &str, status: &str) -> bool {
         "View" => matches!(access, "Local" | "Read"),
         "Local risk" => matches!(access, "Write" | "Auto"),
         "Routed" => matches!(access, "Write" | "Read" | "Auto"),
+        "Guarded" => access == "Write",
         "Partial" | "Gap" => matches!(access, "Local" | "Write" | "Read" | "Auto"),
         "Solo" => matches!(access, "Local" | "Auto" | "Solo"),
         "Host" | "Internal" => status == access,
         _ => false,
+    }
+}
+
+// The release decision is independent of the current implementation. In
+// particular a routed purchase can still be deferred, and a gap can block v2.
+fn valid_release(access: &str, status: &str, scope: &str) -> bool {
+    match (access, status) {
+        ("Host" | "Internal", _) => scope == "Required",
+        (_, "Solo") => scope == "Solo",
+        _ => match scope {
+            "Required" => status != "Guarded",
+            "Solo" => access != "Write",
+            task @ ("NET-008" | "NET-010") => include_str!("../spec/V2_RELEASE_PLAN.md")
+                .split_once("## Deferred work")
+                .is_some_and(|(_, deferred)| {
+                    deferred
+                        .lines()
+                        .any(|line| line.starts_with(&format!("- [ ] **{task}** · ⚪ Deferred")))
+                }),
+            _ => false,
+        },
     }
 }
 
@@ -306,6 +328,9 @@ fn every_control_has_one_reviewed_object_and_access_rule() {
     let mut covered = BTreeSet::new();
     let mut counts = BTreeMap::new();
     let mut writes = BTreeMap::new();
+    let mut incomplete_writes = Vec::new();
+    let mut incomplete = BTreeMap::<_, Vec<_>>::new();
+    let mut scope_counts = BTreeMap::new();
     let index = fs::read_to_string(Path::new(ROOT).join("README.md")).unwrap();
     for entry in fs::read_dir(ROOT).unwrap() {
         let file = entry.unwrap().file_name().to_str().unwrap().to_owned();
@@ -327,6 +352,7 @@ fn every_control_has_one_reviewed_object_and_access_rule() {
                     "Object",
                     "Access",
                     "Today",
+                    "Release",
                     "Context and expected outcome",
                     "Source",
                 ]
@@ -334,11 +360,14 @@ fn every_control_has_one_reviewed_object_and_access_rule() {
                 header = true;
                 continue;
             }
-            let [title, object, access, status, rule, refs] = row.as_slice() else {
+            let [title, object, access, status, scope, rule, refs] = row.as_slice() else {
                 panic!("{file}: invalid row {row:?}")
             };
             let location = format!("{file} / {title}");
-            assert!(header, "{location}: expected the six-column control header");
+            assert!(
+                header,
+                "{location}: expected the seven-column control header"
+            );
             assert!(titles.insert(title.clone()), "{location}: duplicate title");
             assert!(
                 row.iter().all(|s| !s.is_empty()) && rule.len() > 12,
@@ -352,6 +381,10 @@ fn every_control_has_one_reviewed_object_and_access_rule() {
                 valid_status(access, status),
                 "{location}: incompatible access and status {access} / {status}"
             );
+            assert!(
+                valid_release(access, status, scope),
+                "{location}: invalid release scope {scope} for {access} / {status}"
+            );
             covered.insert(object.to_owned());
             for key in refs.split(", ") {
                 if let Some(other) = seen.insert(key.to_string(), location.clone()) {
@@ -363,8 +396,21 @@ fn every_control_has_one_reviewed_object_and_access_rule() {
                 );
             }
             *counts.entry(access.to_owned()).or_insert(0usize) += 1;
+            *scope_counts.entry(scope.to_owned()).or_insert(0usize) += 1;
             if access == "Write" {
-                *writes.entry(status.to_owned()).or_insert(0usize) += 1;
+                *writes
+                    .entry((scope.to_owned(), status.to_owned()))
+                    .or_insert(0usize) += 1;
+                if scope == "Required" && status != "Routed" {
+                    incomplete_writes.push(format!("{location} ({status}) — {rule}"));
+                }
+            } else if scope == "Required"
+                && matches!(status.as_str(), "Partial" | "Gap" | "Local risk")
+            {
+                incomplete
+                    .entry((access.clone(), status.clone()))
+                    .or_default()
+                    .push(location);
             }
         }
         assert!(!titles.is_empty(), "{file}: empty catalog");
@@ -380,9 +426,20 @@ fn every_control_has_one_reviewed_object_and_access_rule() {
         "unused object policy"
     );
     println!(
-        "{} controls and outcomes, {} source bindings ({required_count} auto-discovered), {family_count} enum families, {} object policies\n{counts:?}\nConnected writes {writes:?}",
+        "{} controls and outcomes, {} source bindings ({required_count} auto-discovered), {family_count} enum families, {} object policies\n{counts:?}\nRelease scope {scope_counts:?}\nConnected writes by scope and status {writes:?}",
         counts.values().sum::<usize>(),
         seen.len(),
         objects.len()
     );
+    incomplete_writes.sort();
+    for row in incomplete_writes {
+        println!("Required write · {row}");
+    }
+    for ((access, status), mut controls) in incomplete {
+        controls.sort();
+        println!("Required {access} · {status} · {}", controls.len());
+        for control in controls {
+            println!("  {control}");
+        }
+    }
 }

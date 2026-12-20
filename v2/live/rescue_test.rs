@@ -275,7 +275,7 @@ fn play(
             } else if trial.tech() {
                 assert!(mode.follow.enabled && mode.follow.target == Some(driver));
                 let (mut i, ..) = controls.iter_mut().find(|(_,_,b,_)|
-                    matches!(b,Some(Response::Dispatch(d,c)) if *d==driver && *c==unit)).expect("no tech button");
+                    matches!(b,Some(Response::Dispatch(d,c,None)) if *d==driver && *c==unit)).expect("no tech button");
                 *i = Interaction::Pressed;
             } else {
                 assert!(

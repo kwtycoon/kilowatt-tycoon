@@ -25,6 +25,7 @@ mod hero;
 mod service;
 #[cfg(test)]
 mod tests;
+mod thermal;
 pub use self::hero::{Hero, Order};
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -137,7 +138,6 @@ impl Action {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct CompanyFrame {
-    #[serde(default)]
     pub activity: Vec<Activity>,
     pub game: GameState,
     pub achievements: AchievementState,
@@ -150,9 +150,7 @@ pub struct Property<O = CharacterKind> {
     pub upgrades: SiteUpgrades,
     pub strategy: ServiceStrategy,
     pub traffic: TrafficLevel,
-    #[serde(default)]
     pub connector_demand: ConnectorDemand,
-    #[serde(default)]
     pub radio: RfEnvironment,
     pub hero: Hero,
     pub cart: PartsCart,
@@ -160,13 +158,9 @@ pub struct Property<O = CharacterKind> {
     pub solar: SolarState,
     pub battery: BessState,
     pub meter: UtilityMeter,
-    #[serde(default)]
     pub power_history: PowerHistory,
-    #[serde(default)]
     pub grid_events: GridEventState,
-    #[serde(default)]
     pub tariff: SiteEnergyConfig,
-    #[serde(default)]
     pub utilization: f32,
     pub revenue: f32,
     pub sessions_today: i32,
@@ -176,6 +170,7 @@ pub struct Property<O = CharacterKind> {
 #[derive(Serialize, Deserialize)]
 struct Campaign {
     activity: activity::ActivityLog,
+    fire_responses: Vec<thermal::Response>,
     version: u32,
     game: GameState,
     achievements: AchievementState,
@@ -192,9 +187,9 @@ pub struct Company {
 }
 
 impl Company {
-    pub const CHECKPOINT_VERSION: u32 = 2;
+    pub const CHECKPOINT_VERSION: u32 = 3;
     /// The browser and host must use compatible snapshots and game commands.
-    pub const INTERFACE_VERSION: u32 = 5;
+    pub const INTERFACE_VERSION: u32 = 6;
 
     /// The shared command and snapshot contract. Layout revisions identify the
     /// bundled plans, independently of the campaign and protocol save formats.
@@ -286,6 +281,7 @@ impl Company {
             network,
             campaign: Campaign {
                 activity: Default::default(),
+                fire_responses: Vec::new(),
                 version: Self::CHECKPOINT_VERSION,
                 sites,
                 heroes,
@@ -406,6 +402,9 @@ impl Company {
         let hero = state.heroes.get_mut(&id).ok_or("missing operator")?;
         match &command.action {
             Action::Build { tool, tile, kit } => {
+                if !tool.available_in_connected_play() {
+                    return Err("security systems are only available in solo play");
+                }
                 construction::build(
                     &mut self.network,
                     site,
@@ -417,6 +416,9 @@ impl Company {
                 )?;
             }
             Action::Upgrade { id } => {
+                if !id.available_in_connected_play() {
+                    return Err("security upgrades are only available in solo play");
+                }
                 site.site_upgrades
                     .try_purchase(*id, &mut state.game)
                     .map_err(|_| "upgrade unavailable")?;
@@ -460,7 +462,30 @@ impl Company {
                     .config
                     .traffic_level = level;
             }
-            Action::Hero { order } => hero.order(station, site, order)?,
+            Action::Hero { order } => {
+                if let Order::Repair {
+                    outlet, incident, ..
+                } = *order
+                {
+                    let unit = &station.observations().outlets[outlet];
+                    if self.network.calendar.orders.values().any(|job| {
+                        job.charger_id == unit.charger_id
+                            && job.incident == incident
+                            && matches!(
+                                job.status,
+                                kwt_server::operations::Status::Approved
+                                    | kwt_server::operations::Status::Travelling
+                                    | kwt_server::operations::Status::OnSite
+                            )
+                    }) {
+                        return Err("technician already assigned");
+                    }
+                    if hero.covering_jam(unit, incident) {
+                        return Err("operator already helping");
+                    }
+                }
+                hero.order(station, site, order)?;
+            }
             Action::Operate { input } => {
                 let operation =
                     Operation::bind(SiteId(id), &station.observations().outlets, input)?;
@@ -469,21 +494,9 @@ impl Company {
                     operation,
                 });
             }
-            Action::CableProtection { outlet, enabled } => {
-                let unit = station.entity(*outlet)?;
-                let mut c = self
-                    .network
-                    .sites
-                    .get_mut(&id)
-                    .unwrap()
-                    .world_mut()
-                    .get_mut::<Charger>(unit)
-                    .ok_or("station equipment changed")?;
-                if c.anti_theft_cable != *enabled
-                    && !crate::systems::charger::toggle_cable_protection(&mut c, &mut state.game)
-                {
-                    return Err("insufficient funds");
-                }
+            // Keep accepting the wire shape so older clients get an explicit refusal.
+            Action::CableProtection { .. } => {
+                return Err("cable protection is only available in solo play");
             }
             Action::Reboot {
                 outlet,
@@ -556,6 +569,15 @@ impl Company {
         incident: u64,
         priority: u8,
     ) -> Result<CommandStatus, &'static str> {
+        let site = charger.location.0;
+        if let Some(station) = self.network.sites.get(&site)
+            && let Ok(index) = station.outlet_index(charger)
+            && station.incident(index) == Some(incident)
+            && self.campaign.heroes[&site]
+                .covering_jam(&station.observations().outlets[index], incident)
+        {
+            return Err("operator already helping");
+        }
         let status = self.network.dispatch_repair(charger, incident, priority)?;
         self.quote_repair(charger.location.0, incident);
         self.campaign.game.record_dispatch();
@@ -567,6 +589,7 @@ impl Company {
     pub fn step(&mut self) {
         self.prepare_power();
         self.network.step();
+        self.advance_transformers();
         let state = &mut self.campaign;
         for (&id, hero) in &mut state.heroes {
             let Some(site) = state.sites.get_site_mut(SiteId(id)) else {
@@ -580,7 +603,7 @@ impl Company {
                     .refresh_charger(charger)
                     .expect("just repaired installed charger");
             }
-            site.site_upgrades.tick_demand_boost(1. / HZ as f32);
+            tick_demand_boost(&mut site.site_upgrades);
         }
         self.automatic_service();
         self.settle();
@@ -721,6 +744,7 @@ impl Company {
         }
         let company = Self { network, campaign };
         company.validate_reporting()?;
+        company.validate_fire_responses()?;
         Ok(company)
     }
 }
@@ -733,6 +757,16 @@ fn repair_policy(lot: &SiteState, operator: CharacterKind) -> kwt_engine::techni
             ..Default::default()
         },
     )
+}
+
+// Keep the same seconds field as solo saves and the HUD. Subtracting 1/30
+// from an f32 each step would extend a four-hour promotion by nearly 34 s.
+fn tick_demand_boost(upgrades: &mut SiteUpgrades) {
+    let remaining = &mut upgrades.demand_boost_remaining_secs;
+    if *remaining > 0. {
+        let ticks = (*remaining * HZ as f32).round() as u64;
+        *remaining = ticks.saturating_sub(1) as f32 / HZ as f32;
+    }
 }
 
 fn apply_strategy(station: &mut Station, lot: &SiteState, operator: CharacterKind) {

@@ -350,7 +350,7 @@ fn viewer(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, w: &Workshop) 
     });
 }
 
-fn readings(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, w: &Workshop) {
+fn readings(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, w: &Workshop, connected: bool) {
     parent
         .spawn(Node {
             height: px(556.),
@@ -413,13 +413,31 @@ fn readings(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, w: &Workshop
                 });
                 r.spawn(button(Action::Cancel, 88., 43.))
                     .with_child(text(font, "Cancel", 15., PAPER));
-                r.spawn(button(Action::Replace, 0., 43.))
-                    .with_child(field(font, Field::Pay, 16.));
+                if connected {
+                    r.spawn(text(
+                        font,
+                        "Connector replacement is available in solo play.",
+                        14.,
+                        DIM,
+                    ));
+                } else {
+                    r.spawn(button(Action::Replace, 0., 43.)).with_child(field(
+                        font,
+                        Field::Pay,
+                        16.,
+                    ));
+                }
             });
         });
 }
 
-pub(super) fn mount(commands: &mut Commands, assets: &AssetServer, c: &Charger, w: Workshop) {
+pub(super) fn mount(
+    commands: &mut Commands,
+    assets: &AssetServer,
+    c: &Charger,
+    w: Workshop,
+    connected: bool,
+) {
     let font = &assets.load("kw://v2/art/Lato-Bold.ttf");
     let id =
         c.id.strip_prefix("chg_")
@@ -529,7 +547,7 @@ pub(super) fn mount(commands: &mut Commands, assets: &AssetServer, c: &Charger, 
                     })
                     .with_children(|main| {
                         viewer(main, font, &w);
-                        readings(main, font, &w);
+                        readings(main, font, &w, connected);
                     });
             });
         })

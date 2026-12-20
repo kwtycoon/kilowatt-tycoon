@@ -3,6 +3,8 @@
 
 pub mod build_catalog;
 pub mod build_panels;
+#[cfg(feature = "v2")]
+mod grid_import;
 pub mod operations_panel;
 pub mod panel;
 pub mod power_panel_inline;
@@ -273,6 +275,7 @@ pub(crate) mod colors {
 pub fn spawn_sidebar_content(
     parent: &mut ChildSpawnerCommands,
     image_assets: &crate::resources::ImageAssets,
+    connected: bool,
 ) {
     parent
         .spawn((
@@ -306,11 +309,13 @@ pub fn spawn_sidebar_content(
 
             // Spawn all panels
             spawn_strategy_panels(panel, image_assets);
-            spawn_build_panels(panel, image_assets);
-            spawn_upgrades_panel(panel, image_assets);
+            spawn_build_panels(panel, image_assets, connected);
+            spawn_upgrades_panel(panel, image_assets, connected);
             spawn_power_panel(panel, image_assets);
             spawn_operations_panel(panel, image_assets);
-            spawn_rent_panel(panel);
+            if !connected {
+                spawn_rent_panel(panel);
+            }
         });
 }
 
@@ -466,6 +471,8 @@ pub struct SidebarPlugin;
 impl Plugin for SidebarPlugin {
     fn build(&self, app: &mut App) {
         operations_panel::install_inspection(app);
+        #[cfg(feature = "v2")]
+        grid_import::install(app);
         // Initialize resources
         app.init_resource::<NavigationState>();
         app.init_resource::<PlacementGuide>();
@@ -555,6 +562,43 @@ impl Plugin for SidebarPlugin {
 #[cfg(test)]
 mod navigation_tests {
     use super::*;
+
+    #[test]
+    fn connected_catalog_preserves_radio_and_maintenance_but_omits_solo_purchases() {
+        use crate::resources::{ImageAssets, UpgradeId};
+        for connected in [false, true] {
+            let mut app = App::new();
+            app.add_systems(Startup, move |mut commands: Commands| {
+                commands.spawn_empty().with_children(|parent| {
+                    spawn_sidebar_content(parent, &ImageAssets::test(), connected);
+                });
+            });
+            app.update();
+            let world = app.world_mut();
+            let mut has_tool = |tool| {
+                world
+                    .query::<&BuildToolButton>()
+                    .iter(world)
+                    .any(|b| b.tool == tool)
+            };
+            assert!(has_tool(BuildTool::RfBooster));
+            assert_eq!(has_tool(BuildTool::SecuritySystem), !connected);
+            let mut has_upgrade = |id| {
+                world
+                    .query::<&UpgradeButton>()
+                    .iter(world)
+                    .any(|b| b.upgrade_id == id)
+            };
+            assert!(has_upgrade(UpgradeId::DynamicPricing));
+            assert!(has_upgrade(UpgradeId::OemOptimize));
+            assert_eq!(has_upgrade(UpgradeId::CyberFirewall), !connected);
+            assert_eq!(has_upgrade(UpgradeId::AgenticSoc), !connected);
+            assert_eq!(
+                world.query::<&RentPanel>().iter(world).next().is_some(),
+                !connected
+            );
+        }
+    }
 
     #[test]
     fn build_has_one_home_for_every_tool_and_no_upgrade_purchases() {

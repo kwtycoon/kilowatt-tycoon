@@ -74,11 +74,11 @@ pub fn power_dispatch_system(
         throttle: site.thermal_throttle_factor,
         bypass_throttle: overload,
         demand_multiplier: density
-            * environment.current_weather.charger_health_multiplier()
-            * site
-                .archetype
-                .cold_charging_multiplier(environment.temperature_f),
-        sunlight: environment.current_weather.solar_multiplier(),
+            * environment
+                .weather
+                .current_weather
+                .charging_multiplier(environment.temperature_for_site(site.archetype)),
+        sunlight: environment.weather.current_weather.solar_multiplier(),
         solar_policy: site.service_strategy.solar_export_policy,
         import_multiplier: site.grid_events.current_import_multiplier(),
         export_multiplier: site.grid_events.current_export_multiplier(),

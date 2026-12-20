@@ -37,12 +37,6 @@ pub struct Event {
     pub state: Visit,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub struct PowerConstraint {
-    pub kw: f32,
-    pub until: Option<u64>,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Outlet {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

@@ -216,9 +216,25 @@ impl Company {
     }
 
     fn close_reporting_day(&mut self) {
+        use rand::{SeedableRng, rngs::StdRng};
+
         let state = &mut self.campaign;
         let game = &mut state.game;
         let date = game.ledger.current_date;
+        // Credit the energy delivered during this UTC reporting day, even
+        // for visits still charging. The utility meters close on local days.
+        let delivered = state
+            .reporting
+            .values()
+            .map(|m| m.energy.vehicle)
+            .sum::<f64>();
+        let mut market = CarbonCreditMarket::default();
+        if state.day > 1 {
+            // Same first-day rate as solo. Subsequent market quotes depend
+            // on the reporting date so replay never rolls a different rate.
+            market.fluctuate(&mut StdRng::seed_from_u64(date.num_days_from_ce() as u64));
+        }
+        game.add_carbon_credit_revenue(delivered as f32 * market.rate_per_kwh());
         let day = &game.daily_history.current_day;
         let mut record = DailyRecord::from_ledger(
             &game.ledger.daily_totals(game.ledger.current_date),

@@ -316,7 +316,7 @@ fn render(
     scene: Res<Scene>,
     sites: Res<MultiSiteManager>,
     clock: Res<GameClock>,
-    weather: Res<kilowatt_tycoon::resources::EnvironmentState>,
+    environment: Res<kilowatt_tycoon::resources::EnvironmentState>,
     poses: Res<Poses>,
     camera: Single<&GlobalTransform, With<super::Orbit>>,
     mut meshes: ResMut<Assets<Mesh>>,
@@ -372,14 +372,15 @@ fn render(
     if scene.active
         && let Some(site) = sites.active_site()
     {
-        precipitation::draw(sprites, &scene, site, &weather, &camera, time);
+        precipitation::draw(sprites, &scene, site, &environment.weather, &camera, time);
         if matches!(
             site.archetype,
             kilowatt_tycoon::resources::SiteArchetype::Dirtworks
                 | kilowatt_tycoon::resources::SiteArchetype::Frostpeak
         ) {
             let wet = site.archetype == kilowatt_tycoon::resources::SiteArchetype::Dirtworks
-                && weather.current_weather == kilowatt_tycoon::resources::WeatherType::Rainy;
+                && environment.weather.current_weather
+                    == kilowatt_tycoon::resources::WeatherType::Rainy;
             for cloud in &dust {
                 cloud.append(sprites, clock.game_time / 3600., wet);
             }

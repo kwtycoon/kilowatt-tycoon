@@ -58,7 +58,8 @@ The trusted Rust entry point is `network.execute(&command)` or `company.execute(
 | `start` | Request admission of that same named, connected visit. Starting never creates a vehicle or bypasses service holds. Unsupervised sites already start automatically. |
 | `set_suspended` | Set `suspended` to true or false for the exact `session`. A pause holds power at zero until resume or settlement. It keeps the same meter and open bill. Resume preserves other ceilings, which can still prevent delivery. Duplicate settings and commands for retired sessions are rejected. |
 | `stop` | Interrupt the matching active session using the engine's settlement and release path. |
-| `limit`, `import` | Set an outlet ceiling or site import ceiling. Zero is a cap. Null clears it. Optional `until` is an exclusive tick boundary. |
+| `limit` | Set an outlet ceiling. Zero is a cap. Null clears it. Optional `until` is an exclusive tick boundary. |
+| `import`, `operator_import` | Set the utility or operator ceiling at a site's AC meter in kW. The lower active ceiling applies. Each source has an independent optional `until` tick. Zero blocks purchases and null clears only the named source. A player’s `Input::Import` always binds to `operator_import`. |
 | `availability` | Withdraw or enable a charger. Withdrawal lets an active visit release before the cabinet becomes disabled. |
 | `reset` | Reboot an idle charger subject to service holds, fault eligibility and cooldown. |
 | `unlock` | Release an unpowered seated attempt through the normal connector stroke. An energized, jammed or isolated lead cannot be forcibly freed. |
@@ -69,6 +70,8 @@ The trusted Rust entry point is `network.execute(&command)` or `company.execute(
 A player's command goes to `company.execute_game` or `company.execute_json` after the host verifies the authenticated connection and current control revision. The game binds the visible network ID, site, installation revision and equipment ID to its existing action. The company validates all targets again, applies game rules and routes shared operations to the network. Player input cannot issue scenario commands or arbitrary trusted operations. Preserve the envelope when forwarding it.
 
 ## Consume a consistent stream
+
+Each site publishes the [engine forecast](CONNECTED_PLAY.md#weather-and-power) in `weather`, including `current_weather`, the base `temperature_f` and two upcoming conditions in `forecast`. The same frame carries both `import_limits.utility` and `import_limits.operator`. Each is null or a kW ceiling with an optional expiry tick. Read `import_limit_kw` for the effective ceiling and `grid.current_kw` for measured purchases.
 
 1. Read `snapshot_for(include)` at join time and record `network_id` and `event_cursor`. A subscriber that needs the initial installation events can read from cursor zero while it is retained.
 2. Advance the owner with `step()` at 30 ticks per simulated second. Each step runs every site, even if a subscriber sees just one. Commands between steps can emit multiple events at the same tick.
@@ -88,7 +91,7 @@ Every full or filtered frame carries the same [UTC clock](PROTOCOL_INTEGRATION.m
 
 Checkpoint the owner between completed ticks. Restore with the matching `Network::restore` or `Company::restore`. Persist the checkpoint and the host's corresponding consumer state together. The network-level `delivered_wh` field always sums the lifetime meter readings of every installation, including retired equipment and sites outside the current view. The checkpoint includes the namespace, installation and session counters, active attempts and permits, meter registers, holds, ordered history and cursor. Restore validates the saved layout revision, equipment, occupants and history before returning the replacement world. It emits no synthetic installation, admission or sale.
 
-Only network checkpoint format **7** is supported. It preserves tick zero in UTC, each site's offset, traffic profile, demand settings, session pause and independent power limits. A work order names the exact installed charger. A game checkpoint also requires its company owner. Restore a complete group with its [matching runtime](PROTOCOL_INTEGRATION.md#compatibility-and-upgrades).
+Only network checkpoint format **7** is supported. It preserves tick zero in UTC, each site's offset, traffic profile, demand settings, session pause and independent power limits. A work order names the exact installed charger. Each station uses checkpoint **4** with its own forecast and operating policy. The game also requires Company checkpoint **3** with the response schedule for transformer fires. Restore a complete group with its [matching runtime](PROTOCOL_INTEGRATION.md#compatibility-and-upgrades).
 
 Run these from the workspace root with the [matching Wasm tools](../tools/network/README.md#run-the-network-without-a-filesystem).
 

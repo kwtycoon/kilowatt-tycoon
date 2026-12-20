@@ -46,7 +46,7 @@ pub fn time_system(
     let shown = real
         .as_ref()
         .map_or(dt, |t| t.delta_secs().min(0.25).max(dt));
-    let weather = environment.map_or_else(default, |env| env.current_weather);
+    let weather = environment.map_or_else(default, |env| env.weather.current_weather);
     game_clock.lake.advance(dt * speed, shown * speed, weather);
     if game_clock.advance_shift(dt) {
         info!("Day {} timer complete — winding down", game_clock.day);

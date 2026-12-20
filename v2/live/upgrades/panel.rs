@@ -195,7 +195,7 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, page: &Page, site: &Site
                         ));
                     }
                     if page.focus.is_none() {
-                        let installed = page.status.iter().filter(|&&s| s == Status::Owned).count();
+                        let installed = page.offers().filter(|&(_, s)| s == Status::Owned).count();
                         if installed > 0 {
                             bar.spawn((
                                 art.label(format!("{installed} installed"), 14., MINT),
@@ -225,10 +225,15 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, page: &Page, site: &Site
                 });
             if let Some(id) = page.focus {
                 let index = ALL.iter().position(|&n| n == id).unwrap();
+                let mut offer = Offer::for_id(id);
+                if page.connected && id == UpgradeId::SmartLoadShedding {
+                    offer.tip =
+                        "Follow transformer temperature and charging power in the Power report.";
+                }
                 detail(
                     drawer,
                     art,
-                    &Offer::for_id(id),
+                    &offer,
                     page.status[index],
                     site,
                     page.restriction,
@@ -236,11 +241,19 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, page: &Page, site: &Site
                 return;
             }
             for group in Group::ALL {
+                let mut offers = page
+                    .offers()
+                    .filter(|&(id, _)| Group::of(id) == group)
+                    .peekable();
+                if offers.peek().is_none() {
+                    continue;
+                }
                 let expanded = page.group == Some(group);
                 let (title, description, icon) = section(group);
                 drawer
                     .spawn((
                         Button,
+                        Name::new(title),
                         Control::Expand(group),
                         Style::Quiet,
                         Node {
@@ -268,10 +281,8 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, page: &Page, site: &Site
                         b.spawn(art.icon(if expanded { "down" } else { "next" }, 17., DIM));
                     });
                 if expanded {
-                    for (id, status) in ALL.into_iter().zip(page.status) {
-                        if Group::of(id) == group {
-                            listing(drawer, art, &Offer::for_id(id), status);
-                        }
+                    for (id, status) in offers {
+                        listing(drawer, art, &Offer::for_id(id), status);
                     }
                 }
             }
@@ -680,6 +691,7 @@ pub(super) fn links(
 }
 
 pub(super) fn add_advice(
+    mode: Res<ViewMode>,
     mut commands: Commands,
     art: Res<Art>,
     hints: Query<(Entity, &ui::UpgradeHint, Has<ui::TipToast>), Added<ui::UpgradeHint>>,
@@ -687,6 +699,9 @@ pub(super) fn add_advice(
 ) {
     use UpgradeId::*;
     for (e, hint, tip) in &hints {
+        if mode.connected && !hint.upgrade.available_in_connected_play() {
+            continue;
+        }
         let Some(site) = sites.get_site(hint.site) else {
             continue;
         };

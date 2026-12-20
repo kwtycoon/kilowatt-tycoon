@@ -29,6 +29,9 @@ pub(super) struct Projection {
 }
 
 pub(super) fn validate(s: &Site, plan: &Plan) -> Result<(), &'static str> {
+    if !s.weather.temperature_f.is_finite() {
+        return Err("invalid site weather");
+    }
     if s.layout_revision != plan.revision
         || s.limit != plan.capacity
         || (s.installation == 0) != s.lot.is_none()
@@ -315,6 +318,7 @@ pub(super) fn sync(
     mut profile: Option<ResMut<PlayerProfile>>,
     mut achievements: Option<ResMut<AchievementState>>,
     mut crew: Option<ResMut<TechnicianState>>,
+    mut environment: Option<ResMut<EnvironmentState>>,
 ) {
     if !session.dirty {
         return;
@@ -386,6 +390,11 @@ pub(super) fn sync(
         GameSpeed::Paused
     };
     clock.game_time = s.local_seconds;
+    if let Some(environment) = environment.as_mut()
+        && environment.weather != s.weather
+    {
+        environment.weather = s.weather;
+    }
     clock.real_time = s.local_seconds;
     clock.total_real_time = (s.tick as f64 / kwt_server::HZ as f64) as f32;
     clock.total_game_time = clock.total_real_time;
@@ -428,6 +437,20 @@ pub(super) fn sync(
 fn project_readings(current: &mut SiteState, s: &Site) {
     current.charger_count = s.outlets.len();
     let p = &s.property;
+    // The starter lot has no serialized grid. A failure can also occur
+    // between refits, without changing the installation revision.
+    for bank in &p.transformers {
+        if bank.on_fire || bank.destroyed {
+            current.grid.record_transformer_failure(bank.grid_pos);
+        }
+    }
+    current.supply =
+        kwt_engine::dispatch::Service::from(&*current).supply(current.id, p.transformers.iter());
+    current.supply_limit = if current.supply.energized() {
+        SupplyLimit::None
+    } else {
+        SupplyLimit::Shutdown
+    };
     current.site_upgrades.clone_from(&p.upgrades);
     current.service_strategy.clone_from(&p.strategy);
     current.demand_state.traffic = p.traffic;

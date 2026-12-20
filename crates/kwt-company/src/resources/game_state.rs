@@ -10,6 +10,8 @@ use crate::resources::multi_site::{SiteId, SiteState};
 /// Constants from MVP spec
 pub const STARTING_CASH: f32 = 1_000_000.0;
 pub const STARTING_REPUTATION: i32 = 50;
+pub const FIRE_INCIDENT_FINE: f32 = 5_000.;
+pub const FIRE_SUPPRESSION_SECONDS: u32 = 10;
 
 pub const REPUTATION_GREEN_THRESHOLD: i32 = 80;
 pub const REPUTATION_RED_THRESHOLD: i32 = 40;
@@ -415,6 +417,11 @@ impl GameState {
         self.ledger
             .record_expense(amount, Account::Penalties, reason);
         self.cash = self.ledger.cash_balance_f32();
+    }
+
+    pub fn record_transformer_fire(&mut self) {
+        self.record_penalty(FIRE_INCIDENT_FINE, "Transformer fire fine");
+        self.record_reputation(ReputationSource::TransformerFire);
     }
 
     pub fn add_energy_cost(&mut self, amount: f32) {

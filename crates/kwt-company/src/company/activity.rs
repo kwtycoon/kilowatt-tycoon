@@ -14,9 +14,7 @@ pub struct Activity {
     pub day: u32,
     pub seconds: u32,
     pub site: Option<u32>,
-    #[serde(default)]
     pub installation: u64,
-    #[serde(default)]
     pub period: u32,
     pub event: Fact,
 }
@@ -35,6 +33,8 @@ pub enum Fact {
     },
     Overload {
         active: bool,
+        /// Pads that ignited together. Empty for heat warnings and cooling.
+        failed: Vec<(i32, i32)>,
     },
     ContractEnded {
         company: String,
@@ -65,15 +65,16 @@ pub(super) struct ActivityLog {
     recent: VecDeque<Activity>,
     alerts: DemandWarnings,
     jobs: BTreeMap<String, Status>,
-    #[serde(default)]
     hot: BTreeSet<u32>,
-    #[serde(default)]
     ended: BTreeSet<String>,
 }
 
 // The thermal model owns temperature. Publish one warning per excursion,
 // even if nobody is looking at the station when it crosses the threshold.
 fn overheating(station: &Station) -> bool {
+    if station.site().grid.transformer_outage() {
+        return false;
+    }
     station
         .site()
         .grid
@@ -130,7 +131,7 @@ impl ActivityLog {
         }
         let offer = match item.event {
             Fact::Demand { .. } => PowerOffer::Reduce(PowerOffer::LIMITED),
-            Fact::Overload { active: true } if overheating(station) => {
+            Fact::Overload { active: true, .. } if overheating(station) => {
                 PowerOffer::Reduce(PowerOffer::OVERLOAD)
             }
             Fact::Grid {
@@ -178,6 +179,19 @@ impl ActivityLog {
 }
 
 impl Company {
+    pub(super) fn record_fire(&mut self, site: u32, failed: Vec<(i32, i32)>) {
+        // The outage supersedes the warning, even if the same sample
+        // stopped reporting critical temperature. Do not announce cooling.
+        self.campaign.activity.hot.remove(&site);
+        self.record(
+            Some(site),
+            Fact::Overload {
+                active: false,
+                failed,
+            },
+        );
+    }
+
     pub(super) fn record(&mut self, site: Option<u32>, event: Fact) {
         self.campaign
             .activity
@@ -285,7 +299,7 @@ impl Company {
                 events.tick(
                     lot.challenge_level,
                     now,
-                    WeatherType::Sunny,
+                    station.site().weather.current_weather,
                     &mut StdRng::seed_from_u64(seed),
                 );
             }
@@ -302,8 +316,9 @@ impl Company {
             power.import_multiplier = events.current_import_multiplier();
             power.export_multiplier = events.current_export_multiplier();
             let operator = self.campaign.heroes[&id].kind;
-            power.traffic_multiplier =
-                lot.site_upgrades.demand_multiplier() * operator.walk_in_multiplier();
+            let demand = lot.site_upgrades.demand_multiplier();
+            power.traffic_multiplier = demand * operator.walk_in_multiplier();
+            power.waiting_cost_factor = lot.service_strategy.patience_multiplier() / demand;
             power.demand_charge_multiplier = operator.demand_charge_multiplier();
         }
         for (site, fact) in notices {
@@ -328,9 +343,15 @@ impl Company {
             let active = overheating(station);
             let hot = &mut state.activity.hot;
             if (active && hot.insert(id)) || (!active && hot.remove(&id)) {
-                state
-                    .activity
-                    .record(n, Some(id), state.day, Fact::Overload { active });
+                state.activity.record(
+                    n,
+                    Some(id),
+                    state.day,
+                    Fact::Overload {
+                        active,
+                        failed: Vec::new(),
+                    },
+                );
             }
             let cost = s.meter.demand_charge;
             if state.activity.alerts.due(

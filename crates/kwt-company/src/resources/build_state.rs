@@ -38,6 +38,11 @@ pub enum BuildTool {
 }
 
 impl BuildTool {
+    /// The connected company does not simulate cable theft.
+    pub fn available_in_connected_play(self) -> bool {
+        self != Self::SecuritySystem
+    }
+
     pub fn display_name(&self) -> &'static str {
         match self {
             BuildTool::Select => "Select",

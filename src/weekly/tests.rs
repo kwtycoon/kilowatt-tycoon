@@ -40,8 +40,8 @@ fn practice_replays_the_original_manifest_across_new_year() {
                 serde_json::to_string(&replay).unwrap()
             );
             assert_eq!(
-                current.forecast(day).current_weather,
-                practice.forecast(day).current_weather
+                current.forecast(day).weather,
+                practice.forecast(day).weather
             );
             assert_eq!(manifest.len(), schedule.drivers.len());
             for (customer, visit) in schedule.drivers.into_iter().zip(manifest) {
@@ -76,21 +76,21 @@ fn a_departure_counts_once_only_when_paid_in_full_by_the_cutoff() {
 fn returning_from_pause_cannot_replay_an_arrival_or_change_conditions() {
     let challenge = Challenge::for_date(week(1), WeeklyChoice::Practice(1));
     let mut site = load_site(challenge.archetype);
-    let mut weather = EnvironmentState::default();
+    let mut environment = EnvironmentState::default();
     let mut carbon = CarbonCreditMarket::default();
     let mut run = Run::new(challenge, site.id);
-    run.open(1, &mut site, &mut weather, &mut carbon);
+    run.open(1, &mut site, &mut environment, &mut carbon);
     assert_eq!(run.next_deadline(), "1 boat + 1 RV by 9 AM");
-    let current = weather.current_weather;
-    weather.roll_weather_change(DAY_LENGTH_SECONDS);
-    weather.roll_news_event(DAY_LENGTH_SECONDS);
-    assert_eq!(weather.current_weather, current);
-    assert!(weather.active_news.is_none());
-    assert_eq!(weather.last_news_change, DAY_LENGTH_SECONDS);
+    let current = environment.weather;
+    environment.roll_weather_change(DAY_LENGTH_SECONDS);
+    environment.roll_news_event(DAY_LENGTH_SECONDS);
+    assert_eq!(environment.weather, current);
+    assert!(environment.active_news.is_none());
+    assert_eq!(environment.last_news_change, DAY_LENGTH_SECONDS);
     site.driver_schedule.next_driver_index = 2;
     let energy = site.driver_schedule.drivers[0].charge_needed_kwh;
     assert!(run.departures[0].accept(WAVES[0].cutoff(), energy));
-    run.open(1, &mut site, &mut weather, &mut carbon);
+    run.open(1, &mut site, &mut environment, &mut carbon);
     assert_eq!(site.driver_schedule.next_driver_index, 2);
     assert_eq!(run.next_deadline(), "1 RV by 9 AM");
     run.wave = 1;

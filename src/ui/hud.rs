@@ -92,6 +92,7 @@ const GRID_EVENT_BADGE_HOLD_SECS: f32 = 1.2;
 
 pub fn setup_hud(
     mut commands: Commands,
+    #[cfg(feature = "v2")] session: Option<Res<crate::network::Session>>,
     image_assets: Res<ImageAssets>,
     player_profile: Res<PlayerProfile>,
     existing_hud: Query<Entity, With<HudRoot>>,
@@ -501,7 +502,11 @@ pub fn setup_hud(
             ))
             .with_children(|middle| {
                 // Left: Sidebar (strategy + build panels)
-                spawn_sidebar_content(middle, &image_assets);
+                #[cfg(feature = "v2")]
+                let connected = session.is_some();
+                #[cfg(not(feature = "v2"))]
+                let connected = false;
+                spawn_sidebar_content(middle, &image_assets, connected);
 
                 // Center: Game view spacer (transparent, allows clicking through to game world)
                 middle.spawn((

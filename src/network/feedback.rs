@@ -280,7 +280,7 @@ impl Tracker {
         ));
     }
 
-    fn track(&mut self, request: Request) -> u32 {
+    pub(super) fn track(&mut self, request: Request) -> u32 {
         // Older integrations may never echo an outcome. Do not grow without
         // bound or let continuous steering evict an accepted repair.
         self.next = self.next.wrapping_add(1).max(1);
@@ -343,11 +343,8 @@ impl Tracker {
 
 impl Session {
     pub fn take_batch(&mut self) -> Option<Batch> {
-        if self.pending.is_empty() {
-            return None;
-        }
         let revision = self.control.as_ref()?.revision;
-        let requests = self
+        let mut requests: Vec<_> = self
             .pending
             .drain(..)
             .map(|(intent, request)| Submission {
@@ -355,12 +352,18 @@ impl Session {
                 intent,
             })
             .collect();
-        Some(Batch { revision, requests })
+        if requests.len() < kwt_company::player::MAX_REQUESTS
+            && let Some(edit) = self.next_placement()
+        {
+            requests.push(edit);
+        }
+        (!requests.is_empty()).then_some(Batch { revision, requests })
     }
 
     /// Returns false for a late or duplicate response. The station view
     /// continues to read only from snapshots, including after a rejection.
     pub fn outcome(&mut self, id: u32, outcome: CommandOutcome) -> bool {
+        self.placement_outcome(id, outcome.status);
         let Some(mut request) = self.feedback.waiting.remove(&id) else {
             return false;
         };

@@ -220,13 +220,19 @@ pub fn build_placement_system(
     #[cfg(feature = "v2")]
     if station_input.shared() {
         let tile = (grid_x, grid_y);
-        let action = crate::network::Action::Build {
-            tool: build_state.selected_tool,
-            tile,
-            kit,
-        };
-        if station_input.act(site.id, action).is_ok() {
+        if station_input
+            .place(
+                site.id,
+                build_state.selected_tool,
+                tile,
+                kit,
+                !pointer.just_pressed,
+            )
+            .is_ok()
+        {
             build_state.last_placed_tile = Some(tile);
+        } else {
+            build_state.is_dragging = false;
         }
         return;
     }

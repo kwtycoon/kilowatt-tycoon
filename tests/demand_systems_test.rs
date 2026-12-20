@@ -445,7 +445,7 @@ fn test_demand_state_integration_with_environment() {
     // Calculate effective demand with real resources
     let effective = demand.calculate_effective_demand(
         50,
-        environment.current_weather.demand_multiplier(),
+        environment.weather.current_weather.demand_multiplier(),
         environment.news_demand_multiplier,
         upgrades.demand_multiplier(),
         12,
@@ -513,7 +513,7 @@ fn test_demand_calculation_with_all_multipliers() {
 
     {
         let mut environment = app.world_mut().resource_mut::<EnvironmentState>();
-        environment.current_weather = WeatherType::Sunny; // 1.0x
+        environment.weather.current_weather = WeatherType::Sunny; // 1.0x
         environment.news_demand_multiplier = 1.2; // 1.2x (positive news)
     }
 
@@ -530,7 +530,7 @@ fn test_demand_calculation_with_all_multipliers() {
     // Evening rush hour (18:00) = 1.5x
     let effective = demand.calculate_effective_demand(
         game_state.reputation,
-        environment.current_weather.demand_multiplier(),
+        environment.weather.current_weather.demand_multiplier(),
         environment.news_demand_multiplier,
         upgrades.demand_multiplier(),
         18,

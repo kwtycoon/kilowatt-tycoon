@@ -2,6 +2,8 @@
 
 Open the regular game with `?network` to let an embedding page supply the company. For a local trial, run `cargo v2-dev --network-demo` from the workspace root. The native demo starts Express, Edison, First Street and Eight Bay. Pick a station, follow a car with **F**, cycle with **N**, or select a cabinet and press **Z**, **M** or **K** to inspect it. Open **Manage** to review operations, prices and power. Every tab can explore independently.
 
+The [v2.0 release scope](V2_RELEASE_PLAN.md#connected-scope-for-v20) covers running an existing network. Open Garage to inspect the crew, queue and equipment. Use field repairs and technician dispatch for shared service. Campaign setup, property rental, hands-on workshop jobs, player fleet and return bookings, theft, hacking and security purchases stay in solo play.
+
 See the [control inventory](controls/README.md) for each interaction and its current coverage. The [HUD checks](HUD_PARITY.md) explain how to compare modes and which game features still need work.
 
 ## Try the installed host
@@ -171,6 +173,18 @@ Sam receives the same revision and owner with `yours: false` and `waiting: true`
 3. Check the intended network, connection grant and permitted site. For an authorized game command, call `Company::execute_game` with a typed `GameCommand`, or `Company::execute_json` on the command object serialized as JSON. The game validates the network, site, installation and applicable charger or physical attempt. Keep trusted network operations separate. Distinguish applied, pending and rejected outcomes. Publish confirmed changes to every subscriber. Pending equipment work can take several ticks.
 4. On connection loss, signal disconnect. After reconnect, replace the picture and grant control explicitly. Do not replay old commands.
 
+### Concurrent edits and retries
+
+The player protocol uses optimistic concurrency. These checks have different scopes.
+
+| Field | What it protects |
+| --- | --- |
+| Batch `revision` | The [host](../crates/kwt-company/src/player/sessions.rs) checks the current controller and grant before applying a new command. |
+| Command `installation` | The [company](../crates/kwt-company/src/company.rs) checks the equipment revision at the targeted site. A refit invalidates an old edit, including a sale on a pad with a new charger. Meter changes leave it valid. |
+| Per-connection request `id` | If a reply is lost, retry the identical request and revision. The host can return its recorded outcome without a second charge, including after a [handoff and restore](../crates/kwt-company/src/player/tests.rs). A conflicting or expired retry fails. |
+
+These fields travel in the message body. The equipment check plays the same role as HTTP `If-Match`. The [placement client](../src/network/placement.rs) submits one distinct cell at a time. An applied edit at installation 17 requires both its own receipt and a view showing 18 before the next cell can go out. A rejected cell leaves 17 valid if the equipment is unchanged. Seeing 19 instead cancels the remaining drag. Start a fresh placement after changing sites, tools or control.
+
 ### Feedback and activity
 
 For each `{ id, intent }` in `batch.requests`, let `host.poll` check the current grant and execute the command. With a custom policy, check authorization, call `executeGame(company, intent.command)` and return the result to that connection using `networkOutcome(id, JSON.stringify(outcome))`. Forward the outcome unchanged, including its tick and event cursor. Supply a display-safe reason for host refusals. The host handles `intent.control` and sends the updated grant. Each ID correlates feedback within a connection. The host checks authority and remembers previous outcomes for retries.
@@ -179,13 +193,27 @@ For a reboot, bind `fault_revision` to the selected outlet in the displayed fram
 
 A dispatch names the technician incident instead. A pending request creates one work order. Follow `calendar.orders` by its site, `charger_id` and incident through travel, work and the technician’s departure. The current attempt’s net `invoice_cents` appears after settlement, including zero for a fully covered visit. Its absence during work means the bill is still open. Never attach a historical invoice to replacement equipment by pad or array position.
 
+When a customer cannot unplug, **Watch** follows that visit locally for either role. The controller can send the operator for free with **H** or call a technician. Both actions name the current charger and incident. The operator uses a repair order at zero cost. A late Stop cannot interrupt work. Recall explicitly stands the operator down. The host rejects another responder for the same jam and rechecks the ticket on arrival.
+
 Applied and rejected replies settle the request. A pending reply means the physical action still has to finish. For example, accepting a driver can precede both power delivery and the first meter sample. Either the reply or the new observation can arrive first. The HUD matches the exact visit, session or repair attempt and ignores discarded requests after a grant change. High-frequency hero movement uses the observed pose. A changed price, cash balance or charge reading always comes from a confirmed observation.
 
 The company keeps the latest 48 activity records, including changes between snapshots, in its checkpoint. Each snapshot contains only records for its visible sites plus company-wide milestones. A full join fills the regular notification history without replaying cards. Keep the activity sequence and the work calendar when forwarding frames. Each tab owns its unread flags, dismissed cards, navigation and tips. A power shortcut carries the original activity sequence. The company checks the originating lot, period, current event and unlocks before applying it.
 
+Each [driver](../crates/kwt-engine/src/driver.rs) owns their patience level and remaining balance. The [company](../crates/kwt-company/src/company/activity.rs) supplies a waiting cost factor from the site's amenities and promotions. The [engine](../crates/kwt-engine/src/lifecycle/departure.rs) applies it and the current weather to that driver's personal rate. A purchase or sale changes future waiting costs without resetting a driver's patience.
+
+Sustained critical heat can trip a station. An overload record with a nonempty `failed` list identifies the affected transformer pads and supersedes the heat warning. Each ignition costs $5,000 and 10 reputation. The host starts automatic suppression immediately and completes it after ten seconds of shared time. The crew’s deadline survives a restore. Remove the wreck for no refund and install a replacement to restore power. No tab needs to be watching the site.
+
+### Weather and power
+
+Each site publishes `weather` with the current condition, base temperature in Fahrenheit and two forecast periods. The [engine](../crates/kwt-engine/src/weather.rs) applies the location’s climate offset once. Continuous stations advance every eight hours from their initial local schedule. A clock adjustment changes local daylight without rerolling the forecast. Restoring the station preserves its forecast and random stream. Hover the temperature for the outlook and its effects.
+
+Both kinds of solar use local daylight multiplied by 100% in sun, 60% under clouds, 30% in rain, 90% in cold and 120% during a heatwave. These are the solo game’s balance settings. A 25 kW array at 16:00 produces 6.25 kW in sun or 3.75 kW under clouds. At night it produces zero. The meter accounts for local consumption, storage, curtailment and sales after this adjustment.
+
+Manage → Power controls can cap grid purchases for 15 minutes. The operator and utility each own one ceiling at the site meter. The host publishes both in `import_limits`, the lower active value in `import_limit_kw` and actual draw in `grid.current_kw`. Clearing a preset removes only the operator ceiling. Cabinet limits and the charging power target stay in force.
+
 ### Authoritative time
 
-Start the shared Company with a [UTC epoch and site offsets](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run). Every tab receives the same `clock` on a snapshot, even if it views a different station. UTC controls the company reporting day. The selected site's `local_seconds` controls its displayed time, tariff and demand. The host services overdue ticks and records changes to local offsets. Clients interpolate motion between accepted frames, retain the last committed readings during a disconnection and resync on a new timeline. Connected play has no local pause or speed control.
+Start the shared Company with a [UTC epoch and site offsets](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run). Every tab receives the same `clock` on a snapshot, even if it views a different station. UTC controls the company reporting day. The selected site's `local_seconds` controls its displayed time, tariff and demand. The host services overdue ticks and records changes to local offsets. Clients interpolate motion between accepted frames, retain the last committed readings during a disconnection and resync on a new timeline. Connected play has no local pause or speed control. Demand Blitz lasts exactly four hours on this clock. Carbon credits use delivered energy through UTC midnight, including unfinished visits. Day one uses the starting market rate. Later rates are drawn from the regular market range with a seed from the UTC reporting date, so replay and restore agree.
 
 For an external CSMS, call `createCompany({ networkId, sites })` and [attach the adapters](EMBEDDING.md#attach-charging-protocols-in-node) to that same company. Restore the owner and adapters together on restart. The host catches up from the saved epoch with `ticks_due(Date.now())`. The solo game's `OCPP_ENDPOINT` stream follows its own game speed. Connected play leaves external connections with the host.
 
@@ -218,7 +246,7 @@ The smoke run opens Manage in [solo](../v2/tests/solo-3d.mjs) and in [two tabs o
 
 With `--native-host FILE` the [loopback test](../v2/tests/embedded-3d.mjs) repeats the lost reply, observer refusal, handoff and release on a native Rust company. It also checks site IDs 23 and 41. Omit this option for the installed Wasm host only.
 
-The [pricing test](../v2/tests/pricing-3d.mjs) crosses 09:00 with a car charging. Both tabs reconcile energy, sale and cash while the operator, host and site import limits change. The [service test](../v2/tests/service-3d.mjs) checks soft and hard reboots, cooldowns, stale requests and an observer returning during on-site work.
+The [pricing test](../v2/tests/pricing-3d.mjs) crosses 09:00 with a car charging. Both tabs reconcile energy, sale and cash while the operator, host and site import limits change. The [service test](../v2/tests/service-3d.mjs) checks soft and hard reboots, cooldowns, stale requests and an observer returning during on-site work. It also tests local Watch, handoff during a jam, conflicting responders and restore before a single release and invoice.
 
 The [two-tab harness](../v2/tests/company-page.mjs) loads the installed host in the test process to compare meters, fees and receipts against exact ticks. The example page runs its own clock. A controller can pause a single charging session in the inspector. A paused session retains its contact and its previous limits, including any zero limit. Resume clears only the pause. Stop closes the sale, even while paused. An observer can inspect the same visit and meter.
 

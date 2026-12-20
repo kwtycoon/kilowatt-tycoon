@@ -71,6 +71,7 @@ struct HeroButton;
 pub(super) struct VisitCamera {
     prior: Option<Orbit>,
     toggle: bool,
+    waiting_for: Option<SiteId>,
     tracking: Option<f32>,
     manual: Option<Orbit>,
     view: sightline::View,
@@ -581,7 +582,7 @@ fn input(
     if !scene.active || mode.photo.is_some() || mode.flat {
         return;
     }
-    if visit.prior.is_some()
+    if (visit.prior.is_some() || visit.waiting_for.is_some())
         && !mode.view_controls
         && !mode.manage
         && keys.just_pressed(KeyCode::Escape)
@@ -644,20 +645,32 @@ fn aim(
     energy: Res<EnergyView>,
     scenery: sightline::Scenery,
 ) {
-    let toggle = std::mem::take(&mut visit.toggle);
+    // A network snapshot can arrive before the operator's model. Keep the
+    // local camera request only for this lot. Pressing O again cancels it.
+    let waiting = visit
+        .waiting_for
+        .take()
+        .is_some_and(|id| Some(id) == scene.site);
+    let toggle = std::mem::take(&mut visit.toggle) != waiting;
     if !toggle && visit.prior.is_none() {
         return;
     }
-    let Ok((host, transform)) = hosts.single() else {
-        visit.prior = None;
-        return;
-    };
-    if scene.site != sites.viewed_site_id || Some(host.site) != scene.site {
+    if scene.site != sites.viewed_site_id || !scene.active {
         visit.prior = None;
         return;
     }
+    if waiting && (mode.manage || mode.view_controls || patrol.choosing) {
+        return;
+    }
+    let operator = hosts
+        .single()
+        .ok()
+        .filter(|(host, _)| Some(host.site) == scene.site);
     if mode.photo.is_some() {
-        if patrol.destination().is_some() && mode.portrait == Some(Shot::Full) {
+        if let Some((_, transform)) = operator
+            && patrol.destination().is_some()
+            && mode.portrait == Some(Shot::Full)
+        {
             mode.focus = Some(follow_operator(
                 &mut visit, &patrol, None, transform, orbit.fit,
             ));
@@ -700,6 +713,13 @@ fn aim(
         }
         return;
     }
+    let Some((_, transform)) = operator else {
+        if toggle && visit.prior.is_none() {
+            visit.waiting_for = scene.site;
+        }
+        visit.prior = None;
+        return;
+    };
     if toggle {
         mode.view_controls = false;
         visit.tracking = None;

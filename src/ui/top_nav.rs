@@ -4,7 +4,7 @@ use crate::audio::{MusicVolume, SoundEnabled};
 use crate::components::{BelongsToSite, Charger, ChargerState};
 use crate::events::SiteSwitchEvent;
 use crate::resources::{
-    BuildState, EnvironmentState, ImageAssets, MultiSiteManager, UnitSystem, WeatherType,
+    BuildState, EnvironmentState, ImageAssets, MultiSiteManager, UnitSystem, Weather, WeatherType,
 };
 use crate::ui::input::{Button, Interaction};
 use crate::ui::sidebar::{NavigationState, PrimaryNav};
@@ -438,28 +438,7 @@ pub fn spawn_top_nav_content(parent: &mut ChildSpawnerCommands, image_assets: &I
                                 TextColor(Color::WHITE),
                                 TemperatureLabel,
                             ));
-                            // Tooltip (hidden by default, auto-shows for cold sites)
-                            weather.spawn((
-                                Node {
-                                    position_type: PositionType::Absolute,
-                                    top: Val::Px(30.0),
-                                    left: Val::Px(-60.0),
-                                    padding: UiRect::all(Val::Px(8.0)),
-                                    border: UiRect::all(Val::Px(1.0)),
-                                    ..default()
-                                },
-                                BackgroundColor(Color::srgba(0.1, 0.1, 0.1, 0.95)),
-                                BorderColor::all(Color::srgb(0.4, 0.4, 0.4)),
-                                Visibility::Hidden,
-                                Text::new("Charging power: 100%"),
-                                TextFont {
-                                    font_size: FontSize::Px(13.0),
-                                    ..default()
-                                },
-                                TextColor(Color::WHITE),
-                                TemperatureTooltip,
-                                TooltipAutoHideTimer::default(),
-                            ));
+                            weather.spawn(temperature_tooltip(30.));
                         });
 
                     // News
@@ -720,7 +699,7 @@ pub fn update_weather_display(
     mut temp_label: Query<&mut Text, With<TemperatureLabel>>,
 ) {
     // Current weather icon - update the image based on weather type
-    let weather_icon = match environment.current_weather {
+    let weather_icon = match environment.weather.current_weather {
         WeatherType::Sunny => image_assets.icon_weather_sunny.clone(),
         WeatherType::Overcast => image_assets.icon_weather_cloudy.clone(),
         WeatherType::Rainy => image_assets.icon_weather_rainy.clone(),
@@ -735,7 +714,7 @@ pub fn update_weather_display(
     let site_temp = if let Some(site) = multi_site.active_site() {
         environment.temperature_for_site(site.archetype)
     } else {
-        environment.temperature_f
+        environment.weather.temperature_f
     };
 
     for mut text in &mut temp_label {
@@ -743,64 +722,96 @@ pub fn update_weather_display(
     }
 }
 
+/// Shared by the classic top bar and the compact 3D weather button.
+pub fn temperature_tooltip(top: f32) -> impl Bundle {
+    (
+        Node {
+            position_type: PositionType::Absolute,
+            top: Val::Px(top),
+            right: Val::Px(0.),
+            width: Val::Px(230.),
+            padding: UiRect::all(Val::Px(10.)),
+            border: UiRect::all(Val::Px(1.)),
+            border_radius: BorderRadius::all(Val::Px(6.)),
+            ..default()
+        },
+        GlobalZIndex(10),
+        Pickable::IGNORE,
+        BackgroundColor(Color::srgba(0.1, 0.1, 0.1, 0.95)),
+        BorderColor::all(Color::srgb(0.4, 0.4, 0.4)),
+        Visibility::Hidden,
+        Text::default(),
+        TextFont {
+            font_size: FontSize::Px(14.),
+            ..default()
+        },
+        TextColor(Color::WHITE),
+        TemperatureTooltip,
+        TooltipAutoHideTimer::default(),
+    )
+}
+
+fn temperature_details(weather: &Weather, temp_f: f32, units: &UnitSystem) -> String {
+    let condition = weather.current_weather;
+    let [next, later] = weather.forecast;
+    format!(
+        "{condition:?}  {}\nCharging power {:.0}%\nSolar {:.0}% of clear sky\nNext  {next:?} then {later:?}",
+        units.format_temp(temp_f),
+        100. * condition.charging_multiplier(temp_f),
+        100. * condition.solar_multiplier(),
+    )
+}
+
 pub fn handle_temperature_tooltip(
     environment: Res<EnvironmentState>,
     multi_site: Res<MultiSiteManager>,
     unit_system: Res<UnitSystem>,
-    hover_query: Query<&Interaction, (Changed<Interaction>, With<TemperatureHoverArea>)>,
+    hover_query: Query<Ref<Interaction>, With<TemperatureHoverArea>>,
     mut tooltip_query: Query<
-        (&mut Visibility, &mut Text, &mut TooltipAutoHideTimer),
+        (
+            &ChildOf,
+            &mut Visibility,
+            &mut Text,
+            &mut TooltipAutoHideTimer,
+        ),
         With<TemperatureTooltip>,
     >,
 ) {
-    for interaction in &hover_query {
-        for (mut visibility, mut text, mut timer) in &mut tooltip_query {
-            match interaction {
+    for (parent, mut visibility, mut text, mut timer) in &mut tooltip_query {
+        let Ok(interaction) = hover_query.get(parent.parent()) else {
+            continue;
+        };
+        if interaction.is_changed() {
+            match *interaction {
                 Interaction::Hovered | Interaction::Pressed => {
-                    // Calculate cold penalty for current site
-                    let (cold_mult, site_temp) = if let Some(site) = multi_site.active_site() {
-                        let temp = environment.temperature_for_site(site.archetype);
-                        (
-                            site.archetype
-                                .cold_charging_multiplier(environment.temperature_f),
-                            temp,
-                        )
-                    } else {
-                        (1.0, environment.temperature_f)
-                    };
-
-                    // Format tooltip text
-                    let power_pct = (cold_mult * 100.0).round() as i32;
-                    let temp_display = unit_system.format_temp(site_temp);
-                    if cold_mult < 1.0 {
-                        **text = format!(
-                            "Cold weather penalty\nCharging power: {power_pct}%\n({temp_display} reduces battery charge rate)",
-                        );
-                    } else {
-                        **text = "Charging power: 100%\n(No temperature penalty)".to_string();
-                    }
                     *visibility = Visibility::Visible;
-                    // Stop auto-hide timer when manually hovering
                     timer.timer.pause();
                 }
-                Interaction::None => {
-                    *visibility = Visibility::Hidden;
-                }
+                Interaction::None => *visibility = Visibility::Hidden,
+            }
+        }
+        // A forecast can advance or a new station can be selected mid-hover.
+        if *visibility == Visibility::Visible {
+            let temp = multi_site
+                .active_site()
+                .map_or(environment.weather.temperature_f, |site| {
+                    environment.temperature_for_site(site.archetype)
+                });
+            let details = temperature_details(&environment.weather, temp, &unit_system);
+            if text.0 != details {
+                text.0 = details;
             }
         }
     }
 }
 
-/// Show tooltip automatically when switching to a cold weather site
+/// Show tooltip automatically when switching to a cold weather site.
 pub fn show_tooltip_on_cold_site_switch(
     mut switch_events: MessageReader<SiteSwitchEvent>,
-    environment: Res<EnvironmentState>,
     multi_site: Res<MultiSiteManager>,
-    unit_system: Res<UnitSystem>,
     mut tooltip_query: Query<
         (
             &mut Visibility,
-            &mut Text,
             &mut TooltipAutoHideTimer,
             &mut BackgroundColor,
             &mut TextColor,
@@ -809,43 +820,33 @@ pub fn show_tooltip_on_cold_site_switch(
     >,
 ) {
     for _event in switch_events.read() {
-        // Check if the new active site has a cold climate (negative temp offset)
         if let Some(site) = multi_site.active_site()
             && site.archetype.temperature_offset_f() < 0.0
         {
-            // This is a cold site - show the tooltip automatically
-            let site_temp = environment.temperature_for_site(site.archetype);
-            let cold_mult = site
-                .archetype
-                .cold_charging_multiplier(environment.temperature_f);
-            let power_pct = (cold_mult * 100.0).round() as i32;
-            let temp_display = unit_system.format_temp(site_temp);
-            let penalty_threshold = unit_system.format_temp(32.0);
-
-            for (mut visibility, mut text, mut timer, mut bg, mut text_color) in &mut tooltip_query
-            {
-                // Set tooltip text
-                if cold_mult < 1.0 {
-                    **text = format!(
-                        "Cold weather penalty\nCharging power: {power_pct}%\n({temp_display} reduces battery charge rate)",
-                    );
-                } else {
-                    **text = format!(
-                        "Cold climate site\nCharging power: 100%\n(Currently {temp_display} - penalty below {penalty_threshold})",
-                    );
-                }
-
-                // Show tooltip and start auto-hide timer
+            for (mut visibility, mut timer, mut bg, mut text_color) in &mut tooltip_query {
                 *visibility = Visibility::Visible;
                 timer.timer.reset();
                 timer.timer.unpause();
-
-                // Reset colors to full opacity
                 *bg = BackgroundColor(Color::srgba(0.1, 0.1, 0.1, 0.95));
                 *text_color = TextColor(Color::WHITE);
             }
         }
     }
+}
+
+#[test]
+fn weather_details_show_combined_charging_and_daylight_adjustment() {
+    let rain = Weather {
+        current_weather: WeatherType::Rainy,
+        temperature_f: 65.,
+        forecast: [WeatherType::Cold, WeatherType::Overcast],
+    };
+    let temp = rain.temperature_for(crate::resources::SiteArchetype::GasStation.location());
+    let details = temperature_details(&rain, temp, &UnitSystem::default());
+    assert!(details.contains("Rainy  30 F"));
+    assert!(details.contains("Charging power 95%"));
+    assert!(details.contains("Solar 30% of clear sky"));
+    assert!(details.contains("Cold then Overcast"));
 }
 
 /// Update tooltip auto-hide timer and fade out

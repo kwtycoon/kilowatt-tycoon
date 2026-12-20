@@ -29,7 +29,7 @@ async function snap(page: Page, name: string): Promise<void> {
 // Inspect the real save and use the same button as a returning player.
 async function reloadCompany(page: Page, expected: BridgeState, day: number): Promise<void> {
   await expect.poll(() => page.evaluate(() =>
-    ["a", "b"].some(slot => localStorage.getItem("kwtycoon.company." + slot)?.startsWith("KWT3:")),
+    ["a", "b"].some(slot => localStorage.getItem("kwtycoon.company." + slot)?.startsWith("KWT4:")),
   )).toBe(true);
   await page.reload({ waitUntil: "domcontentloaded" });
   await waitForElement(page, "Button_Continue company", 120_000);
@@ -99,7 +99,7 @@ test.describe("Full gameplay flow", () => {
     await placeOnGrid(page, "ChargerL2");
     const built = (await bridge(page))!;
     expect(built.cash).toBe(994_000);
-    await expect.poll(() => companyCopies(page)).toEqual([original, expect.stringMatching(/^KWT3:4:/)]);
+    await expect.poll(() => companyCopies(page)).toEqual([original, expect.stringMatching(/^KWT4:4:/)]);
     const afterPurchase = await companyCopies(page);
     await reloadCompany(page, built, 1);
     expect(await companyCopies(page)).toEqual(afterPurchase);
@@ -176,14 +176,14 @@ test.describe("Full gameplay flow", () => {
       const keys = ["kwtycoon.company.a", "kwtycoon.company.b"];
       const sequence = (key: string) => Number(localStorage.getItem(key)?.split(":")[1]);
       const head = sequence(keys[0]) > sequence(keys[1]) ? keys[0] : keys[1];
-      localStorage.setItem(head, "KWT3:truncated");
+      localStorage.setItem(head, "KWT4:truncated");
       return keys.map(key => localStorage.getItem(key));
     });
     await reloadCompany(page, initial, 1);
     expect(await companyCopies(page)).toEqual(damaged);
 
     await page.evaluate(() => {
-      for (const slot of ["a", "b"]) localStorage.setItem("kwtycoon.company." + slot, "KWT3:truncated");
+      for (const slot of ["a", "b"]) localStorage.setItem("kwtycoon.company." + slot, "KWT4:truncated");
     });
     await page.reload({ waitUntil: "domcontentloaded" });
     await startClassicCompany(page);
@@ -191,12 +191,12 @@ test.describe("Full gameplay flow", () => {
     await waitForElement(page, "Button_Replace save...");
     await chooseAction(page, "Replace save...", "Replace");
     await chooseAction(page, "Cancel", "Replace save...");
-    expect(await companyCopies(page)).toEqual(["KWT3:truncated", "KWT3:truncated"]);
+    expect(await companyCopies(page)).toEqual(["KWT4:truncated", "KWT4:truncated"]);
     await chooseAction(page, "Replace save...", "Replace");
     await chooseAction(page, "Replace", "Save now");
     const fresh = (await bridge(page))!;
     await reloadCompany(page, fresh, 1);
-    expect((await companyCopies(page)).every(s => s?.startsWith("KWT3:1:"))).toBe(true);
+    expect((await companyCopies(page)).every(s => s?.startsWith("KWT4:1:"))).toBe(true);
   });
 
   test("a full browser keeps both saves until retry and a practice run leaves them alone", async ({ page }, info) => {

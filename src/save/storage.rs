@@ -12,7 +12,7 @@ pub(super) use audio::install_audio;
 // Bump the relevant writer whenever an older build could lose state on
 // re-save, including new fields for which serde supplies defaults on read.
 // Keep the two streams independent. Weekly scores have no cabinet state.
-const COMPANY_VERSION: u32 = 3;
+const COMPANY_VERSION: u32 = 4;
 const WEEKLY_VERSION: u32 = 1;
 const MAX_PLAIN: u64 = 128 * 1024 * 1024;
 const MAX_ENCODED: u64 = 48 * 1024 * 1024;

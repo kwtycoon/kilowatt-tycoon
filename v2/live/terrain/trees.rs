@@ -91,7 +91,7 @@ impl FromWorld for Materials {
 #[cfg(not(target_arch = "wasm32"))]
 fn conditions(
     materials: Res<Materials>,
-    weather: Res<EnvironmentState>,
+    environment: Res<EnvironmentState>,
     sun: Single<(&DirectionalLight, &Transform), Without<lighting::WorkLight>>,
     mut surfaces: ResMut<Assets<Surface>>,
 ) {
@@ -102,7 +102,7 @@ fn conditions(
         .back()
         .as_vec3()
         .extend(((light.illuminance - 2200.) / 23500.).clamp(0., 1.));
-    let (wind, rain) = match weather.current_weather {
+    let (wind, rain) = match environment.weather.current_weather {
         WeatherType::Rainy => (1.93, 1.),
         WeatherType::Cold => (1.26, 0.),
         WeatherType::Overcast => (1.11, 0.),

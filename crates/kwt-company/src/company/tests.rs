@@ -36,6 +36,813 @@ fn frame(host: &mut Company) -> Snapshot {
     serde_json::from_str(&host.snapshot_for(|_| true).to_string()).unwrap()
 }
 
+/// Two drivers wait in the same queue for the same tick. The environment
+/// scales their wait, while each driver's own patience level sets the loss.
+fn check_waiting_drivers(host: &mut Company, id: u32, factor: f32) {
+    use kwt_engine::{
+        driver::{Driver, DriverState, PatienceLevel, VehicleMovement},
+        site::BelongsToSite,
+    };
+    let world = host.network.sites.get_mut(&id).unwrap().world_mut();
+    let waiting = [PatienceLevel::Low, PatienceLevel::High].map(|level| {
+        let driver = Driver {
+            state: DriverState::Queued,
+            patience_level: level,
+            patience: level.initial_patience(),
+            ..Default::default()
+        };
+        let actor = world
+            .spawn((
+                driver,
+                VehicleMovement::default(),
+                BelongsToSite::new(SiteId(id)),
+            ))
+            .id();
+        world
+            .resource_mut::<StationSite>()
+            .queue
+            .join_dcfc_queue(actor);
+        (actor, level)
+    });
+    host.step();
+    let world = host.network.sites.get_mut(&id).unwrap().world_mut();
+    for (actor, level) in waiting {
+        let driver = world.get::<Driver>(actor).unwrap();
+        assert_eq!(driver.patience_level, level);
+        let expected =
+            level.initial_patience() - level.depletion_rate() * factor / (60. * HZ as f32);
+        assert!(
+            (driver.patience - expected).abs() < 1e-5,
+            "{level:?} expected {expected}, got {}",
+            driver.patience
+        );
+        world
+            .resource_mut::<StationSite>()
+            .queue
+            .leave_all_queues(actor);
+        world.despawn(actor);
+    }
+}
+
+#[test]
+fn weather_scales_each_drivers_wait_without_changing_their_personal_rate() {
+    let mut host = quiet();
+    let amenities = host.campaign.sites.owned_sites[&SiteId(1)]
+        .service_strategy
+        .patience_multiplier();
+    for (weather, cost) in [
+        (WeatherType::Rainy, 0.9),
+        (WeatherType::Heatwave, 1.5),
+        (WeatherType::Cold, 1.2),
+        (WeatherType::Overcast, 1.),
+    ] {
+        host.network
+            .sites
+            .get_mut(&1)
+            .unwrap()
+            .world_mut()
+            .resource_mut::<StationSite>()
+            .weather
+            .current_weather = weather;
+        check_waiting_drivers(&mut host, 1, amenities * cost);
+    }
+}
+
+#[test]
+fn a_heatwave_derates_a_live_charge_without_changing_the_operator_setting() {
+    let mut host = Company::new(vec![Config::accelerated(
+        1,
+        kwt_server::Layout::FirstStreet,
+    )])
+    .unwrap();
+    for _ in 0..60 * HZ {
+        host.step();
+    }
+    let clear = frame(&mut host);
+    let site = &clear.sites[0];
+    assert!(site.grid.vehicle_kw > 0.);
+    let station = host.network.sites.get_mut(&1).unwrap();
+    {
+        let mut state = station.world_mut().resource_mut::<StationSite>();
+        state.weather.current_weather = WeatherType::Heatwave;
+        state.weather.temperature_f = 100.;
+    }
+    host.step();
+    let hot = frame(&mut host);
+    assert_eq!(hot.sites[0].property.strategy.target_power_density, 1.);
+    assert!((hot.sites[0].grid.vehicle_kw - 0.85 * site.grid.vehicle_kw).abs() < 1e-4);
+    assert!(hot.sites[0].energy.residual_kwh().abs() < 1e-6);
+}
+
+#[test]
+fn connected_build_catalog_charges_once_restores_and_resells_on_supported_lots() {
+    let layouts = kwt_server::Layout::ALL;
+    let mut host = Company::new(
+        layouts
+            .iter()
+            .enumerate()
+            .map(|(i, &layout)| station(i as u32 + 1, layout))
+            .collect(),
+    )
+    .unwrap();
+    host.step();
+    let opening = host.checkpoint().unwrap();
+    let mut absent = Vec::new();
+    for &tool in BuildTool::all_placeables() {
+        if !tool.available_in_connected_play() {
+            continue;
+        }
+        let mut host = Company::restore(&opening).unwrap();
+        let place = host.network.sites.iter().find_map(|(&id, station)| {
+            let grid = &station.site().grid;
+            let tile = grid
+                .iter_tiles()
+                .map(|(pos, _)| pos)
+                .filter(|&(x, y)| {
+                    transaction::validate_placement(&tool, grid, &host.campaign.game, x, y)
+                })
+                .min()?;
+            let cost = if tool == BuildTool::PhotovoltaicCanopy {
+                let span = grid
+                    .preview_photovoltaic_canopy_at(tile.0, tile.1)
+                    .unwrap()
+                    .span_chargers;
+                BuildTool::canopy_cost_for_span(span)
+            } else {
+                tool.cost()
+            };
+            Some((id, tile, i64::from(cost) * 100))
+        });
+        let Some((id, tile, price)) = place else {
+            absent.push(tool);
+            continue;
+        };
+        let station = &host.network.sites[&id];
+        let original = station.site().clone();
+        let strategy = host.campaign.sites.owned_sites[&SiteId(id)]
+            .service_strategy
+            .clone();
+        let build = |tool| Action::Build {
+            tool,
+            tile,
+            kit: Kit::default(),
+        };
+        let buy = GameCommand::bind(
+            host.network.id().clone(),
+            id,
+            station.site().installation,
+            &station.observations().outlets,
+            build(tool),
+        )
+        .unwrap();
+        let before = host.network.accounts.cash_cents;
+        host.play(&buy)
+            .unwrap_or_else(|reason| panic!("{tool:?} at {tile:?}: {reason}"));
+        let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+        let installed = &host.network.sites[&id].site().grid;
+        assert_eq!(
+            installed.sale_target(tile.0, tile.1).map(|s| s.equipment),
+            tool.equipment(),
+            "{tool:?}"
+        );
+        assert_eq!(host.execute_game(&buy).status, CommandStatus::Rejected);
+        assert_eq!(host.network.accounts.cash_cents, before - price, "{tool:?}");
+        let amenity = match tool {
+            BuildTool::AmenityWifiRestrooms => Some((5., 0.85)),
+            BuildTool::AmenityDriverRestLounge => Some((10., 0.60)),
+            BuildTool::AmenityLoungeSnacks => Some((15., 0.70)),
+            BuildTool::AmenityRestaurant => Some((35., 0.50)),
+            _ => None,
+        };
+        if let Some((hourly, factor)) = amenity {
+            let previous = host.campaign.sites.owned_sites[&SiteId(id)].pending_amenity;
+            check_waiting_drivers(&mut host, id, strategy.patience_multiplier() * factor);
+            let lot = &host.campaign.sites.owned_sites[&SiteId(id)];
+            let total = strategy.amenity_cost_per_hour() + hourly;
+            assert_eq!(lot.service_strategy.amenity_cost_per_hour(), total);
+            assert!((lot.pending_amenity - previous - total / (HZ as f32 * 3600.)).abs() < 1e-6);
+        } else {
+            host.step();
+        }
+        let installed = host.network.sites[&id].site();
+        match tool {
+            BuildTool::RfBooster => {
+                assert_eq!(
+                    installed.radio.booster_count(),
+                    original.radio.booster_count() + 1
+                );
+                assert_eq!(
+                    installed.radio.coverage(),
+                    original.radio.preview_booster(tile)
+                );
+            }
+            BuildTool::BatteryStorage => {
+                assert_eq!(
+                    installed.battery.capacity_kwh,
+                    original.battery.capacity_kwh + 200.
+                );
+                assert_eq!(
+                    installed.battery.max_charge_kw,
+                    original.battery.max_charge_kw + 100.
+                );
+                assert_eq!(
+                    installed.battery.max_discharge_kw,
+                    original.battery.max_discharge_kw + 100.
+                );
+            }
+            BuildTool::SolarCanopy => {
+                assert_eq!(
+                    installed.solar.installed_kw_peak,
+                    original.solar.installed_kw_peak + 25.
+                );
+            }
+            BuildTool::PhotovoltaicCanopy => {
+                let extra = installed.grid.protected_charger_count()
+                    - original.grid.protected_charger_count();
+                assert!(extra > 0);
+                assert_eq!(
+                    installed.solar.installed_kw_peak,
+                    original.solar.installed_kw_peak + extra as f32 * 6.
+                );
+                let station = &host.network.sites[&id];
+                for (i, &(x, y)) in installed.pads.iter().enumerate() {
+                    let charger = station
+                        .world()
+                        .get::<Charger>(station.entity(i).unwrap())
+                        .unwrap();
+                    let covered = installed.grid.is_charger_or_bay_protected_by_canopy(x, y);
+                    assert_eq!(
+                        kwt_engine::faults::charger_canopy_fault_multiplier(
+                            charger,
+                            &installed.grid
+                        ),
+                        if covered { 0.85 } else { 1. }
+                    );
+                }
+            }
+            _ => {}
+        }
+        play(&mut host, id, build(BuildTool::Sell));
+        let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+        if amenity.is_some() {
+            check_waiting_drivers(&mut host, id, strategy.patience_multiplier());
+            assert_eq!(
+                host.campaign.sites.owned_sites[&SiteId(id)]
+                    .service_strategy
+                    .amenity_cost_per_hour(),
+                strategy.amenity_cost_per_hour()
+            );
+        } else {
+            host.step();
+        }
+        let sold = host.network.sites[&id].site();
+        assert_eq!(
+            sold.grid.protected_charger_count(),
+            original.grid.protected_charger_count()
+        );
+        assert_eq!(
+            sold.solar.installed_kw_peak,
+            original.solar.installed_kw_peak
+        );
+        assert_eq!(sold.battery.capacity_kwh, original.battery.capacity_kwh);
+        assert_eq!(sold.radio.booster_count(), original.radio.booster_count());
+        assert_eq!(
+            host.network.accounts.cash_cents,
+            before - price / 2,
+            "{tool:?}"
+        );
+        assert_ne!(
+            host.network.sites[&id]
+                .site()
+                .grid
+                .sale_target(tile.0, tile.1)
+                .map(|s| s.equipment),
+            tool.equipment()
+        );
+    }
+    assert!(
+        absent.is_empty(),
+        "no legal placement on any connected lot for {absent:?}"
+    );
+}
+
+#[test]
+fn player_and_utility_import_limits_clear_and_expire_independently_after_restore() {
+    let mut host = Company::new(vec![
+        Config::accelerated(1, kwt_server::Layout::Edison),
+        station(2, kwt_server::Layout::FirstStreet),
+    ])
+    .unwrap();
+    for _ in 0..60 * HZ {
+        host.step();
+    }
+    let start = frame(&mut host).tick;
+    let utility = |host: &mut Company, kw, until| {
+        host.apply(&Command::Operate {
+            network_id: host.network.id().clone(),
+            operation: Operation::Import {
+                location: SiteId(1),
+                kw,
+                until,
+            },
+        })
+        .unwrap();
+    };
+    let player = |host: &mut Company, kw, until| {
+        play(
+            host,
+            1,
+            Action::Operate {
+                input: Input::Import { kw, until },
+            },
+        );
+    };
+    play(
+        &mut host,
+        1,
+        Action::Operate {
+            input: Input::Limit {
+                outlet: 0,
+                kw: Some(20.),
+                until: None,
+            },
+        },
+    );
+    let check = |host: &mut Company, utility, player, expected| {
+        host.step();
+        let snapshot = frame(host);
+        let site = &snapshot.sites[0];
+        assert_eq!(site.import_limits.utility.map(|c| c.kw), utility);
+        assert_eq!(site.import_limits.operator.map(|c| c.kw), player);
+        assert_eq!(site.import_limit_kw, Some(expected));
+        assert!((site.grid.current_kw - expected).abs() < 0.01);
+        assert_eq!(site.outlets[0].constraints["operator"].kw, 20.);
+        assert_eq!(site.property.strategy.target_power_density, 1.);
+        assert_eq!(snapshot.sites[1].import_limit_kw, None);
+    };
+    utility(&mut host, Some(45.), Some(start + 4));
+    player(&mut host, Some(50.), Some(start + 6));
+    check(&mut host, Some(45.), Some(50.), 45.);
+    player(&mut host, None, None);
+    check(&mut host, Some(45.), None, 45.);
+    player(&mut host, Some(40.), Some(start + 3));
+    let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    check(&mut host, Some(45.), Some(40.), 40.);
+    check(&mut host, Some(45.), None, 45.);
+    player(&mut host, Some(50.), Some(start + 7));
+    check(&mut host, None, Some(50.), 50.);
+    utility(&mut host, Some(0.), None);
+    check(&mut host, Some(0.), Some(50.), 0.);
+    utility(&mut host, None, None);
+    check(&mut host, None, Some(50.), 50.);
+    host.step();
+    let snapshot = frame(&mut host);
+    let site = &snapshot.sites[0];
+    assert_eq!(site.import_limit_kw, None);
+    assert!(site.grid.current_kw > 100.);
+    assert_eq!(site.outlets[0].kw, 20.);
+    let late = GameCommand::bind(
+        snapshot.network_id,
+        1,
+        site.installation,
+        &site.outlets,
+        Action::Operate {
+            input: Input::Import {
+                kw: Some(0.),
+                until: Some(site.tick),
+            },
+        },
+    )
+    .unwrap();
+    assert_eq!(host.play(&late), Err("invalid import constraint"));
+    assert_eq!(frame(&mut host).sites[0].import_limit_kw, None);
+}
+
+#[test]
+fn ground_solar_and_canopies_use_each_engine_weather_condition_and_have_no_night_output() {
+    let mut host = Company::new(vec![
+        Config {
+            utc_offset_seconds: Some(12 * 3600),
+            ..station(1, kwt_server::Layout::FirstStreet)
+        },
+        station(2, kwt_server::Layout::FirstStreet),
+        Config {
+            utc_offset_seconds: Some(12 * 3600),
+            ..station(3, kwt_server::Layout::Express)
+        },
+        station(4, kwt_server::Layout::Express),
+    ])
+    .unwrap();
+    host.step();
+    for id in 1..=4 {
+        let (tool, tile) = if id <= 2 {
+            (BuildTool::SolarCanopy, (0, 0))
+        } else {
+            (
+                BuildTool::PhotovoltaicCanopy,
+                host.network.sites[&id].site().pads[0],
+            )
+        };
+        play(
+            &mut host,
+            id,
+            Action::Build {
+                tool,
+                tile,
+                kit: Kit::default(),
+            },
+        );
+    }
+    for (weather, ground_kw, canopy_kw) in [
+        (WeatherType::Sunny, 25., 6.),
+        (WeatherType::Overcast, 15., 3.6),
+        (WeatherType::Rainy, 7.5, 1.8),
+        (WeatherType::Cold, 22.5, 5.4),
+        (WeatherType::Heatwave, 30., 7.2),
+    ] {
+        for station in host.network.sites.values_mut() {
+            station
+                .world_mut()
+                .resource_mut::<StationSite>()
+                .weather
+                .current_weather = weather;
+        }
+        host.step();
+        let view = frame(&mut host);
+        for site in &view.sites {
+            assert_eq!(site.weather.current_weather, weather);
+            let expected = match site.id {
+                1 => ground_kw,
+                3 => canopy_kw,
+                _ => 0.,
+            };
+            assert!((site.property.solar.current_generation_kw - expected).abs() < 1e-4);
+            assert!(site.energy.residual_kwh().abs() < 1e-6);
+        }
+    }
+}
+
+#[test]
+fn a_forecast_change_updates_solar_on_the_same_tick_across_restore() {
+    let mut host = Company::new(vec![Config {
+        start: 16 * 3600 - 2,
+        utc_start: 16 * 3600 - 2,
+        ..station(1, kwt_server::Layout::FirstStreet)
+    }])
+    .unwrap();
+    host.step();
+    play(
+        &mut host,
+        1,
+        Action::Build {
+            tool: BuildTool::SolarCanopy,
+            tile: (0, 0),
+            kit: Kit::default(),
+        },
+    );
+    for _ in 1..HZ {
+        host.step();
+    }
+    // Move a copy back one hour at the last whole second before the
+    // forecast changes. Only the solar clock should move with it.
+    let mut shifted = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    shifted.set_utc_offset(1, -3600).unwrap();
+    for _ in 1..HZ {
+        host.step();
+        shifted.step();
+    }
+    let before = frame(&mut host);
+    assert_eq!(before.sites[0].weather.current_weather, WeatherType::Sunny);
+    assert_eq!(before.sites[0].weather.forecast[0], WeatherType::Overcast);
+    assert!(before.sites[0].property.solar.current_generation_kw > 6.24);
+    let mut resumed = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    let mut shifted = Company::restore(&shifted.checkpoint().unwrap()).unwrap();
+    shifted.step();
+    let earlier = &frame(&mut shifted).sites[0];
+    assert_eq!(earlier.local_seconds, 15. * 3600.);
+    assert!((earlier.property.solar.current_generation_kw - 7.5).abs() < 1e-4);
+    for company in [&mut host, &mut resumed] {
+        company.step();
+        let next = frame(company);
+        let site = &next.sites[0];
+        assert_eq!(site.local_seconds, 16. * 3600.);
+        assert_eq!(site.weather, earlier.weather);
+        assert_eq!(
+            site.weather.current_weather,
+            before.sites[0].weather.forecast[0]
+        );
+        assert!((site.property.solar.current_generation_kw - 3.75).abs() < 1e-4);
+        assert!(site.energy.residual_kwh().abs() < 1e-6);
+    }
+    assert_eq!(host.snapshot_for(|_| true), resumed.snapshot_for(|_| true));
+}
+
+#[test]
+fn purchased_solar_and_storage_follow_the_export_setting_through_refit_and_restore() {
+    let mut host = Company::new(vec![Config {
+        start: 12 * 3600,
+        utc_start: 12 * 3600,
+        ..station(1, kwt_server::Layout::FirstStreet)
+    }])
+    .unwrap();
+    host.step();
+    let install = |host: &mut Company, tool| {
+        let grid = &host.network.sites[&1].site().grid;
+        let tile = grid
+            .iter_tiles()
+            .map(|(p, _)| p)
+            .filter(|&(x, y)| {
+                transaction::validate_placement(&tool, grid, &host.campaign.game, x, y)
+            })
+            .min()
+            .unwrap_or_else(|| panic!("no legal placement for {tool:?}"));
+        play(
+            host,
+            1,
+            Action::Build {
+                tool,
+                tile,
+                kit: Kit::default(),
+            },
+        );
+    };
+    let advance = |host: &mut Company| {
+        for _ in 0..HZ {
+            host.step();
+        }
+    };
+    let export = |host: &mut Company| {
+        play(
+            host,
+            1,
+            Action::Strategy {
+                control: StrategyControl::SolarExportPolicy,
+                decrease: false,
+            },
+        )
+    };
+    install(&mut host, BuildTool::SolarCanopy);
+    advance(&mut host);
+    let site = host.network.sites[&1].site();
+    assert!(site.solar.current_generation_kw > 0.);
+    assert!(site.meter.energy.curtailed > 0.);
+    assert_eq!(site.meter.energy.solar_export, 0.);
+    install(&mut host, BuildTool::BatteryStorage);
+    play(
+        &mut host,
+        1,
+        Action::Upgrade {
+            id: UpgradeId::AdvancedPowerManagement,
+        },
+    );
+    export(&mut host);
+    advance(&mut host);
+    let site = host.network.sites[&1].site();
+    assert_eq!(site.solar_policy, SolarExportPolicy::ExcessOnly);
+    let charge = site.battery.stored_kwh();
+    assert!(charge > 0.);
+    assert_eq!(site.meter.energy.solar_export, 0.);
+    let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    install(&mut host, BuildTool::RfBooster);
+    export(&mut host);
+    advance(&mut host);
+    let site = host.network.sites[&1].site();
+    assert_eq!(site.solar_policy, SolarExportPolicy::MaxExport);
+    assert!((site.battery.stored_kwh() - charge).abs() < 1e-6);
+    assert!(site.meter.energy.solar_export > 0.);
+    assert!(site.meter.total_export_revenue > 0.);
+    assert!(site.meter.energy.residual_kwh().abs() < 1e-6);
+    let revenue = site.meter.total_export_revenue;
+    let exported = site.meter.energy.solar_export;
+    let resumed = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    let meter = &resumed.network.sites[&1].site().meter;
+    assert_eq!(meter.total_export_revenue, revenue);
+    assert_eq!(meter.energy.solar_export, exported);
+}
+
+#[test]
+fn connected_security_purchases_cannot_spend_money_or_change_an_installation() {
+    let mut host = quiet();
+    let before = host.checkpoint().unwrap();
+    let station = &host.network.sites[&2];
+    let charger = station.observations().outlets[0].charger_id;
+    let installation = station.site().installation;
+    let tile = station
+        .site()
+        .grid
+        .iter_tiles()
+        .map(|(tile, _)| tile)
+        .find(|&(x, y)| {
+            station
+                .site()
+                .grid
+                .can_place_footprint(x, y, StructureSize::TwoByTwo)
+                .is_ok()
+        })
+        .unwrap();
+    for action in [
+        Action::Upgrade {
+            id: UpgradeId::CyberFirewall,
+        },
+        Action::Upgrade {
+            id: UpgradeId::AgenticSoc,
+        },
+        Action::Build {
+            tool: BuildTool::SecuritySystem,
+            tile,
+            kit: Kit::default(),
+        },
+        Action::CableProtection {
+            outlet: 0,
+            enabled: true,
+        },
+        Action::CableProtection {
+            outlet: 0,
+            enabled: false,
+        },
+    ] {
+        // A client can submit JSON directly, bypassing the drawer and the inspector.
+        let command = GameCommand {
+            network_id: host.network.id().clone(),
+            site: 2,
+            installation,
+            charger_id: matches!(action, Action::CableProtection { .. }).then_some(charger),
+            action,
+        };
+        let result = host
+            .execute_json(&serde_json::to_string(&command).unwrap())
+            .unwrap();
+        assert_eq!(result.status, CommandStatus::Rejected);
+        assert!(result.reason.unwrap().contains("solo"));
+        assert_eq!(host.checkpoint().unwrap(), before);
+    }
+    play(
+        &mut host,
+        1,
+        Action::Upgrade {
+            id: UpgradeId::DynamicPricing,
+        },
+    );
+    assert!(
+        host.campaign
+            .sites
+            .get_site(SiteId(1))
+            .unwrap()
+            .site_upgrades
+            .has_dynamic_pricing
+    );
+}
+
+#[test]
+fn stuck_visit_has_one_responder_and_a_free_release_survives_restore() {
+    let mut host = Company::new(vec![Config {
+        arrivals_until: 1,
+        ..Config::accelerated(1, kwt_server::Layout::Express)
+    }])
+    .unwrap();
+    for _ in 0..24 * HZ {
+        host.step();
+    }
+    host.apply(&Command::Site {
+        site: 1,
+        input: Input::Jam { outlet: 0 },
+    })
+    .unwrap();
+    for _ in 0..20 * HZ {
+        host.step();
+    }
+    let station = &host.network.sites[&1];
+    assert!(
+        station
+            .observations()
+            .active
+            .values()
+            .any(|v| v.stage == "stuck")
+    );
+    let incident = station.incident(0).unwrap();
+    let bind = |action| {
+        GameCommand::bind(
+            host.network.id().clone(),
+            1,
+            station.site().installation,
+            &station.observations().outlets,
+            action,
+        )
+        .unwrap()
+    };
+    let release = bind(Action::Hero {
+        order: Order::Repair {
+            outlet: 0,
+            incident,
+            price: 0.,
+        },
+    });
+    let dispatch = bind(Action::Dispatch {
+        outlet: 0,
+        incident,
+    });
+    let guard = bind(Action::Hero {
+        order: Order::Guard { outlet: 0 },
+    });
+    let recall = bind(Action::Hero {
+        order: Order::Recall,
+    });
+    let mut paid = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    assert_eq!(paid.execute_game(&guard).status, CommandStatus::Rejected);
+    assert_eq!(paid.execute_game(&dispatch).status, CommandStatus::Pending);
+    assert_eq!(paid.execute_game(&release).status, CommandStatus::Rejected);
+    assert_eq!(paid.execute_game(&guard).status, CommandStatus::Rejected);
+    assert_eq!(paid.execute_game(&dispatch).status, CommandStatus::Rejected);
+    assert_eq!(paid.network.calendar.orders.len(), 1);
+
+    let cart = host.campaign.sites.owned_sites[&SiteId(1)].parts_cart;
+    host.play(&release).unwrap();
+    assert!(host.campaign.heroes[&1].moving());
+    assert_eq!(host.execute_game(&dispatch).status, CommandStatus::Rejected);
+    let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    for _ in 0..60 * HZ {
+        host.step();
+        if host.campaign.heroes[&1].assignment.releasing_connector() {
+            break;
+        }
+    }
+    assert!(host.campaign.heroes[&1].assignment.releasing_connector());
+    assert_eq!(host.campaign.heroes[&1].assignment.cost, 0.);
+    let stop = GameCommand {
+        charger_id: None,
+        action: Action::Hero { order: Order::Stop },
+        ..release.clone()
+    };
+    assert_eq!(host.execute_game(&stop).status, CommandStatus::Rejected);
+    assert!(host.campaign.heroes[&1].assignment.releasing_connector());
+    assert_eq!(host.execute_game(&dispatch).status, CommandStatus::Rejected);
+    // Only an explicit recall may abandon a job in progress.
+    let mut recalled = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    recalled.play(&recall).unwrap();
+    assert!(
+        !recalled.campaign.heroes[&1]
+            .assignment
+            .releasing_connector()
+    );
+    assert_eq!(
+        recalled.execute_game(&dispatch).status,
+        CommandStatus::Pending
+    );
+    let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    for _ in 0..500 * HZ {
+        host.step();
+        if host.network.sites[&1].observations().exits == 1 {
+            break;
+        }
+    }
+    assert_eq!(host.network.sites[&1].observations().exits, 1);
+    assert_eq!(host.network.sites[&1].incident(0), None);
+    assert!(!host.network.sites[&1].observations().outlets[0].jammed);
+    assert!(host.network.calendar.orders.is_empty());
+    assert_eq!(host.campaign.sites.owned_sites[&SiteId(1)].parts_cart, cart);
+    assert_eq!(host.execute_game(&release).status, CommandStatus::Rejected);
+    assert_eq!(host.execute_game(&dispatch).status, CommandStatus::Rejected);
+}
+
+#[test]
+fn interrupted_steering_expires_on_the_fourth_tick_even_across_restore() {
+    use crate::helpers::footpaths::WALK_SPEED;
+
+    for (run, speed) in [(false, WALK_SPEED), (true, 3.2)] {
+        let mut host = quiet();
+        let start = host.campaign.heroes[&1].position;
+        let stride = Action::Hero {
+            order: Order::Stride {
+                direction: bevy::math::vec2(8., 0.),
+                run,
+            },
+        };
+        // Vary the observation cadence while holding a direction, then
+        // lose input after two ticks of the final stride.
+        for ticks in [1, 3, 2] {
+            play(&mut host, 1, stride.clone());
+            for _ in 0..ticks {
+                host.step();
+            }
+            assert!(host.campaign.heroes[&1].moving());
+            assert_eq!(host.campaign.heroes[&1].running, run);
+        }
+        let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+        host.step();
+        assert!(host.campaign.heroes[&1].moving());
+        host.step();
+        let hero = &host.campaign.heroes[&1];
+        let stopped = hero.position;
+        assert!((stopped.distance(start) - 8. * speed / HZ as f32).abs() < 0.001);
+        assert!(!hero.moving());
+        assert!(!hero.running);
+        for _ in 0..HZ {
+            host.step();
+        }
+        assert_eq!(host.campaign.heroes[&1].position, stopped);
+    }
+}
+
 #[test]
 fn heroes_travel_and_complete_an_authorized_repair_across_restore() {
     let mut host = quiet();
@@ -650,6 +1457,7 @@ fn utc_midnight_attributes_one_open_charge_across_site_clocks_and_restore() {
     assert_eq!(ledger.current_date.to_string(), "2027-12-31");
     assert_eq!(ledger.date_label(ledger.journal[0].date), "12/31");
     let mut resumed = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    let opening_cash = host.network.accounts.cash_cents;
     host.step();
     resumed.step();
     assert_eq!(host.network.clock().utc_day, 2);
@@ -666,6 +1474,13 @@ fn utc_midnight_attributes_one_open_charge_across_site_clocks_and_restore() {
         "{energy:?}"
     );
     assert!((energy.seconds - 56.).abs() < 1e-4);
+    let credit = (energy.vehicle * 15.).round() as i64;
+    assert!(credit > 0);
+    assert_eq!(record.financials.carbon_credits, credit as f32 / 100.);
+    for run in [&host, &resumed] {
+        assert_eq!(run.network.accounts.cash_cents, opening_cash + credit);
+        assert_eq!(accounts::balance(&run.campaign.game), opening_cash + credit);
+    }
     assert_eq!(
         energy,
         resumed.campaign.game.daily_history.records[0].energy
@@ -692,6 +1507,134 @@ fn utc_midnight_attributes_one_open_charge_across_site_clocks_and_restore() {
         "{settled:?}"
     );
     assert_eq!(resumed.campaign.game.sessions_completed, 1);
+    let game = &resumed.campaign.game;
+    assert_eq!(
+        game.daily_history.records[0].financials.carbon_credits,
+        credit as f32 / 100.
+    );
+    assert_eq!(
+        game.ledger
+            .daily_totals(game.ledger.current_date)
+            .carbon_credits,
+        0.
+    );
+}
+
+#[test]
+fn connected_upgrades_recheck_prerequisites_and_post_once_across_restore() {
+    let mut host = quiet();
+    let mut balance = host.network.accounts.cash_cents;
+    let network_id = host.network.id().clone();
+    let buy = |id| GameCommand {
+        network_id: network_id.clone(),
+        site: 1,
+        installation: 0,
+        charger_id: None,
+        action: Action::Upgrade { id },
+    };
+    let locked = buy(UpgradeId::OemOptimize);
+    assert_eq!(host.execute_game(&locked).status, CommandStatus::Rejected);
+    assert_eq!(host.network.accounts.cash_cents, balance);
+    for offer in SiteUpgrades::upgrade_info() {
+        let id = offer.id;
+        if !id.available_in_connected_play() {
+            continue;
+        }
+        play(&mut host, 1, Action::Upgrade { id });
+        balance -= (offer.cost * 100.) as i64;
+        host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+        let view = frame(&mut host);
+        let owned = |up: &SiteUpgrades| {
+            if id == UpgradeId::DemandBoost {
+                up.is_demand_boost_active()
+            } else {
+                up.is_purchased(id)
+            }
+        };
+        assert!(owned(&view.sites[0].property.upgrades), "{id:?}");
+        assert!(!owned(&view.sites[1].property.upgrades), "{id:?}");
+        assert_eq!(host.network.accounts.cash_cents, balance, "{id:?}");
+        let duplicate = buy(id);
+        assert_eq!(
+            host.execute_game(&duplicate).status,
+            CommandStatus::Rejected,
+            "{id:?}"
+        );
+        assert_eq!(host.network.accounts.cash_cents, balance);
+    }
+}
+
+#[test]
+fn rain_marketing_and_blitz_change_arrivals_and_blitz_expires_on_the_correct_tick() {
+    use kwt_server::{Layout, TrafficProfile, TrafficSettings};
+    let config = Config {
+        traffic_profile: TrafficProfile::Custom(TrafficSettings {
+            arrivals_per_day: Some(21600.),
+            hourly_weights: [1.; 24],
+            ..Default::default()
+        }),
+        random_faults: false,
+        ..Config::new(1, Layout::Express)
+    };
+    let mut base = Company::new(vec![config]).unwrap();
+    base.step();
+    // The same station and seed produce the same potential customers. Only
+    // the weather or the campaign changes which of them decide to visit.
+    let opening = base.checkpoint().unwrap();
+    let mut rain = Company::restore(&opening).unwrap();
+    rain.network
+        .sites
+        .get_mut(&1)
+        .unwrap()
+        .world_mut()
+        .resource_mut::<StationSite>()
+        .weather
+        .current_weather = WeatherType::Rainy;
+    let mut ads = Company::restore(&opening).unwrap();
+    play(
+        &mut ads,
+        1,
+        Action::Upgrade {
+            id: UpgradeId::Marketing,
+        },
+    );
+    let mut blitz = Company::restore(&ads.checkpoint().unwrap()).unwrap();
+    let boost = || Action::Upgrade {
+        id: UpgradeId::DemandBoost,
+    };
+    play(&mut blitz, 1, boost());
+    let mut blitz = Company::restore(&blitz.checkpoint().unwrap()).unwrap();
+    let elapsed = 120 * HZ;
+    for _ in 0..elapsed {
+        for host in [&mut base, &mut rain, &mut ads, &mut blitz] {
+            host.step();
+        }
+    }
+    let visits = |host: &Company| host.network.sites[&1].observations().arrivals;
+    assert!(visits(&rain) < visits(&base));
+    assert!(visits(&ads) > visits(&base));
+    assert!(visits(&blitz) > visits(&ads));
+    // Exercise the actual countdown without simulating four hours of vehicles.
+    let upgrades = &mut blitz
+        .campaign
+        .sites
+        .get_site_mut(SiteId(1))
+        .unwrap()
+        .site_upgrades;
+    for _ in elapsed..4 * 3600 * HZ - 1 {
+        tick_demand_boost(upgrades);
+    }
+    assert_eq!(upgrades.demand_boost_remaining_secs, 1. / HZ as f32);
+    let mut blitz = Company::restore(&blitz.checkpoint().unwrap()).unwrap();
+    blitz.step();
+    let upgrades = &blitz.campaign.sites.owned_sites[&SiteId(1)].site_upgrades;
+    assert_eq!(upgrades.demand_multiplier(), 1.1);
+    play(&mut blitz, 1, boost());
+    blitz.step();
+    assert_eq!(
+        blitz.network.sites[&1].site().policy.traffic_multiplier,
+        2.2
+    );
 }
 
 #[test]
@@ -873,11 +1816,25 @@ fn company_rejects_foreign_versions_and_skewed_reporting() {
     let mut host = quiet();
     let (mut network, extra) = Network::restore_with(&host.checkpoint().unwrap()).unwrap();
     let mut data = extra.unwrap();
-    let mut future = data.clone();
-    future["version"] = json!(Company::CHECKPOINT_VERSION + 1);
-    let saved = network.checkpoint_with(Some(future)).unwrap();
-    let error = Company::restore(&saved).err().expect("future format");
-    assert!(error.contains(&format!("expected {}", Company::CHECKPOINT_VERSION)));
+    for version in [
+        Company::CHECKPOINT_VERSION - 1,
+        Company::CHECKPOINT_VERSION + 1,
+    ] {
+        let mut foreign = data.clone();
+        foreign["version"] = json!(version);
+        let saved = network.checkpoint_with(Some(foreign)).unwrap();
+        let error = Company::restore(&saved).err().expect("foreign format");
+        assert!(error.contains(&format!("expected {}", Company::CHECKPOINT_VERSION)));
+    }
+    let mut missing = data.clone();
+    assert!(
+        missing
+            .as_object_mut()
+            .unwrap()
+            .remove("fire_responses")
+            .is_some()
+    );
+    assert!(Company::restore(&network.checkpoint_with(Some(missing)).unwrap()).is_err());
     let mut skewed = data.clone();
     skewed["day"] = json!(9);
     assert!(Company::restore(&network.checkpoint_with(Some(skewed)).unwrap()).is_err());
@@ -1105,6 +2062,94 @@ fn ads_require_delivered_power_and_post_once_per_sale_across_restore() {
 }
 
 #[test]
+fn a_transformer_fire_trips_only_its_site_and_requires_replacement_across_restore() {
+    let mut host = quiet();
+    let station = host.network.sites.get_mut(&1).unwrap();
+    let entity = station.site().grid.transformers[0].entity.unwrap();
+    let mut bank = station.world_mut().get_mut::<Transformer>(entity).unwrap();
+    let tile = bank.grid_pos;
+    // Enter the final second above the ignition threshold. The normal
+    // thermal system continues to update the temperature every interval.
+    bank.current_temp_c = 100.;
+    bank.overload_seconds = Transformer::FIRE_IGNITION_OVERLOAD_SECONDS - 0.99;
+    let before = host.network.accounts.cash_cents;
+    let reputation = host.campaign.game.reputation;
+    for _ in 0..HZ - 1 {
+        host.step();
+    }
+    assert_eq!(host.network.accounts.cash_cents, before);
+    let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    host.step();
+    let bill = before - 500_000;
+    let view = frame(&mut host);
+    assert!(view.sites[0].property.transformers[0].on_fire);
+    let notices = |view: &Snapshot| {
+        view.company.activity.iter()
+        .filter(|a| a.site == Some(1)
+            && matches!(&a.event, Fact::Overload { active: false, failed } if failed == &[tile]))
+        .count()
+    };
+    assert_eq!(notices(&view), 1);
+    let mut incomplete = host.snapshot_for(|_| true);
+    let fire = incomplete["company"]["activity"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .filter_map(|notice| notice.pointer_mut("/event/Overload"))
+        .find(|event| event["failed"] == json!([tile]))
+        .unwrap();
+    fire.as_object_mut().unwrap().remove("failed");
+    assert!(serde_json::from_value::<Snapshot>(incomplete).is_err());
+    let other: Snapshot = serde_json::from_value(host.snapshot_for(|id| id == 2)).unwrap();
+    assert_eq!(notices(&other), 0);
+    assert!(host.network.sites[&1].site().grid.transformer_outage());
+    assert!(!host.network.sites[&2].site().grid.transformer_outage());
+    assert_eq!(host.network.accounts.cash_cents, bill);
+    assert_eq!(host.campaign.game.reputation, reputation - 10);
+    let build = |tool| Action::Build {
+        tool,
+        tile,
+        kit: Kit::default(),
+    };
+    let sell = GameCommand {
+        network_id: host.network.id().clone(),
+        site: 1,
+        installation: 0,
+        charger_id: None,
+        action: build(BuildTool::Sell),
+    };
+    assert_eq!(host.execute_game(&sell).status, CommandStatus::Rejected);
+    for _ in 0..5 * HZ {
+        host.step();
+    }
+    let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    for _ in 0..5 * HZ - 1 {
+        host.step();
+    }
+    assert!(frame(&mut host).sites[0].property.transformers[0].on_fire);
+    host.step();
+    let view = frame(&mut host);
+    let damage = &view.sites[0].property.transformers[0];
+    assert!(damage.destroyed && !damage.on_fire);
+    assert_eq!(notices(&view), 1);
+    assert_eq!(host.campaign.game.reputation, reputation - 10);
+    assert_eq!(host.network.accounts.cash_cents, bill);
+    host.play(&sell).unwrap();
+    let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    assert_eq!(host.network.accounts.cash_cents, bill, "no scrap refund");
+    assert!(host.network.sites[&1].site().grid.transformer_outage());
+    play(&mut host, 1, build(BuildTool::Transformer500kVA));
+    assert!(!host.network.sites[&1].site().grid.transformer_outage());
+    assert_eq!(host.network.accounts.cash_cents, bill - 5_000_000);
+    assert_eq!(host.execute_game(&sell).status, CommandStatus::Rejected);
+    let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    host.step();
+    let view = frame(&mut host);
+    assert!(!view.sites[0].property.transformers[0].destroyed);
+    assert_eq!(host.network.accounts.cash_cents, bill - 5_000_000);
+}
+
+#[test]
 fn thermal_alerts_follow_real_banks_and_expire_on_cooling_across_restore() {
     let mut host = quiet();
     play(
@@ -1131,7 +2176,7 @@ fn thermal_alerts_follow_real_banks_and_expire_on_cooling_across_restore() {
             .activity
             .iter()
             .filter_map(|a| {
-                matches!(a.event, Fact::Overload { active: true }).then_some(a.sequence)
+                matches!(a.event, Fact::Overload { active: true, .. }).then_some(a.sequence)
             })
             .collect()
     }

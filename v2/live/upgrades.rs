@@ -71,11 +71,20 @@ struct Selection {
 /// station doesn't recreate an entire menu every time a customer pays.
 #[derive(PartialEq)]
 struct Page {
+    connected: bool,
     site: SiteId,
     restriction: Option<&'static str>,
     group: Option<Group>,
     focus: Option<UpgradeId>,
     status: [Status; ALL.len()],
+}
+
+impl Page {
+    fn offers(&self) -> impl Iterator<Item = (UpgradeId, Status)> {
+        ALL.into_iter()
+            .zip(self.status)
+            .filter(|(id, _)| !self.connected || id.available_in_connected_play())
+    }
 }
 
 pub(super) fn install(app: &mut App) {
@@ -177,6 +186,9 @@ fn choose(
                 focus.focus = None;
             }
             Control::Preview(id) => {
+                if mode.connected && !id.available_in_connected_play() {
+                    return;
+                }
                 focus.group = Some(Group::of(id));
                 nav.set_secondary(Tab::Upgrades);
                 mode.drawer = true;
@@ -239,10 +251,13 @@ fn menu(
             };
         }
         Page {
+            connected: mode.connected,
             site: site.id,
             restriction: ui::station_restriction(session.as_deref()),
             group: selection.group,
-            focus: selection.focus,
+            focus: selection
+                .focus
+                .filter(|id| !mode.connected || id.available_in_connected_play()),
             status: ALL.map(|id| Status::at(up, id, game.cash)),
         }
     });

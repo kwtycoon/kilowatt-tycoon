@@ -542,7 +542,7 @@ fn drive(
     mut pointer: ResMut<GamePointer>,
     mut sites: ResMut<MultiSiteManager>,
     nav: Query<&CardinalGrid>,
-    (mut game, mut clock, build, mut ambient, mut weather): (
+    (mut game, mut clock, build, mut ambient, mut environment): (
         ResMut<GameState>,
         ResMut<GameClock>,
         Res<BuildState>,
@@ -712,8 +712,8 @@ fn drive(
             keys.release(KeyCode::F8);
         }
         if t == 2 {
-            weather.current_weather = WeatherType::Sunny;
-            weather.temperature_f = 70.;
+            environment.weather.current_weather = WeatherType::Sunny;
+            environment.weather.temperature_f = 70.;
         }
         if let Some(lens) = test.neighborhood_lens(stop.kind, orbit.fit) {
             assert!(mode.photo.is_some());
@@ -765,8 +765,8 @@ fn drive(
             }
         } else if frame == test.opening_frame() + 2 {
             keys.press(KeyCode::F8);
-            weather.current_weather = WeatherType::Sunny;
-            weather.temperature_f = 70.;
+            environment.weather.current_weather = WeatherType::Sunny;
+            environment.weather.temperature_f = 70.;
         } else if frame == test.opening_frame() + 3 {
             keys.release(KeyCode::F8);
         }

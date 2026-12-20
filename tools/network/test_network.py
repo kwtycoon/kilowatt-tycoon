@@ -551,6 +551,30 @@ class Network(IsolatedAsyncioTestCase):
         self.assertIsNone(s.unit["limit"])
         self.assertIsNone(r.get("limit/DC-01"))
 
+    async def test_utility_does_not_clear_an_operator_only_import_limit(self):
+        r = await self.boot()
+        await r.step()
+        result = r.submit(
+            "operator",
+            "reduce-peak",
+            {
+                "type": "operate",
+                "network_id": r.state["network_id"],
+                "operation": {"kind": "operator_import", "location": 1, "kw": 25},
+            },
+        )
+        await r.step()
+        self.assertIsNone((await result)["reason"])
+        # No active utility event. Polling after a reconnect must leave the
+        # player's cap alone and avoid issuing spurious cancellations.
+        ven = openadr.Ven(r, "http://localhost", "pilot", "p")
+        ven.prepare(r)
+        self.assertFalse(r.pending)
+        site = r.state["sites"][0]
+        self.assertEqual(site["import_limit_kw"], 25)
+        self.assertIsNone(site["import_limits"]["utility"])
+        self.assertEqual(site["import_limits"]["operator"]["kw"], 25)
+
     async def test_utility_registration_report_and_cancellation(self):
         r = await self.boot()
         await r.replay(45 * HZ, [])

@@ -167,7 +167,7 @@ fn inspect(
     run: Res<Run>,
     mut study: ResMut<Study>,
     mut clock: ResMut<GameClock>,
-    mut weather: ResMut<EnvironmentState>,
+    mut environment: ResMut<EnvironmentState>,
     mut actions: Single<&mut Interaction, With<photo::PhotoButton>>,
     mode: Res<ViewMode>,
     mut orbit: Single<&mut Orbit>,
@@ -195,8 +195,8 @@ fn inspect(
                 fit: orbit.fit,
             };
             clock.game_time = hour * 3600.;
-            weather.current_weather = climate;
-            weather.temperature_f = 62.;
+            environment.weather.current_weather = climate;
+            environment.weather.temperature_f = 62.;
         } else if frame == 15 {
             assert!(mode.photo.is_some() && !hud.is_active);
             assert_eq!(

@@ -4,6 +4,8 @@ on:
   push:
     branches: ["**"]
   pull_request:
+  # A manual run builds one paired download and exercises the installed SDK.
+  workflow_dispatch:
 
 # Branches and pull requests have distinct refs. Each keeps its latest run.
 concurrency:
@@ -12,6 +14,7 @@ concurrency:
 
 jobs:
   validate-manifest:
+    if: github.event_name != 'workflow_dispatch'
     name: Validate Asset Manifest
     runs-on: ubuntu-latest
     steps:
@@ -26,6 +29,7 @@ jobs:
         run: python tools/validate_manifest.py
 
   check-kwwhat:
+    if: github.event_name != 'workflow_dispatch'
     name: Check browser analytics
     runs-on: ubuntu-latest
     steps:
@@ -38,6 +42,7 @@ jobs:
       - run: python tools/kwwhat/validate.py --smoke assets/analytics/kwwhat.sql
 
   check-asset-build:
+    if: github.event_name != 'workflow_dispatch'
     name: Check Asset Build is Valid
     runs-on: ubuntu-latest
     steps:
@@ -70,6 +75,7 @@ jobs:
 
 
   rust-checks:
+    if: github.event_name != 'workflow_dispatch'
     name: Rust Quality Checks
     runs-on: ubuntu-latest
     env:
@@ -132,7 +138,14 @@ jobs:
           done
 
       - name: Run game, engine and server tests with shared Northstar systems
-        run: cargo test --locked --workspace --all-features
+        run: |
+          set -o pipefail
+          log="$RUNNER_TEMP/workspace-tests.log"
+          if ! cargo test --locked --workspace --all-features 2>&1 | tee "$log"; then
+            grep -E '(^test .* \.\.\. FAILED$|^thread .* panicked at|^error:|^missing control mappings:)' "$log" |
+              sed -e 's/%/%25/g' -e 's/^/::error title=Rust workspace::/'
+            exit 1
+          fi
 
       - uses: actions/setup-python@v7
         with:
@@ -161,6 +174,7 @@ jobs:
 
 
   wasm-check:
+    if: github.event_name != 'workflow_dispatch'
     name: Wasm builds and network runtime
     runs-on: ubuntu-latest
     steps:
@@ -203,6 +217,7 @@ jobs:
 
 
   wasm-browser-tests:
+    if: github.event_name != 'workflow_dispatch'
     name: WASM Browser Tests
     runs-on: ubuntu-latest
     steps:
@@ -244,7 +259,9 @@ jobs:
       - uses: actions/checkout@v7
       - id: plan
         run: |
-          echo "matrix=$(python3 tools/network/check_game.py --matrix "$GITHUB_EVENT_NAME")" >> "$GITHUB_OUTPUT"
+          suite="$GITHUB_EVENT_NAME"
+          if [[ "$suite" == workflow_dispatch ]]; then suite=integration; fi
+          echo "matrix=$(python3 tools/network/check_game.py --matrix "$suite")" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v7
         with:
@@ -414,6 +431,38 @@ jobs:
           tar -xzf target/kwt-host.tar.gz -C target
           test "$(node -p "require('./target/kwt-host/package.json').gitHead")" = "$GITHUB_SHA"
           node tools/network/release.mjs pair target
+
+      # One verified download, independent of the native executable and test logs.
+      - name: Prepare the verified web integration bundle
+        if: matrix.browser == 'chromium' && matrix.group == 'hosts' && github.event_name != 'pull_request'
+        run: |
+          git diff --exit-code HEAD
+          node tools/network/release.mjs verify target
+          mkdir target/integration
+          cp target/kwt-{host.tar.gz,game-web.tar.gz,web-release.json} target/integration/
+          cp tools/network/integration.md target/integration/README.md
+          cd target/integration
+          printf '\nBuilt from [%s](%s/%s/commit/%s).\n' "$GITHUB_SHA" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" >> README.md
+          sha256sum kwt-host.tar.gz kwt-game-web.tar.gz kwt-web-release.json README.md > SHA256SUMS
+
+      - name: Attach the game and embeddable SDK
+        id: integration
+        if: matrix.browser == 'chromium' && matrix.group == 'hosts' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@v7
+        with:
+          name: kwt-web-integration-${{ github.sha }}-${{ github.run_attempt }}
+          path: target/integration/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 14
+
+      - name: Link the integration download
+        if: steps.integration.outcome == 'success'
+        env:
+          DOWNLOAD: ${{ steps.integration.outputs.artifact-url }}
+        run: |
+          printf '### [Download the game and host SDK](%s)\n\nCommit `%s` · Unzip and follow `README.md`.\n\n' "$DOWNLOAD" "$GITHUB_SHA" >> "$GITHUB_STEP_SUMMARY"
+          sed 's/^/    /' target/integration/SHA256SUMS >> "$GITHUB_STEP_SUMMARY"
 
       - name: Run production browser tests
         env:

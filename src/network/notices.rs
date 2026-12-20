@@ -139,7 +139,8 @@ fn station_notice(
                 true,
             ));
         }
-        LimitChanged { kw, .. } | ImportLimitChanged { kw, .. } => limit(*kw),
+        LimitChanged { kw, .. } => limit(*kw),
+        ImportLimitChanged { source, kw, .. } => format!("{source:?} grid import · {}", limit(*kw)),
         AvailabilityChanged { enabled, .. } => if *enabled {
             "Available"
         } else {
@@ -189,7 +190,7 @@ fn format_notice(
                 (
                     toast::grid_notice(
                         *event,
-                        WeatherType::Sunny,
+                        site.weather.current_weather,
                         SiteId(site.id),
                         live && p.upgrades.has_power_management(),
                     ),
@@ -206,7 +207,15 @@ fn format_notice(
                 )
             }
         }
-        Fact::Overload { active } => {
+        Fact::Overload { failed, .. } if !failed.is_empty() => {
+            let s = site?;
+            let live = item.installation == s.installation
+                && s.property.transformers.iter().any(|bank| {
+                    failed.contains(&bank.grid_pos) && (bank.on_fire || bank.destroyed)
+                });
+            (fire_toasts::fire_notice(failed.len()), live)
+        }
+        Fact::Overload { active, .. } => {
             let site = site?;
             let p = &site.property;
             if *active {

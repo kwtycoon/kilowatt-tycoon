@@ -176,9 +176,12 @@ impl Plugin for UiPlugin {
                 top_nav::handle_ledger_button_click,
                 sync_primary_nav_button_colors,
                 update_weather_display,
-                handle_temperature_tooltip,
-                show_tooltip_on_cold_site_switch,
-                update_tooltip_auto_hide,
+                (
+                    show_tooltip_on_cold_site_switch,
+                    handle_temperature_tooltip,
+                    update_tooltip_auto_hide,
+                )
+                    .chain(),
                 update_news_ticker,
                 // Radial menu systems - ordered to prevent click-through bugs:
                 // 1. Handle button clicks first (may set selected = None)

@@ -110,7 +110,7 @@ fn evaluate_emotion_for_state(
 
                 // Adjust thresholds based on weather
                 // In extreme weather, drivers are more sensitive to price
-                let (great_threshold, fair_threshold) = match environment.current_weather {
+                let (great_threshold, fair_threshold) = match environment.weather.current_weather {
                     crate::resources::WeatherType::Heatwave => (0.25, 0.35), // More price sensitive
                     crate::resources::WeatherType::Cold => (0.28, 0.40),
                     _ => (0.30, 0.45), // Normal thresholds

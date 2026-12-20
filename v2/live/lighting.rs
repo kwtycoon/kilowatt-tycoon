@@ -358,7 +358,7 @@ pub(super) fn update(
     sky: Single<&MeshMaterial3d<sky::Sky>>,
     mut skies: ResMut<Assets<sky::Sky>>,
     clock: Res<GameClock>,
-    weather: Res<EnvironmentState>,
+    environment: Res<EnvironmentState>,
     chargers: Query<(&Charger, &BelongsToSite)>,
     mut lights: Query<(&mut Transform, &mut SpotLight), With<WorkLight>>,
     mut masts: Query<(&AreaLight, &mut SpotLight), Without<WorkLight>>,
@@ -372,9 +372,13 @@ pub(super) fn update(
         let hour = clock.game_time / 3600.;
         let noon = (hour - 12.5).abs();
         let daylight = 1. - ramp(noon, 5., 7.);
-        let sun_factor = weather.current_weather.solar_multiplier().min(1.);
+        let sun_factor = environment
+            .weather
+            .current_weather
+            .solar_multiplier()
+            .min(1.);
         let cloud = 1. - sun_factor;
-        let freezing = 1. - ramp(weather.temperature_for_site(site.archetype), 20., 37.);
+        let freezing = 1. - ramp(environment.temperature_for_site(site.archetype), 20., 37.);
         let golden = ramp(noon, 1., 5.8) * sun_factor * (1. - 0.4 * freezing);
         let (orbit, env, lens, fog, camera) = &mut *camera;
         // Keep the subject sharp during focus moves. At station scale the
@@ -387,7 +391,7 @@ pub(super) fn update(
                 + 2.25 * (1. - ramp(orbit.distance, 1.8, 6.))
                 + 4. * ramp(orbit.distance, 16., 54.);
         }
-        let storm = if weather.current_weather == WeatherType::Rainy {
+        let storm = if environment.weather.current_weather == WeatherType::Rainy {
             1.
         } else {
             0.
