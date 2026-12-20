@@ -110,8 +110,7 @@ pub(super) fn marker_bounds(node: &Node, has_stem: bool) -> Option<Rect> {
 /// comments next, then let the power meters use the remaining room.
 #[allow(clippy::type_complexity)]
 fn clear_sightline(
-    mode: Res<super::ViewMode>,
-    orbit: Single<&super::Orbit>,
+    (mode, orbit): (Res<super::ViewMode>, Single<&super::Orbit>),
     selected: Res<kilowatt_tycoon::resources::SelectedChargerEntity>,
     drivers: Query<&kilowatt_tycoon::components::DriverEmotion>,
     markers: Res<super::effects::MarkerAreas>,

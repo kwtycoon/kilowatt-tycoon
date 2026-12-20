@@ -8,7 +8,7 @@ use bevy::{
     mesh::{Indices, PrimitiveTopology},
     prelude::*,
 };
-use kilowatt_tycoon::components::DriverMood;
+use kilowatt_tycoon::components::{Driver, DriverMood, VehicleType};
 use std::collections::{HashMap, VecDeque};
 
 const LIFETIME: f32 = 0.8;
@@ -19,10 +19,12 @@ struct Point {
     at: f32,
     middle: Vec3,
     across: Vec3,
+    reversing: bool,
 }
 
 struct Track {
     seen: bool,
+    vehicle: VehicleType,
     mood: DriverMood,
     color: Color,
     last: Vec3,
@@ -48,12 +50,15 @@ impl Trails {
         at: f32,
         body: Footprint,
         tail: Footprint,
-        mood: DriverMood,
+        driver: &Driver,
         color: Color,
     ) {
+        let mood = driver.mood;
+        let vehicle = driver.vehicle_type;
         let center = body.center;
         let track = self.tracks.entry(id).or_insert_with(|| Track {
             seen: true,
+            vehicle,
             mood,
             color,
             last: center,
@@ -63,9 +68,10 @@ impl Trails {
         track.points.retain(|point| at - point.at < LIFETIME);
         let delta = center - track.last;
         let distance = delta.length();
-        if track.mood != mood || distance > 3. {
+        if track.mood != mood || track.vehicle != vehicle || distance > 3. {
             // No streak through a resync, a new mood or a repositioned car.
             track.points.clear();
+            track.vehicle = vehicle;
             track.mood = mood;
             track.color = color;
             track.last = center;
@@ -84,11 +90,12 @@ impl Trails {
         let z = if reversing { -offset } else { offset };
         let point = Point {
             at,
+            reversing,
             middle: end.center + end.rotation * Vec3::Z * z - Vec3::Y * 0.011,
             across: end.rotation * Vec3::X * end.size.x * 0.5,
         };
         if let Some(last) = track.points.back()
-            && last.middle.distance(point.middle) > 2.5
+            && (last.reversing != reversing || last.middle.distance(point.middle) > 2.5)
         {
             track.points.clear();
         }
@@ -159,16 +166,22 @@ impl Ribbon {
         let color = track.color.to_linear();
         let mut distance = 0.;
         let mut last = None;
-        // Two narrow traces with translucent shoulders. Taper with both time
-        // and distance, so a hard stop fades and a fast car stays local.
-        for sample in track.points.iter().rev() {
-            if let Some(p) = last {
-                distance += sample.middle.distance(p);
-            }
-            let strength = (1. - ((at - sample.at) / LIFETIME).max(distance / REACH)).max(0.);
-            const ROW: [(f32, f32); 10] = [
+        // Follow the rear tyre or centre belt of a bike or snowmobile.
+        // Other vehicles have two tracks. All fade by time and distance.
+        use VehicleType::*;
+        let single = matches!(track.vehicle, Scooter | Motorcycle | Snowmobile);
+        let row: &[(f32, f32)] = if single {
+            &[
+                (-0.65, 0.),
+                (-0.25, 0.52),
+                (0., 1.),
+                (0.25, 0.52),
+                (0.65, 0.),
+            ]
+        } else {
+            &[
                 (-1.04, 0.),
-                (-0.84, 0.50),
+                (-0.84, 0.5),
                 (-0.73, 1.),
                 (-0.62, 0.5),
                 (-0.16, 0.025),
@@ -177,10 +190,16 @@ impl Ribbon {
                 (0.73, 1.),
                 (0.84, 0.5),
                 (1.04, 0.),
-            ];
+            ]
+        };
+        for sample in track.points.iter().rev() {
+            if let Some(p) = last {
+                distance += sample.middle.distance(p);
+            }
+            let strength = (1. - ((at - sample.at) / LIFETIME).max(distance / REACH)).max(0.);
             let start = self.vertices.len() as u32;
-            for (i, (side, alpha)) in ROW.into_iter().enumerate() {
-                let x = 0.73 * side.signum();
+            for (i, &(side, alpha)) in row.iter().enumerate() {
+                let x = if single { 0. } else { 0.73 * side.signum() };
                 let pos = sample.middle + sample.across * (x + (side - x) * strength);
                 let c = if alpha == 1. {
                     color.mix(&LinearRgba::WHITE, 0.18)
@@ -192,7 +211,7 @@ impl Ribbon {
                     .push([c.red, c.green, c.blue, alpha * 0.44 * strength]);
                 if last.is_some() && i != 0 {
                     let b = start + i as u32;
-                    let a = b - ROW.len() as u32;
+                    let a = b - row.len() as u32;
                     self.indices.extend([a - 1, a, b, b, b - 1, a - 1]);
                 }
             }
@@ -220,13 +239,17 @@ impl Ribbon {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kilowatt_tycoon::components::VehicleType;
 
     fn step(trails: &mut Trails, at: f32, z: f32, mood: DriverMood) -> usize {
         let pose = Transform::from_xyz(0., 0., z);
         let (body, _) = Footprint::body(VehicleType::Sedan, &pose, default());
         let id = Entity::PLACEHOLDER;
-        trails.track(id, at, body, body, mood, Color::WHITE);
+        let driver = Driver {
+            mood,
+            vehicle_type: VehicleType::Sedan,
+            ..default()
+        };
+        trails.track(id, at, body, body, &driver, Color::WHITE);
         trails.tracks[&id].points.len()
     }
 
@@ -244,6 +267,36 @@ mod tests {
         assert_eq!(step(&mut trails, 0.7, 10., Angry), 0);
         assert_eq!(step(&mut trails, 0.8, 11., Angry), 1);
         assert_eq!(step(&mut trails, 1.7, 11., Angry), 0);
+    }
+
+    #[test]
+    fn small_vehicles_leave_one_centred_wake_and_clear_it_in_reverse() {
+        for kind in [
+            VehicleType::Scooter,
+            VehicleType::Motorcycle,
+            VehicleType::Snowmobile,
+        ] {
+            let mut trails = Trails::default();
+            let id = Entity::PLACEHOLDER;
+            let driver = Driver {
+                vehicle_type: kind,
+                mood: DriverMood::Happy,
+                ..default()
+            };
+            let sample = |trails: &mut Trails, t, z| {
+                let (body, _) = Footprint::body(kind, &Transform::from_xyz(0., 0., z), default());
+                trails.track(id, t, body, body, &driver, Color::WHITE);
+            };
+            sample(&mut trails, 0., 0.);
+            sample(&mut trails, 0.1, -0.3);
+            sample(&mut trails, 0.2, -0.6);
+            let mut mesh = Ribbon::default();
+            mesh.append(&trails.tracks[&id], 0.2);
+            let peak = mesh.colors.iter().position(|c| c[3] > 0.4).unwrap();
+            assert!(mesh.vertices[peak][0].abs() < 0.001);
+            sample(&mut trails, 0.3, -0.3);
+            assert_eq!(trails.tracks[&id].points.len(), 1);
+        }
     }
 
     #[test]

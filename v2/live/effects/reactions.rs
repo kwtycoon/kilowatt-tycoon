@@ -232,7 +232,7 @@ impl Reactions<'_, '_> {
             } else {
                 body
             };
-            self.trails.track(id, at, body, end, driver.mood, color);
+            self.trails.track(id, at, body, end, driver, color);
             let gap = if charging { 0.12 } else { 0. };
             let center = anchor + up * (0.5 + gap) * size;
             layer.icon(None, center, size, face);

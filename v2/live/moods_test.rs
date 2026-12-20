@@ -141,7 +141,7 @@ fn stage(
         } else {
             commands.spawn(Screenshot::image(capture.0.clone())).id()
         };
-        save(&mut commands, target, still);
+        save(&mut commands, target, still, "");
     } else if video {
         recording.frame(&mut commands);
     }
@@ -151,26 +151,26 @@ fn stage(
     }
 }
 
-fn save(commands: &mut Commands, target: Entity, still: &'static str) {
+fn save(commands: &mut Commands, target: Entity, still: &'static str, suffix: &str) {
     commands
         .entity(target)
         .observe(
             move |s: On<bevy::render::view::screenshot::ScreenshotCaptured>| {
                 let pixels = s.image.data.as_deref().expect("frame pixels");
                 assert!(
-                    pixels.chunks_exact(4).any(|p| p[1] > 48),
+                    pixels.as_chunks::<4>().0.iter().any(|p| p[1] > 48),
                     "blank {still} frame"
                 );
             },
         )
-        .observe(super::save_still("moods", format!("{still}.png")));
+        .observe(super::save_still("moods", format!("{still}{suffix}.png")));
 }
 
-#[derive(Resource, Default)]
+#[derive(Resource)]
 struct Fleet {
     frame: usize,
-    drivers: Vec<Entity>,
-    expected: Option<SiteArchetype>,
+    drivers: Vec<(Entity, Vec2)>,
+    expected: SiteArchetype,
     saved: usize,
 }
 
@@ -193,8 +193,10 @@ pub(super) fn install_fleet(app: &mut App) -> bool {
         assert!(*frames < 900, "fleet views did not settle");
     });
     app.insert_resource(Fleet {
-        expected: Some(site),
-        ..default()
+        expected: site,
+        drivers: Vec::new(),
+        frame: 0,
+        saved: 0,
     })
     .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f64(
         1. / 30.,
@@ -219,6 +221,8 @@ fn fleet(
     capture: Res<Capture>,
     scene: Res<Scene>,
     markers: Res<MarkerAreas>,
+    mut drivers: Query<&mut Transform, (With<Driver>, Without<Orbit>)>,
+    mut recording: ResMut<Recording>,
     mut camera: Single<
         (
             &mut Camera,
@@ -235,7 +239,7 @@ fn fleet(
         return;
     }
     let site = sites.active_site().unwrap();
-    assert_eq!(test.expected, Some(site.archetype));
+    assert_eq!(test.expected, site.archetype);
     let (name, rows, z, spacing, range): (&str, &[&[VehicleType]], f32, f32, f32) =
         match site.archetype {
             SiteArchetype::Dirtworks => (
@@ -265,10 +269,12 @@ fn fleet(
                 28.,
             ),
         };
-    let index = test.frame / 40;
-    let frame = test.frame % 40;
+    // Approach for two seconds, then hold for the entire fade.
+    const FRAMES: usize = 104;
+    let index = test.frame / FRAMES;
+    let frame = test.frame % FRAMES;
     let Some(kinds) = rows.get(index) else {
-        if test.saved == rows.len() {
+        if test.saved == 2 * rows.len() && recording.complete() {
             println!("Verified {name} fleet marker coverage");
             exit.write(AppExit::Success);
         }
@@ -281,28 +287,31 @@ fn fleet(
     let direction = vec3(-0.28, 0.62, if name == "water" { -1. } else { 1. }).normalize();
     **transform =
         Transform::from_translation(center + direction * range).looking_at(center, Vec3::Y);
+    let angle = match site.archetype {
+        SiteArchetype::Marina => 0.15,
+        SiteArchetype::Frostpeak => std::f32::consts::PI + 0.58,
+        SiteArchetype::Dirtworks => std::f32::consts::PI + 0.46,
+        _ => std::f32::consts::PI + 0.16,
+    };
+    let back = Quat::from_rotation_y(angle) * Vec3::Z;
+    let distance = (60. - frame as f32).max(0.);
+    let remaining = if distance < 12. {
+        distance * distance / 24.
+    } else {
+        distance - 6.
+    };
+    let offset = projection.world(back * (remaining * 0.148)) - projection.world(Vec3::ZERO);
     if frame == 0 {
         clock.pause();
         clock.game_time = 16.1 * 3600.;
         **target = capture.0.clone().into();
-        for e in test.drivers.drain(..) {
+        for (e, _) in test.drivers.drain(..) {
             commands.entity(e).try_despawn();
         }
         for (i, &kind) in kinds.iter().enumerate() {
             let x = (i as f32 - (kinds.len() - 1) as f32 / 2.) * spacing;
             let (front, rear, _) = crate::live::traffic::bounds(kind);
-            let angle = if name == "water" {
-                0.15
-            } else {
-                std::f32::consts::PI
-                    + match site.archetype {
-                        SiteArchetype::Frostpeak => 0.58,
-                        SiteArchetype::Dirtworks => 0.46,
-                        _ => 0.16,
-                    }
-            };
-            let pos =
-                vec3(x, 0., z) - Quat::from_rotation_y(angle) * Vec3::Z * ((rear + front) / 2.);
+            let pos = vec3(x, 0., z) - back * ((rear + front) / 2.);
             let world = projection.world(pos) - site.world_offset();
             let id = commands
                 .spawn((
@@ -315,19 +324,28 @@ fn fleet(
                     },
                     BelongsToSite::new(site.id),
                     ChildOf(site.root_entity.unwrap()),
-                    Transform::from_translation(world.extend(2.))
+                    Transform::from_translation((world + offset).extend(2.))
                         .with_rotation(Quat::from_rotation_z(angle)),
                     Visibility::Inherited,
                 ))
                 .id();
-            test.drivers.push(id);
+            test.drivers.push((id, world));
+        }
+    } else if frame <= 60 {
+        for &(id, world) in &test.drivers {
+            drivers.get_mut(id).unwrap().translation = (world + offset).extend(2.);
         }
     }
-    if frame == 35 {
-        for (&id, kind) in test.drivers.iter().zip(*kinds) {
+    let video = recording.active() && (10..100).contains(&frame);
+    if matches!(frame, 46 | 96) {
+        for (&(id, _), kind) in test.drivers.iter().zip(*kinds) {
             assert!(markers.0.contains_key(&id), "missing marker on {kind:?}");
         }
-        let still = commands.spawn(Screenshot::image(capture.0.clone())).id();
+        let still = if video {
+            recording.frame_entity(&mut commands).unwrap()
+        } else {
+            commands.spawn(Screenshot::image(capture.0.clone())).id()
+        };
         commands.entity(still).observe(
             |_: On<bevy::render::view::screenshot::ScreenshotCaptured>, mut test: ResMut<Fleet>| {
                 test.saved += 1
@@ -341,6 +359,9 @@ fn fleet(
                 "quarry" if index == 1 => "dozer",
                 _ => name,
             },
+            if frame == 46 { "-moving" } else { "" },
         );
+    } else if video {
+        recording.frame(&mut commands);
     }
 }
