@@ -93,20 +93,20 @@ The solo game uses the same engine rules and company data types, but runs them i
 
 ### The v2 site
 
-Each push to `v2` is published to [v2.relioncharging.com](https://v2.relioncharging.com), [v2.kwtycoon.com](https://v2.kwtycoon.com) and [v2.kilowatttycoon.com](https://v2.kilowatttycoon.com) by its [own workflow](../.github/workflows/deploy-v2.yml). The site is solo play only, with no host behind it.
+When every check has passed on a push to `v2`, the last job in [CI](../.github/workflows/ci.yml) publishes that build to [v2.kwtycoon.com](https://v2.kwtycoon.com) and [v2.kilowatttycoon.com](https://v2.kilowatttycoon.com). The site is solo play only, with no host behind it.
 
 One Cloudflare Worker, described in [`wrangler.jsonc`](../tools/cloudflare/wrangler.jsonc), holds everything:
 
 | Part | Served from |
 | --- | --- |
 | The game | Static assets, up to 25 MiB a file. The [Worker](../tools/cloudflare/worker.mjs) answers for a larger file from its compressed copy |
-| `/api/leaderboard` | A [SQLite Durable Object](../tools/cloudflare/leaderboard.mjs), shared by all three addresses |
+| `/api/leaderboard` | A [SQLite Durable Object](../tools/cloudflare/leaderboard.mjs), shared by both addresses |
 
-The workflow reuses a finished build when the game has not changed. It then starts the game in a browser against a local copy of the Worker, deploys with Wrangler, and checks every address. The full test suite runs alongside and doesn't hold up the deploy.
+The job runs the Worker with the tested files on the CI machine first, deploys with Wrangler, and then compares what both addresses serve with those files. A newer push cancels the run before it, so only the last of a quick series goes live.
 
 - **Undo a release:** in Cloudflare, open the `kwtycoon` Worker, then Deployments and Rollback. This doesn't work across a change of save format, because an older game refuses newer saves.
 - **Remove a score:** open the Durable Object named `v2` in Data Studio and delete the row.
-- **Add an address:** add a custom domain to the Worker in Cloudflare, and list it in the workflow's last step.
+- **Add an address:** add a custom domain to the Worker in Cloudflare, and list it in the job's last step.
 - **Access:** CI needs the secrets `CF_ACCOUNT_ID` and `CF_API_TOKEN`. The token needs only the Workers Editor role on the `kwtycoon` Worker.
 
 Saves belong to the address they were made on, so a company started on one address isn't on the others. `?quality=full` shows the usual mallard, because the full one is over 25 MiB even when compressed.

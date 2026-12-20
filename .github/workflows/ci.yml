@@ -211,11 +211,44 @@ jobs:
           fi
           echo "matrix=$(python3 tools/network/check_game.py --matrix "$suite")" >> "$GITHUB_OUTPUT"
 
-      - id: game
-        uses: ./.github/actions/build-game
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: v2/package-lock.json
+      - run: npm ci --prefix v2 --no-audit --no-fund
 
       - name: Check production models and the site import contract
         run: npm test --prefix v2
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: production-game
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
+
+      - name: Cache Trunk tools
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/trunk
+          key: trunk-tools-${{ runner.os }}
+
+      - name: Install Trunk 0.21.14
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o trunk.tar.gz https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz
+          echo 'f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b  trunk.tar.gz' | sha256sum -c -
+          tar -xzf trunk.tar.gz -C "$HOME/.cargo/bin" trunk
+          trunk --version
+
+      - name: Package the release game
+        id: game
+        run: |
+          make web-game
+          echo "digest=$(sha256sum target/kwt-game-web.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -451,3 +484,63 @@ jobs:
             echo "::error::Playwright exceeded its 20-minute budget, including browser setup and queues."
             exit 1
           fi
+
+  # Publish v2 once everything above has passed on this commit. A newer push
+  # cancels this run, so only the last of a quick series goes live.
+  deploy-v2:
+    name: Deploy v2
+    needs: [validate-manifest, check-kwwhat, check-asset-build, rust-checks, wasm-check, wasm-browser-tests, production-game, e2e-mobile]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/v2'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    environment:
+      name: v2
+      url: https://v2.kwtycoon.com
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: tools/cloudflare/package-lock.json
+      - uses: actions/download-artifact@v8
+        with:
+          name: production-game
+          path: target
+
+      - name: Lay out the tested game for Cloudflare
+        env:
+          GAME_SHA: ${{ needs.production-game.outputs.digest }}
+        run: |
+          echo "$GAME_SHA  target/kwt-game-web.tar.gz" | sha256sum -c -
+          npm ci --prefix tools/cloudflare --no-audit --no-fund
+          bash tools/cloudflare/stage.sh target "$GITHUB_SHA"
+
+      # The same Worker and files, in Cloudflare's own runtime.
+      - name: Check it here before anyone else sees it
+        run: |
+          log=$RUNNER_TEMP/wrangler.log
+          (cd tools/cloudflare && exec npx wrangler dev --port 8080 > "$log" 2>&1) &
+          trap 'tail -n 60 "$log"' ERR
+          bash tools/cloudflare/check.sh target/cloudflare http://127.0.0.1:8080
+
+      # Cloudflare sometimes leaves a call unanswered for minutes. Stop early and
+      # try again. Files that already arrived are not sent twice.
+      - name: Deploy with Wrangler
+        working-directory: tools/cloudflare
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: |
+          for limit in 3m 5m 10m; do
+            timeout "$limit" npx wrangler deploy --message "$GITHUB_SHA" && exit
+          done
+          exit 1
+
+      - name: Check every address
+        run: |
+          bash tools/cloudflare/check.sh target/cloudflare https://v2.kwtycoon.com \
+            https://v2.kilowatttycoon.com || {
+            echo '::error::This release is live. To undo it, open the kwtycoon Worker in Cloudflare, then Deployments and Rollback.'
+            exit 1
+          }
