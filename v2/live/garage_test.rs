@@ -528,9 +528,17 @@ fn press(
         assert!(s.marker(panel).is_none());
         assert!(!ui.iter().any(|(button, _)| *button == panel));
     }
+    let keyboard = t.ac && !t.live;
     if s.briefing {
         if w.finish == 0 {
             action = ButtonAction::Do(Action::Finish(1));
+            // Cable tickets collapse the finish controls until the player opens the quote.
+            if !keyboard
+                && ui.iter().any(|(b, _)| *b == ButtonAction::PartsAndCosts)
+                && !ui.iter().any(|(b, _)| *b == action)
+            {
+                action = ButtonAction::PartsAndCosts;
+            }
         } else if !w.stock[0] {
             action = ButtonAction::Do(Action::Upgrade);
         } else {
@@ -727,7 +735,7 @@ fn press(
         );
     }
     t.wait = 0;
-    if t.ac && !t.live {
+    if keyboard {
         keys.press(match action {
             ButtonAction::Do(Action::Finish(_)) => KeyCode::KeyC,
             ButtonAction::Do(Action::Upgrade) => KeyCode::KeyU,
@@ -1460,14 +1468,14 @@ fn observe(
                 .is_some_and(|n| n.title == "First visit complete")
             && !mode.follow.enabled
         {
-            assert!(c.total_revenue > 0. && t.watched.is_some());
-            assert!(
-                flow.notice
-                    .as_ref()
-                    .unwrap()
-                    .detail
-                    .contains(&format!("${:.2}", c.total_revenue))
-            );
+            // The notice freezes at meter close. Unplugging can post an idle
+            // fee to the charger and ledger while that same notice is visible.
+            let receipt = c.receipt.as_ref().expect("first customer's meter receipt");
+            assert!(receipt.revenue > 0. && t.watched.is_some());
+            let detail = &flow.notice.as_ref().unwrap().detail;
+            assert!(detail.contains(&format!("{:.1} kWh", receipt.energy_kwh)));
+            assert!(detail.contains(&format!("${:.2}", receipt.revenue)));
+            assert!((c.total_revenue - receipt.revenue - super::idle_revenue(&game)).abs() < 0.001);
             t.receipt_frames += 1;
             if t.receipt_frames == 10 {
                 snap(&mut t, &mut commands, None, "paid");
