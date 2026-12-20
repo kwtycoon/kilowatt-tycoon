@@ -673,7 +673,11 @@ test.describe("Full gameplay flow", () => {
     expect(opened.num_owned_sites).toBe(1);
     await expect(page.locator("#nerd-curtain-tab")).toBeHidden();
     await waitForElement(page, "Button_Parts & costs");
-    expect(opened.elements["Button_Factory"]?.width ?? 0).toBe(0);
+    const hidden = (b: BridgeState, ...names: string[]) => {
+      for (const name of names) expect(b.elements[name]?.width ?? 0, name).toBe(0);
+    };
+    const finishes = ["Button_Factory", "Button_Teal", "Button_Orange", "Button_Add swivel guide +$85"];
+    hidden(opened, ...finishes, "Button_Customize cable", "Button_A · CCS1 · Cut");
     const first = Object.keys(opened.elements).find(n => /^Button_Repair as (Ant|Doc|Mallard)$/.test(n));
     expect(first).toBeTruthy();
     const repair = opened.elements[first!];
@@ -683,11 +687,32 @@ test.describe("Full gameplay flow", () => {
     expect(hire.y + hire.height).toBeLessThan(page.viewportSize()!.height);
     await snap(page, "service-first-choice");
     await tapElementUntil(page, "Button_Parts & costs", "Check cable options", b =>
-      !!b?.elements["Button_A · CCS1 · Cut"]?.width && !!b.elements.Button_Factory?.width);
-    expect((await bridge(page))?.cash).toBe(opened.cash);
+      !!b?.elements["Button_A · CCS1 · Cut"]?.width && !!b.elements["Button_Customize cable"]?.width);
+    const parts = (await bridge(page))!;
+    expect(parts.cash).toBe(opened.cash);
+    hidden(parts, ...finishes, first!, "Button_Call technician");
+    expect(parts.readings["Garage/Parts"]).toBe("$350");
+    const spare = Object.keys(parts.elements).find(n => n.startsWith("Button_B · CCS1 · "));
+    expect(spare).toBeTruthy();
     await snap(page, "service-parts");
-    await tapElementUntil(page, "Button_Hide parts & costs", "Return to the choices", b =>
-      !!b?.elements["Button_Parts & costs"]?.width && !b.elements.Button_Factory?.width);
+    await tapElementUntil(page, spare!, "Inspect the spare lead", b =>
+      b?.readings["Garage/Lead"] === "Cable B parts");
+    await tapElementUntil(page, "Button_A · CCS1 · Cut", "Return to the cut lead", b =>
+      b?.readings["Garage/Lead"] === "Cable A parts");
+    await tapElementUntil(page, "Button_Customize cable", "Review optional changes", b =>
+      !!b && finishes.every(name => !!b.elements[name]?.width));
+    hidden((await bridge(page))!, first!, "Button_Call technician", "Button_A · CCS1 · Cut");
+    if (desktop) await page.keyboard.press("t");
+    await tapElementUntil(page, "Button_Add swivel guide +$85", "Preview guide price", b =>
+      !!b?.elements["Button_Remove swivel guide −$85"]?.width && b.readings["Garage/Parts"] === "$435");
+    await snap(page, "service-customize");
+    await tapElementUntil(page, "Button_Remove swivel guide −$85", "Restore the original quote", b =>
+      !!b?.elements["Button_Add swivel guide +$85"]?.width && b.readings["Garage/Parts"] === "$350");
+    await tapElementUntil(page, "Button_Back to parts", "Check the original selection", b =>
+      !!b?.elements["Button_Back to quote"]?.width);
+    await tapElementUntil(page, "Button_Back to quote", "Return to the choices", b =>
+      !!b?.elements["Button_Parts & costs"]?.width && !!b.elements[first!]?.width);
+    expect((await bridge(page))?.cash).toBe(opened.cash);
     if (desktop) {
       await page.keyboard.press("Enter");
       await page.waitForFunction(() => {
@@ -803,9 +828,9 @@ test.describe("Full gameplay flow", () => {
       !!b?.hud_hidden && !!b.elements["Button_Air filter"]?.width);
     await snap(page, "service-filter-quote");
     await tapElementUntil(page, "Button_Cable", "Review cable costs", b =>
-      !!b?.elements["Button_Factory"]?.width);
+      !!b?.elements["Button_Parts & costs"]?.width && !b.elements.Button_Factory?.width);
     await tapElementUntil(page, "Button_Air filter", "Return to filter service", b =>
-      !!b?.elements["Button_Air filter"]?.width && !b.elements["Button_Factory"]);
+      !!b?.elements["Button_Air filter"]?.width && !b.elements["Button_Parts & costs"]?.width);
     expect((await bridge(page))?.cash).toBe(opened.cash);
     await tapElementUntil(page, "Button_Back to station", "Leave the quote", b =>
       !b?.hud_hidden && !!b?.elements["Button_Locate bay 03"]?.width);

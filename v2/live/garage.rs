@@ -71,6 +71,8 @@ pub(super) enum ButtonAction {
     AfterVisit,
     Guidance,
     PartsAndCosts,
+    CustomizeCable,
+    BackToQuote,
     Leave,
     Pause,
     Overview,
@@ -144,6 +146,13 @@ struct SavedView {
     selected: Option<Entity>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(super) enum QuotePage {
+    Service,
+    Parts,
+    Customize,
+}
+
 pub(super) struct Session {
     order: Order,
     delivery: delivery::Delivery,
@@ -167,7 +176,7 @@ pub(super) struct Session {
     tech_available: bool,
     retry: bool,
     pub(super) briefing: bool,
-    parts_expanded: bool,
+    pub(super) quote_page: QuotePage,
     pub(super) guided: bool,
     pub(super) module_kw: [f32; 3],
     pub(super) occupancy: BayStatus,
@@ -398,15 +407,13 @@ impl Session {
             && (self.chosen || w.off)
             && w.remaining <= 0.
     }
-    // Ticketed cable repairs have a known goal. Put the choice of who
-    // does the work first. Keep occupied bays and free-form jobs separate.
+    // Use the same compact quote for a ticket and a voluntary cable change.
+    // Occupied bays still offer reservation and driver controls.
     fn cable_brief(&self) -> bool {
         self.briefing
             && !self.paused
-            && !self.practice
             && self.occupancy == BayStatus::Free
             && self.work().power.task == ServiceTask::Cable
-            && self.work().quote.fault.is_some()
     }
 
     fn frame(&mut self) {
@@ -890,7 +897,7 @@ pub(super) fn control(
             travel: host::walk::Travel::new(host::walk::Travel::REPAIR),
             readings: default(),
             briefing: true,
-            parts_expanded: false,
+            quote_page: QuotePage::Service,
             guided: input.flow.guided,
             module_kw: [0.; 3],
             occupancy: desk.bay_status(id),
@@ -1063,8 +1070,18 @@ pub(super) fn control(
                 s.leave_prompt = false;
                 false
             }
-            Some(ButtonAction::PartsAndCosts) if s.cable_brief() => {
-                s.parts_expanded = !s.parts_expanded;
+            Some(
+                a @ (ButtonAction::PartsAndCosts
+                | ButtonAction::CustomizeCable
+                | ButtonAction::BackToQuote),
+            ) if s.cable_brief() => {
+                s.quote_page = match a {
+                    ButtonAction::CustomizeCable => QuotePage::Customize,
+                    ButtonAction::BackToQuote if s.quote_page == QuotePage::Parts => {
+                        QuotePage::Service
+                    }
+                    _ => QuotePage::Parts,
+                };
                 s.release_pointer();
                 false
             }

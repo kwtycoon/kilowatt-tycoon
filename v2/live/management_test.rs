@@ -58,7 +58,7 @@ fn input(
     mut buttons: Query<(
         &mut Interaction,
         (&ComputedNode, &InheritedVisibility),
-        Option<&inspect::Command>,
+        (Option<&inspect::Command>, Has<inspect::Details>),
         Option<&ui::RadialMenuButton>,
         Has<EnergyButton>,
         (Option<&Deck>, Option<&ui::BuildToolButton>),
@@ -180,7 +180,7 @@ fn input(
     for (
         mut interaction,
         (node, visible),
-        command,
+        (command, details),
         action,
         energy,
         (primary, tool),
@@ -205,8 +205,9 @@ fn input(
             17 => command == Some(&Next),
             19 => command == Some(&Previous),
             20 => command == Some(&Cable),
-            30 | 78 | 83 => action.is_some_and(|a| a.action == Action::Reboot),
-            31 | 101 => action.is_some_and(|a| a.action == Action::Dispatch),
+            30 => details,
+            78 | 83 => action.is_some_and(|a| a.action == Action::Reboot),
+            101 => action.is_some_and(|a| a.action == Action::Dispatch),
             32 | 36 => action.is_some_and(|a| a.action == Action::UpgradeAntiTheft),
             38 | 69 | 105 => energy && lens.is_some(),
             72 => badge.is_some_and(|b| Some(b.0) == test.charger),
@@ -411,6 +412,13 @@ fn inspect_result(
             snap(&mut commands, "map-inspector");
         }
         30 | 31 => {
+            assert!(!visible_text(
+                &|s| s == "Soft reboot" || s == "Dispatch tech"
+            ));
+            if frame == 31 {
+                assert!(visible_text(&|s| s == "Charging revenue"));
+                snap(&mut commands, "inspector-details");
+            }
             assert_eq!(selected.0, Some(id));
             assert!(reboots.is_empty() && jobs.is_empty());
             test.before = game.cash;

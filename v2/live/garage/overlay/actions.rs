@@ -53,16 +53,16 @@ fn breaker_keys(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
                     let is_row = matches!(circuit, Circuit::Row(_));
                     let affected =
                         s.chosen && !is_row && w.board.feeds(w.circuit, w.board.index(circuit));
-                    let color = if active {
-                        MINT
+                    let face = if active {
+                        ButtonFace::SELECTED
                     } else if suggested {
-                        GOLD
+                        ButtonFace::PRIMARY
                     } else if affected {
-                        Color::srgb_u8(23, 79, 78)
+                        ButtonFace::SERVICE
                     } else if is_row {
-                        Color::srgb_u8(98, 63, 24)
+                        ButtonFace::new(Color::srgb_u8(98, 63, 24), GOLD)
                     } else {
-                        Color::srgb_u8(48, 72, 91)
+                        ButtonFace::STANDARD
                     };
                     let text = if active || suggested {
                         INK
@@ -77,10 +77,11 @@ fn breaker_keys(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
                         Button,
                         a,
                         Name::new(name),
-                        Ink(color),
-                        BackgroundColor(color),
+                        face,
+                        face.paint(Interaction::None),
                         Node {
                             border_radius: BorderRadius::all(px(6.)),
+                            border: ButtonFace::border(),
                             ..node.clone()
                         },
                     ))

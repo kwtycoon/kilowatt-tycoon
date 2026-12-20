@@ -1,5 +1,6 @@
-//! Keep the selected job, parts estimate and booking decision together.
+//! Choose who will do the work first. Browse parts and finishes on their own pages.
 use super::*;
+use crate::live::connector_icon::Plug;
 use kilowatt_tycoon::ui::input::Button;
 
 pub(super) fn decision(
@@ -10,56 +11,80 @@ pub(super) fn decision(
     portrait: bool,
 ) {
     let w = s.work();
-    let target = HEAD[w.quote.target];
-    p.spawn(row(9.)).with_children(|r| {
-        r.spawn(ui.icon("wrench", 22., GOLD));
-        r.spawn(ui.label(
-            format!("Reopen bay {:02}", s.number),
-            if small { 21. } else { 24. },
-            PAPER,
-        ));
-    });
-    let issue = match w.quote.fault {
-        Some(FaultType::CableTheft) => "missing",
-        _ if s.cut => "cut",
-        _ => "damaged",
+    let title = match s.quote_page {
+        QuotePage::Service if w.quote.fault.is_some() => format!("Reopen bay {:02}", s.number),
+        QuotePage::Service => format!("Service bay {:02}", s.number),
+        QuotePage::Parts => s.label(PartsAndCosts),
+        QuotePage::Customize => s.label(CustomizeCable),
     };
-    p.spawn(ui.label(
-        format!("Cable {target} is {issue}. Choose who will replace it."),
-        16.,
-        PAPER,
-    ));
+    p.spawn(row(9.)).with_children(|r| {
+        if s.quote_page == QuotePage::Service {
+            r.spawn(ui.icon("wrench", 22., GOLD));
+        }
+        r.spawn(ui.label(title, if small { 20. } else { 22. }, PAPER));
+        let action = if s.quote_page == QuotePage::Service {
+            PartsAndCosts
+        } else {
+            BackToQuote
+        };
+        ui.small(r, &s.label(action), action, false);
+    });
     if let Some((message, _)) = s.note {
         p.spawn(ui.label(message, 14., WARNING));
     }
-    if w.head != w.quote.target {
-        p.spawn(ui.label(
-            format!(
-                "Cable {} is the spare. Select {target} to clear the fault.",
-                HEAD[w.head]
-            ),
-            14.,
-            GOLD,
-        ));
-    }
-    for (action, key) in s.numbered_actions() {
-        ui.action(p, s, action, key, small);
-    }
-    p.spawn(row(6.)).with_children(|r| {
-        ui.small(r, &s.label(PartsAndCosts), PartsAndCosts, s.parts_expanded);
-    });
-    if s.parts_expanded {
-        cart::manifest(p, ui, s);
-        sheet(p, ui, s);
-        if w.power.rack.degraded(w.power.spec.count) {
-            p.spawn(ui.label("Restoring full rack power is optional.", 14., DIM));
+    match s.quote_page {
+        QuotePage::Service => {
+            tasks(p, ui, s);
+            selected(p, ui, s);
+            if w.head != w.quote.target && w.quote.fault.is_some() {
+                p.spawn(ui.label(
+                    format!(
+                        "Select cable {} in Parts & costs to clear the fault.",
+                        HEAD[w.quote.target]
+                    ),
+                    14.,
+                    GOLD,
+                ));
+            }
+            if s.practice {
+                p.spawn(ui.label(
+                    "Practice only. Your company save stays unchanged.",
+                    13.,
+                    DIM,
+                ));
+            }
+            for (action, key) in s.numbered_actions() {
+                ui.action(p, s, action, key, small);
+            }
         }
-        if s.can_hire() {
-            p.spawn(ui.label("Technician bills on completion.", 14., DIM));
+        QuotePage::Parts => {
+            cable(p, ui, s);
+            sheet(p, ui, s);
+            cart::manifest(p, ui, s);
+            if w.power.rack.degraded(w.power.spec.count) {
+                p.spawn(ui.label("Restoring full rack power is optional.", 14., DIM));
+            }
+            if s.can_hire() {
+                p.spawn(ui.label("Technician bills on completion.", 14., DIM));
+            }
         }
+        QuotePage::Customize => customize(p, ui, s),
     }
     if portrait {
         p.spawn((Live::Station, ui.label("", 14., MINT)));
+    }
+}
+
+fn tasks(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
+    let w = s.work();
+    let available = s.occupancy == BayStatus::Free;
+    if w.power.spec.count > 0 && w.quote.fault.is_none() && (available || s.can_defer) {
+        p.spawn(row(5.)).with_children(|r| {
+            for choice in [ServiceTask::Cable, ServiceTask::Power, ServiceTask::Filter] {
+                let a = Do(Action::Plan(choice));
+                ui.small(r, &s.label(a), a, choice == w.power.task);
+            }
+        });
     }
 }
 
@@ -67,13 +92,8 @@ pub(super) fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
     let w = s.work();
     let task = w.power.task;
     let available = s.occupancy == BayStatus::Free;
-    if w.power.spec.count > 0 && w.quote.fault.is_none() && (available || s.can_defer) {
-        p.spawn(row(5.)).with_children(|r| {
-            for choice in [ServiceTask::Cable, ServiceTask::Power, ServiceTask::Filter] {
-                let a = Do(Action::Plan(choice));
-                ui.small(r, &s.label(a), a, choice == task);
-            }
-        });
+    if !s.cable_brief() {
+        tasks(p, ui, s);
     }
     match task {
         ServiceTask::Filter => {
@@ -115,8 +135,9 @@ pub(super) fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
             );
         }
         ServiceTask::Cable if available => {
-            rack_card(p, ui, s, false);
-            p.spawn(col(7.)).with_children(|q| cable(q, ui, s));
+            if w.power.rack.degraded(w.power.spec.count) {
+                rack_card(p, ui, s, false);
+            }
         }
         ServiceTask::Cable => {
             ui.metric(
@@ -158,7 +179,9 @@ pub(super) fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
         } else {
             scope
         };
-        ui.metric(p, "Technician", scope, PAPER);
+        if !s.cable_brief() || call.head != w.head {
+            ui.metric(p, "Technician", scope, PAPER);
+        }
         if let Some(reason) = call.rate.reason() {
             ui.metric(
                 p,
@@ -191,6 +214,14 @@ pub(super) fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
             };
             ui.metric(p, labour, price(call.labour()), color);
         }
+        if s.cable_brief() {
+            ui.metric(
+                p,
+                "Technician total",
+                format!("Up to {}", price(call.total())),
+                color,
+            );
+        }
     }
     if s.practice {
         p.spawn(ui.label(
@@ -201,61 +232,155 @@ pub(super) fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
     }
 }
 
+fn condition(s: &Session, i: usize) -> String {
+    let w = s.work();
+    let lead = w.original[i];
+    if i == w.quote.target && w.quote.fault == Some(FaultType::CableTheft) {
+        "Missing".into()
+    } else if i == w.quote.target && s.cut {
+        "Cut".into()
+    } else if let Some(issue) = lead.issue(s.leads.standard(i)) {
+        issue.to_owned()
+    } else if i == w.quote.target && w.quote.fault == Some(FaultType::CableDamage) {
+        "Damaged".into()
+    } else {
+        format!("{}% worn", LeadWear::display_percent(lead.wear()))
+    }
+}
+
+// A single lead is a reading. Only render buttons where there is a choice.
+fn selected(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
+    let w = s.work();
+    let i = w.head;
+    let family = s.leads.standard(i);
+    let color = if i == w.quote.target && w.quote.fault.is_some() {
+        WARNING
+    } else {
+        DIM
+    };
+    p.spawn(row(9.)).with_children(|r| {
+        r.spawn(Plug(family).icon(42.));
+        r.spawn((
+            ui.label(
+                format!("Cable {}  ·  {}", HEAD[i], family.name()),
+                16.,
+                PAPER,
+            ),
+            Node {
+                flex_grow: 1.,
+                ..default()
+            },
+        ));
+        r.spawn(ui.label(condition(s, i), 15., color));
+    });
+}
+
 fn cable(q: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
     let w = s.work();
-    q.spawn(row(6.)).with_children(|r| {
-        for i in 0..w.count {
-            let family = s.leads.standard(i);
-            let state = if i == w.quote.target && s.cut {
-                if w.quote.fault == Some(FaultType::CableTheft) {
-                    "Missing".into()
+    if w.count == 1 {
+        selected(q, ui, s);
+    } else {
+        q.spawn(row(6.)).with_children(|r| {
+            for (i, head) in HEAD.iter().enumerate().take(w.count) {
+                let family = s.leads.standard(i);
+                let state = condition(s, i);
+                let title = format!("{head} · {}", family.name());
+                let (face, ink) = if w.head == i {
+                    (ButtonFace::SELECTED, INK)
                 } else {
-                    "Cut".into()
-                }
-            } else if let Some(issue) = w.original[i].issue(family) {
-                issue.to_string()
-            } else {
-                format!("{}% worn", LeadWear::display_percent(w.original[i].wear()))
-            };
-            ui.small(
-                r,
-                &format!("{} · {}   ·   {state}", HEAD[i], family.name()),
-                Do(Action::Select(i)),
-                w.head == i,
-            );
-        }
+                    (ButtonFace::STANDARD, PAPER)
+                };
+                r.spawn((
+                    Button,
+                    Name::new(format!("{title} · {state}")),
+                    Do(Action::Select(i)),
+                    face,
+                    Node {
+                        height: px(52.),
+                        flex_grow: 1.,
+                        flex_basis: px(0.),
+                        min_width: px(0.),
+                        align_items: AlignItems::Center,
+                        justify_content: JustifyContent::Center,
+                        column_gap: px(8.),
+                        border: ButtonFace::border(),
+                        border_radius: BorderRadius::all(px(8.)),
+                        ..default()
+                    },
+                    face.paint(Interaction::None),
+                ))
+                .with_children(|tile| {
+                    tile.spawn(Plug(family).icon(37.));
+                    tile.spawn((col(0.), Pickable::IGNORE))
+                        .with_children(|lines| {
+                            lines.spawn(ui.label(title, 14., ink));
+                            lines.spawn(ui.label(state, 13., ink));
+                        });
+                });
+            }
+        });
+    }
+    q.spawn(row(6.)).with_children(|r| {
+        ui.small(r, &s.label(CustomizeCable), CustomizeCable, false);
     });
+    parts_price(q, ui, w);
+    if w.head == w.quote.target && w.quote.hardware > w.quote.net {
+        ui.metric(
+            q,
+            "Warranty credit",
+            price(w.quote.hardware - w.quote.net),
+            MINT,
+        );
+    }
+}
+
+fn customize(q: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
+    let w = s.work();
+    selected(q, ui, s);
+    ui.metric(q, "Charger finish", "Included".into(), DIM);
     q.spawn(row(6.)).with_children(|r| {
         for i in 0..3 {
             let a = Do(Action::Finish(i));
             ui.small(r, &s.label(a), a, w.finish == i);
         }
     });
-    if !w.guides[w.head] {
+    if w.guides[w.head] {
+        q.spawn(ui.label("Swivel guide installed", 14., MINT));
+    } else {
         q.spawn(row(6.)).with_children(|r| {
+            let action = if w.stock[w.head] {
+                "Remove swivel guide"
+            } else {
+                "Add swivel guide"
+            };
+            let sign = if w.stock[w.head] { "−" } else { "+" };
             ui.small(
                 r,
-                if w.stock[w.head] {
-                    "Swivel selected    +$85   ·   Remove"
-                } else {
-                    "Add swivel guide    +$85"
-                },
+                &format!("{action}    {sign}{}", price(GUIDE_PRICE)),
                 Do(Action::Upgrade),
                 w.stock[w.head],
             );
         });
     }
-    if w.stock[w.head] {
-        q.spawn(ui.label("30% less latch wear, 45% less wave flex", 13., MINT));
-    }
-    if w.quote.hardware > w.quote.net {
-        ui.metric(
-            q,
-            "Warranty credit",
-            format!("\u{24}{:.0}", w.quote.hardware - w.quote.net),
-            MINT,
-        );
-    }
+    q.spawn(ui.label(
+        "Swivel guides reduce latch wear by 30% and wave flex by 45%.",
+        13.,
+        DIM,
+    ));
+    parts_price(q, ui, w);
+}
+
+fn parts_price(q: &mut ChildSpawnerCommands, ui: &Style, w: &Work) {
+    q.spawn(spaced()).with_children(|r| {
+        r.spawn((
+            Name::new("Reading/Garage/Lead"),
+            ui.label(format!("Cable {} parts", HEAD[w.head]), 13., DIM),
+        ));
+        r.spawn((
+            Name::new("Reading/Garage/Parts"),
+            ui.label(price(w.next_price()), 14., PAPER),
+        ));
+    });
 }
 
 fn price(amount: f32) -> String {
@@ -298,10 +423,12 @@ pub(super) fn role(
         format!("Up to {}  ·  {how}", price(call.total()))
     };
     let color = if diy { INK } else { PAPER };
-    let fill = if diy {
-        GOLD
+    let face = if diy {
+        ButtonFace::PRIMARY
+    } else if s.affordable {
+        ButtonFace::SERVICE
     } else {
-        Color::srgb_u8(22, 66, 68)
+        ButtonFace::Disabled
     };
     let accent = if diy {
         INK.with_alpha(0.83)
@@ -313,15 +440,16 @@ pub(super) fn role(
     p.spawn((
         Button,
         action,
-        Ink(fill),
+        face,
         Name::new(label.clone()),
         Node {
             border_radius: BorderRadius::all(px(8.)),
+            border: ButtonFace::border(),
             height: px(if small { 47. } else { 59. }),
-            padding: UiRect::horizontal(px(if small { 9. } else { 13. })),
+            padding: UiRect::horizontal(px(if small { 7. } else { 11. })),
             ..spaced()
         },
-        BackgroundColor(fill),
+        face.paint(Interaction::None),
     ))
     .with_children(|r| {
         if !small {
@@ -339,6 +467,10 @@ pub(super) fn role(
             words.spawn(ui.label(label, if small { 14. } else { 17. }, color));
             words.spawn(ui.label(note, if small { 12. } else { 14. }, accent));
         });
-        r.spawn(ui.label(if diy { "Enter" } else { "T" }, 12., accent));
+        if diy || s.affordable {
+            ui.shortcut(r, if diy { "Enter" } else { "T" }, accent);
+        } else {
+            r.spawn(ui.icon("lock", 15., DIM));
+        }
     });
 }

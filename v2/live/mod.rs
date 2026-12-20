@@ -14,7 +14,9 @@ mod cart;
 mod catalog;
 #[path = "../bevy/charger.rs"]
 mod charger;
+mod connector_icon;
 mod contracts;
+mod control;
 mod dashboard;
 mod deck;
 mod dirtworks;

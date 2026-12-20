@@ -1,5 +1,6 @@
 //! A small work card, diegetic part targets and an incident/receipt surface.
 use super::*;
+use crate::live::control::ButtonFace;
 use crate::live::inspect::{DIM, GOLD, INK, LINE, MINT, PAPER, TILE, WARNING};
 use ButtonAction::*;
 use bevy::ui::FocusPolicy;
@@ -53,8 +54,6 @@ pub(super) struct Progress;
 pub(super) struct Marker(usize);
 #[derive(Component)]
 pub(super) struct Stem;
-#[derive(Component)]
-pub(super) struct Ink(Color);
 
 pub(super) fn root(commands: &mut Commands) -> Entity {
     commands
@@ -116,6 +115,16 @@ fn reserve(s: &Session) -> f32 {
         BASE
     }
 }
+// Leave the same space for every quote page so the camera stays still
+// while browsing. A short phone keeps the regular scrollable work card.
+fn scene_percent(s: &Session, height: f32) -> f32 {
+    if s.cable_brief() {
+        (100. * (1. - 382. / height)).clamp(44., 56.)
+    } else {
+        44.
+    }
+}
+
 pub(super) fn canvas(w: &Window, scale: f32, s: &Session) -> Rect {
     let (width, height) = (w.width(), w.height());
     if compact(w, scale) {
@@ -124,7 +133,12 @@ pub(super) fn canvas(w: &Window, scale: f32, s: &Session) -> Rect {
         } else {
             40.
         };
-        Rect::new(0., top * scale, width, height * 0.44)
+        Rect::new(
+            0.,
+            top * scale,
+            width,
+            height * scene_percent(s, height / scale) / 100.,
+        )
     } else {
         Rect::new(
             0.,
@@ -160,6 +174,17 @@ fn spaced() -> Node {
         ..row(6.)
     }
 }
+fn readout_row() -> impl Bundle {
+    (
+        Node {
+            padding: UiRect::vertical(px(7.)),
+            border: UiRect::bottom(px(1.)),
+            ..spaced()
+        },
+        BorderColor::all(LINE),
+        Pickable::IGNORE,
+    )
+}
 fn shadow() -> BoxShadow {
     BoxShadow::new(
         Color::BLACK.with_alpha(0.26),
@@ -176,8 +201,6 @@ fn badge() -> impl Bundle {
         shadow(),
     )
 }
-const DANGER_FILL: Color = Color::srgb_u8(127, 39, 35);
-
 struct Style<'a> {
     font: Handle<Font>,
     assets: &'a AssetServer,
@@ -209,6 +232,24 @@ impl Style<'_> {
             },
             Pickable::IGNORE,
         )
+    }
+    fn shortcut(&self, row: &mut ChildSpawnerCommands, value: &str, ink: Color) {
+        row.spawn((
+            Node {
+                min_width: px(21.),
+                height: px(21.),
+                padding: UiRect::horizontal(px(4.)),
+                border_radius: BorderRadius::all(px(5.)),
+                border: UiRect::all(px(1.)),
+                align_items: AlignItems::Center,
+                justify_content: JustifyContent::Center,
+                flex_shrink: 0.,
+                ..default()
+            },
+            BorderColor::all(ink.with_alpha(0.55)),
+            Pickable::IGNORE,
+        ))
+        .with_child(self.label(value.to_owned(), 12., ink));
     }
     fn action(
         &self,
@@ -243,14 +284,14 @@ impl Style<'_> {
         let leave = !s.briefing
             && !s.work().complete()
             && (matches!(a, PackAndLeave | Exit) || a == Pack && s.leave_prompt && !s.packing());
-        let fill = if a == AfterVisit || leave {
-            MINT
+        let face = if a == AfterVisit || leave {
+            ButtonFace::SELECTED
         } else if danger {
-            DANGER_FILL
+            ButtonFace::DANGER
         } else if kind == 0 {
-            GOLD
+            ButtonFace::PRIMARY
         } else {
-            TILE
+            ButtonFace::STANDARD
         };
         let text = if (kind == 0 && !outage) || a == AfterVisit || leave {
             INK
@@ -262,15 +303,16 @@ impl Style<'_> {
         p.spawn((
             Button,
             a,
-            Ink(fill),
+            face,
             Name::new(label.clone()),
             Node {
                 border_radius: BorderRadius::all(px(8.)),
+                border: ButtonFace::border(),
                 height: px(height),
-                padding: UiRect::horizontal(px(12.)),
+                padding: UiRect::horizontal(px(if small { 7. } else { 11. })),
                 ..spaced()
             },
-            BackgroundColor(fill),
+            face.paint(Interaction::None),
         ))
         .with_children(|r| {
             let size = if !small {
@@ -281,15 +323,7 @@ impl Style<'_> {
                 15.
             };
             r.spawn(self.label(label, size, text));
-            r.spawn(self.label(
-                badge,
-                12.,
-                if (kind == 0 && !outage) || a == AfterVisit || leave {
-                    INK.with_alpha(0.75)
-                } else {
-                    DIM
-                },
-            ));
+            self.shortcut(r, &badge, text);
         });
     }
     fn small(
@@ -299,50 +333,59 @@ impl Style<'_> {
         action: ButtonAction,
         selected: bool,
     ) {
-        let color = if selected {
-            MINT
-        } else if matches!(action, Shift(_)) {
-            INK
+        let face = if selected {
+            ButtonFace::SELECTED
         } else {
-            TILE
+            ButtonFace::STANDARD
+        };
+        let caption = match action {
+            PartsAndCosts | CustomizeCable => format!("{label}   ›"),
+            BackToQuote => format!("‹   {label}"),
+            _ => label.to_owned(),
         };
         p.spawn((
             Button,
             Name::new(label.split_whitespace().collect::<Vec<_>>().join(" ")),
             action,
-            Ink(color),
+            face,
             Node {
                 border_radius: BorderRadius::all(px(7.)),
-                height: px(32.),
+                border: ButtonFace::border(),
+                height: px(
+                    if matches!(action, PartsAndCosts | CustomizeCable | BackToQuote) {
+                        37.
+                    } else {
+                        32.
+                    },
+                ),
                 flex_grow: 1.,
-                padding: UiRect::horizontal(px(8.)),
+                padding: UiRect::horizontal(px(7.)),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor(color),
+            face.paint(Interaction::None),
         ))
-        .with_child(self.label(label, 13., if selected { INK } else { PAPER }));
+        .with_child(self.label(caption, 13., if selected { INK } else { PAPER }));
     }
     fn leave_button(&self, parent: &mut ChildSpawnerCommands, compact: bool, shortcut: bool) {
-        let fill = Color::srgb_u8(22, 57, 63);
+        let face = ButtonFace::SERVICE;
         parent
             .spawn((
                 Button,
                 Name::new("Leave repair"),
                 Leave,
-                Ink(fill),
+                face,
                 Node {
                     border_radius: BorderRadius::all(px(8.)),
                     height: px(38.),
                     padding: UiRect::horizontal(px(if compact { 6. } else { 11. })),
                     align_items: AlignItems::Center,
                     column_gap: px(if compact { 3. } else { 8. }),
-                    border: UiRect::all(px(1.)),
+                    border: ButtonFace::border(),
                     ..default()
                 },
-                BackgroundColor(fill),
-                BorderColor::all(MINT.with_alpha(0.55)),
+                face.paint(Interaction::None),
             ))
             .with_children(|r| {
                 r.spawn((
@@ -1007,24 +1050,23 @@ fn part_tags(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: boo
     }
     let mut pin = |action, title: &str| {
         let a = Do(action);
-        let fill = Color::srgb_u8(18, 35, 52);
+        let face = ButtonFace::STANDARD;
         p.spawn((
             Callout,
             Name::new(format!("Part · {title}")),
             Button,
             a,
-            Ink(fill),
+            face,
             FocusPolicy::Block,
             Visibility::Hidden,
             Node {
                 border_radius: BorderRadius::all(px(7.)),
                 position_type: PositionType::Absolute,
                 padding: UiRect::axes(px(10.), px(7.)),
-                border: UiRect::all(px(1.)),
+                border: ButtonFace::border(),
                 ..default()
             },
-            BackgroundColor(fill),
-            BorderColor::all(GOLD.with_alpha(0.72)),
+            face.paint(Interaction::None),
             shadow(),
         ))
         .with_children(|tag| {
@@ -1138,15 +1180,7 @@ fn exit_status(p: &mut ChildSpawnerCommands, ui: &Style) {
         ("Supply", Live::ExitSupply),
         ("Barriers", Live::ExitBarriers),
     ];
-    p.spawn((
-        Node {
-            border_radius: BorderRadius::all(px(7.)),
-            padding: UiRect::axes(px(12.), px(8.)),
-            ..spaced()
-        },
-        BackgroundColor(TILE),
-    ))
-    .with_children(|row| {
+    p.spawn(readout_row()).with_children(|row| {
         for (part, field) in items {
             row.spawn(col(2.)).with_children(|cell| {
                 cell.spawn(ui.label(part, 13., DIM));
@@ -1221,15 +1255,7 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
         } else {
             ("Unverified", GOLD)
         };
-        p.spawn((
-            Node {
-                border_radius: BorderRadius::all(px(7.)),
-                padding: UiRect::axes(px(9.), px(8.)),
-                ..spaced()
-            },
-            BackgroundColor(TILE),
-        ))
-        .with_children(|r| {
+        p.spawn(readout_row()).with_children(|r| {
             r.spawn(ui.label(
                 if w.suspended {
                     "Bookings off"
@@ -1478,21 +1504,24 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
             p.spawn(row(6.)).with_children(|r| {
                 for (i, side) in ["Left", "Center", "Right"].into_iter().enumerate() {
                     let clean = f.loose(i) <= 0.;
+                    let actionable = !clean && w.remaining <= 0.;
                     let mut segment = r.spawn((
                         Node {
                             border_radius: BorderRadius::all(px(6.)),
+                            border: ButtonFace::border(),
                             flex_basis: px(0.),
                             flex_grow: 1.,
                             min_width: px(0.),
-                            padding: UiRect::all(px(7.)),
+                            padding: UiRect::axes(px(6.), px(5.)),
                             ..col(5.)
                         },
-                        BackgroundColor(if clean { INK } else { TILE }),
+                        ButtonFace::Disabled.paint(Interaction::None),
                     ));
-                    if !clean && w.remaining <= 0. {
+                    if actionable {
                         segment.insert((
                             Button,
-                            Ink(TILE),
+                            ButtonFace::STANDARD,
+                            ButtonFace::STANDARD.paint(Interaction::None),
                             Name::new(format!("Knock {}", side.to_lowercase())),
                             Do(Action::KnockFilter(i)),
                         ));
@@ -1728,7 +1757,7 @@ pub(super) fn refresh(
             w.ticket_step,
             (
                 s.guided,
-                s.parts_expanded,
+                (s.quote_page, w.head, w.finish, w.stock),
                 s.pack,
                 s.breaker_close,
                 choosing.then_some((s.chosen, w.circuit)),
@@ -1777,7 +1806,15 @@ pub(super) fn refresh(
     let body = Header::new(s, compact, show).refresh(&mut commands, &ui, &mut mounted, hints);
     commands.entity(body).with_children(|root| {
         toolbar(root, &ui, s, compact, show, window.width() / scale.0);
-        work_card(root, &ui, s, compact, small, width);
+        work_card(
+            root,
+            &ui,
+            s,
+            compact,
+            small,
+            width,
+            window.height() / scale.0,
+        );
         if !compact && !s.cable_brief() {
             actions::dock(root, &ui, s, window.width() / scale.0);
         }
@@ -1976,7 +2013,7 @@ fn toolbar(
         ))
         .with_children(|p| ui.small(p, "Pause", Pause, false));
     }
-    if !compact {
+    if !(compact || s.practice && s.cable_brief()) {
         let over_door = w.door && !s.wide && view_width >= 850.;
         root.spawn((
             Node {
@@ -2048,7 +2085,9 @@ fn work_card(
     compact: bool,
     small: bool,
     width: f32,
+    height: f32,
 ) {
+    let split = scene_percent(s, height);
     let center = actions::modal(s);
     let receipt = compact && s.work().status == Status::HandedBack && !center;
     if compact {
@@ -2057,7 +2096,7 @@ fn work_card(
                 position_type: PositionType::Absolute,
                 left: px(0.),
                 right: px(0.),
-                top: percent(44.),
+                top: percent(split),
                 bottom: px(0.),
                 border: UiRect::top(px(1.)),
                 ..default()
@@ -2099,7 +2138,11 @@ fn work_card(
             } else {
                 px(18.)
             },
-            top: if compact { percent(45.) } else { px(12.) },
+            top: if compact {
+                percent(split + 1.)
+            } else {
+                px(12.)
+            },
             bottom: px(bottom),
             width: if !compact && !center {
                 px(width)
@@ -2400,12 +2443,16 @@ pub(super) fn paint(
             Without<Progress>,
         ),
     >,
-    mut buttons: Query<(
-        &Interaction,
-        &Ink,
-        &mut BackgroundColor,
-        Option<&ButtonAction>,
-    )>,
+    mut buttons: Query<
+        (
+            &Interaction,
+            &ButtonFace,
+            &mut BackgroundColor,
+            &mut BorderColor,
+            Option<&ButtonAction>,
+        ),
+        Without<Marker>,
+    >,
 ) {
     let Some(s) = garage.active.as_ref() else {
         return;
@@ -2450,18 +2497,15 @@ pub(super) fn paint(
             },
         );
     }
-    for (i, c, mut bg, action) in &mut buttons {
-        let f = match *i {
-            Interaction::Pressed => 0.28,
-            Interaction::Hovered => 0.14,
-            _ => 0.,
-        };
-        let fill = if action == Some(&Do(Action::Switch)) && !w.off && s.readings.at_risk > 0 {
-            DANGER_FILL
+    for (interaction, face, mut bg, mut border, action) in &mut buttons {
+        let face = if action == Some(&Do(Action::Switch)) && !w.off && s.readings.at_risk > 0 {
+            ButtonFace::DANGER
         } else {
-            c.0
+            *face
         };
-        bg.0 = fill.mix(&Color::WHITE, f);
+        let (fill, edge) = face.paint(*interaction);
+        bg.set_if_neq(fill);
+        border.set_if_neq(edge);
     }
     let rect = canvas(&window, scale.0, s);
     let brush = s.drag.and_then(|d| d.brush_hint(scale.0, rect));

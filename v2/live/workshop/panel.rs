@@ -1,7 +1,6 @@
 use super::{Action, Family, Service, View, Workshop, connector_quote, studio};
-use crate::live::inspect::{
-    BUTTON, DIM, GOLD, INK, LINE, MINT, MUTED, PANEL, PAPER, TILE, WARNING,
-};
+use crate::live::control::ButtonFace;
+use crate::live::inspect::{DIM, GOLD, INK, LINE, MINT, MUTED, PANEL, PAPER, TILE, WARNING};
 use bevy::{
     prelude::*,
     ui::{FocusPolicy, RelativeCursorPosition},
@@ -121,11 +120,10 @@ fn button(action: Action, width: f32, height: f32) -> impl Bundle {
             flex_shrink: 0.,
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
-            border: UiRect::all(px(1.)),
+            border: ButtonFace::border(),
             ..default()
         },
-        BackgroundColor(TILE),
-        BorderColor::all(LINE),
+        ButtonFace::STANDARD.paint(Interaction::None),
     )
 }
 
@@ -149,11 +147,10 @@ fn contact(list: &mut ChildSpawnerCommands, font: &Handle<Font>, i: usize, w: &W
             border_radius: BorderRadius::all(px(7.)),
             height: px(if w.cable() == Family::Mcs { 27. } else { 40. }),
             padding: UiRect::horizontal(px(12.)),
-            border: UiRect::all(px(1.)),
+            border: ButtonFace::border(),
             ..row(percent(100.), 5.)
         },
-        BackgroundColor(TILE),
-        BorderColor::all(TILE),
+        ButtonFace::STANDARD.paint(Interaction::None),
     ))
     .with_children(|r| {
         r.spawn((
@@ -677,30 +674,17 @@ pub(super) fn refresh(
             }
             _ => false,
         };
-        let (mut bg, mut edge) = match action {
-            Action::Replace if quote.is_err() && !garage => (INK, TILE),
-            Action::Replace if w.confirming => (GOLD, GOLD),
-            Action::Replace => (BUTTON, MINT.with_alpha(0.7)),
-            _ if selected => (TILE.mix(&GOLD, 0.125), GOLD),
-            Action::Pin(i) if touching[*i] => (TILE.mix(&MINT, 0.10), MINT.with_alpha(0.55)),
-            Action::Pin(_) => (TILE, TILE),
-            _ => (TILE, LINE),
+        let face = match action {
+            Action::Replace if quote.is_err() && !garage => ButtonFace::Disabled,
+            Action::Replace if w.confirming => ButtonFace::PRIMARY,
+            Action::Replace => ButtonFace::SERVICE,
+            _ if selected => ButtonFace::new(TILE.mix(&GOLD, 0.125), GOLD),
+            Action::Pin(i) if touching[*i] => ButtonFace::SERVICE,
+            _ => ButtonFace::STANDARD,
         };
-        if *i != Interaction::None && !(*action == Action::Replace && quote.is_err() && !garage) {
-            bg = bg.mix(
-                &PAPER,
-                if *i == Interaction::Pressed {
-                    0.19
-                } else {
-                    0.1
-                },
-            );
-            if !selected {
-                edge = DIM;
-            }
-        }
-        fill.set_if_neq(BackgroundColor(bg));
-        line.set_if_neq(BorderColor::all(edge));
+        let (bg, edge) = face.paint(*i);
+        fill.set_if_neq(bg);
+        line.set_if_neq(edge);
     }
     for (bar, mut node, mut bg) in &mut bars {
         let v = lead.contacts[bar.0];

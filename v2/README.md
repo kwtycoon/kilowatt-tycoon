@@ -124,7 +124,11 @@ If a technician takes the job, a hero posted there steps aside to watch or can l
 
 ### Connectors and wear
 
-Choose the cables on the charger card before placing it. The total includes the selected leads and any swivel guides. Dual heads share one charging channel. A mixed dispenser has CCS1 on A (right) and NACS on B (left). The heads age separately.
+Select a charger in **Build**. Where the model offers a choice, tap a plug face to choose the connector. The card shows the installed price. Open **Customize charger** for the finish and optional swivel guides. **Back to connectors** or **Esc** keeps those choices. You pay when you place the charger.
+
+Select an installed charger to inspect its active connector or open a repair. **Usage & cable protection** shows the session count, energy, revenue and anti-theft cable options. In connected play, choose **Usage history**. **Esc** returns to the live charger.
+
+Dual heads share one charging channel. A mixed dispenser has CCS1 on A (right) and NACS on B (left). The heads age separately.
 
 | Cabinet | Cable choices | Added cost |
 | --- | --- | --- |
@@ -205,7 +209,9 @@ The dimensions, wear rates and service costs are tuned for the game. [Physical h
 
 **During a shift.** A wrench above a charger and a card under the site name point to the same job. Tap either the wrench or **Garage** to see the quote. **Later** quiets that issue for the shift. A driver with a stuck plug gets priority. You can also choose **Manage → Garage** or press **J**. A selected charger takes priority over the suggested job. Opening the quote costs nothing.
 
-**Choose a job.** DC cabinets offer **Cable**, **Power rack** and **Air filter**. A cable fault takes priority. First Street starts with a damaged cable at 04 and a restricted filter at 03. The quote previews airflow after a free cleaning and the cost of a fresh filter. Select the cable and any optional swivel guide before accepting the price.
+**Choose a job.** DC cabinets offer **Cable**, **Power rack** and **Air filter**. A cable fault takes priority. First Street starts with a damaged cable at 04 and a restricted filter at 03. The filter quote previews airflow after a free cleaning and the cost of a fresh filter.
+
+**Cable quote.** Check the lead letter, plug and condition, then choose who will do the work. Open **Parts & costs** for the other lead, cart stock and price breakdown. Choose **Customize cable** for the finish or swivel guide. **C** opens each page in order. Inside customization, **C** cycles finishes and **U** toggles the guide. **Esc** or **Enter** returns one page. The repair and technician shortcuts work on the main quote only.
 
 | Choice | Who does the work | What you pay |
 | --- | --- | --- |

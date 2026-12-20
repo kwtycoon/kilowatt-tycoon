@@ -75,6 +75,10 @@ test('both tabs reconcile a sale, the closing demand estimate and the next utili
   })
   await button(a, 'Close Energy')
   await app.inspect(a, [4, 1])
+  assert.equal((await state(a)).inspector.Revenue, undefined)
+  await shown(a, 'Reboot charger', false)
+  await shown(a, 'Dispatch technician', false)
+  await button(a, 'Charger details')
   const checkCabinet = async today => {
     const { inspector } = await state(a)
     assert.equal(inspector.Name, 'Charger 02')
@@ -95,6 +99,9 @@ test('both tabs reconcile a sale, the closing demand estimate and the next utili
     'Reports/Completed': '1', 'Reports/Uptime': '85%',
   })
   await checkCabinet('0.0 kWh')
+  await key(a, 'Escape')
+  await shown(a, 'Close inspector')
+  assert.equal((await state(a)).inspector.Revenue, undefined)
   await button(a, 'Close inspector')
   await button(a, 'Show energy use')
   await readings(a, {

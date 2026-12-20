@@ -136,22 +136,23 @@ pub(super) fn manifest(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
         ui.metric(p, "Parts cart", at.into(), MINT);
     }
     for pair in Spare::ALL.chunks(2) {
-        p.spawn(row(6.)).with_children(|r| {
+        p.spawn(row(22.)).with_children(|r| {
             for &part in pair {
                 let ready = stock.has(part);
                 let color = if ready { MINT } else { GOLD };
                 r.spawn((
                     Node {
-                        border_radius: BorderRadius::all(px(6.)),
                         flex_grow: 1.,
                         flex_basis: px(0.),
-                        padding: UiRect::all(px(8.)),
+                        padding: UiRect::vertical(px(5.)),
+                        border: UiRect::bottom(px(1.)),
                         ..spaced()
                     },
-                    BackgroundColor(TILE),
+                    BorderColor::all(LINE),
+                    Pickable::IGNORE,
                 ))
                 .with_children(|bin| {
-                    bin.spawn(ui.label(part.name(), 14., PAPER));
+                    bin.spawn(ui.label(part.name(), 14., DIM));
                     bin.spawn(ui.label(if ready { "1" } else { "0" }, 16., color));
                 });
             }

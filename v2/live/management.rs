@@ -79,6 +79,8 @@ pub(super) fn escape(
     scene: Res<Scene>,
     state: Res<State<AppState>>,
     modals: Query<(), BlockingModal>,
+    mut details: Query<&mut inspect::Details>,
+    mut customizing: ResMut<super::hud::kit::Customizing>,
 ) {
     if scene.active
         && *state.get() == AppState::Playing
@@ -93,9 +95,15 @@ pub(super) fn escape(
             if mode.confirm_rental.take().is_none() {
                 mode.locations = false;
             }
-        } else if energy.open || selected.0.is_some() {
+        } else if energy.open {
             energy.open = false;
             selected.0 = None;
+        } else if let Some(unit) = selected.0 {
+            if !details.single_mut().is_ok_and(|mut page| page.back(unit)) {
+                selected.0 = None;
+            }
+        } else if customizing.0 == Some(build.selected_tool) {
+            customizing.0 = None;
         } else if build.selected_tool != BuildTool::Select || build.is_dragging {
             // Shared build input cancels a tool before a later press can
             // close the drawer or pause the shift.

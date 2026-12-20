@@ -1,7 +1,8 @@
 //! Compact links into the exact lead that needs attention. This is separate
 //! from faults. A worn connector can keep earning money at reduced power.
 use super::{ViewMode, panel};
-use crate::live::inspect::{DIM, GOLD, INK, LINE, PAPER, TILE, WARNING};
+use crate::live::control::ButtonFace;
+use crate::live::inspect::{DIM, GOLD, INK, PAPER, WARNING};
 use bevy::prelude::*;
 use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
@@ -97,7 +98,7 @@ pub(super) fn refresh(
     sites: Res<MultiSiteManager>,
     chargers: Query<(Entity, &Charger, &BelongsToSite)>,
     assets: Res<AssetServer>,
-    mut buttons: Query<(&Interaction, &mut BackgroundColor), With<InspectLead>>,
+    mut buttons: Query<(&Interaction, &mut BackgroundColor, &mut BorderColor), With<InspectLead>>,
 ) {
     let Ok((root, mut list, mut layout)) = slots.single_mut() else {
         return;
@@ -120,12 +121,10 @@ pub(super) fn refresh(
     if layout.display != shown {
         layout.display = shown;
     }
-    for (interaction, mut fill) in &mut buttons {
-        fill.set_if_neq(BackgroundColor(if *interaction == Interaction::None {
-            TILE
-        } else {
-            LINE
-        }));
+    for (interaction, mut fill, mut border) in &mut buttons {
+        let (bg, edge) = ButtonFace::STANDARD.paint(*interaction);
+        fill.set_if_neq(bg);
+        border.set_if_neq(edge);
     }
     if readings == list.0 {
         return;
@@ -165,12 +164,13 @@ pub(super) fn refresh(
                         reading.target,
                         Node {
                             border_radius: BorderRadius::all(px(7.)),
-                            padding: UiRect::axes(px(10.), px(8.)),
+                            padding: UiRect::axes(px(9.), px(6.)),
+                            border: ButtonFace::border(),
                             justify_content: JustifyContent::SpaceBetween,
                             align_items: AlignItems::Center,
                             ..default()
                         },
-                        BackgroundColor(TILE),
+                        ButtonFace::STANDARD.paint(Interaction::None),
                     ))
                     .with_children(|row| {
                         row.spawn(panel::text(
@@ -185,7 +185,7 @@ pub(super) fn refresh(
                             15.,
                             tint,
                         ));
-                        row.spawn(panel::text(font, "Inspect   ›", 14., DIM));
+                        row.spawn(panel::text(font, "Inspect   ›", 14., PAPER));
                     });
             }
             if list.0.len() > 3 {

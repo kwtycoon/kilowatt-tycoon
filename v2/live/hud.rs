@@ -39,6 +39,7 @@ pub(super) struct Photographing;
 pub(super) struct WorldLabels;
 
 pub(super) fn install(app: &mut App) {
+    app.add_systems(Last, super::connector_icon::draw);
     kit::install(app);
     let font = app
         .world()

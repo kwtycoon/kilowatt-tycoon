@@ -197,7 +197,7 @@ fn click(
         return;
     }
     for start in [
-        25, 64, 102, 126, 153, 171, 175, 213, 227, 300, 322, 325, 366, 376, 390, 392,
+        27, 64, 102, 126, 153, 171, 175, 213, 227, 300, 322, 325, 366, 376, 390, 392,
     ] {
         if frame == start || frame == start + 1 {
             send_key(KeyCode::Escape, Key::Escape, frame == start);
@@ -244,7 +244,7 @@ fn click(
             return;
         }
         pos
-    } else if frame == 21 {
+    } else if frame == 25 {
         let site = sites.active_site().unwrap();
         let pos = SiteGrid::grid_to_world(8, 5) + site.world_offset();
         projection
@@ -278,9 +278,10 @@ fn click(
             let matches = match frame {
                 8 | 180 => action == Some(&Action::Start),
                 13 => tool.is_some_and(|b| b.tool == BuildTool::ChargerL2),
-                15 => kit.get(entity).ok() == Some(&Pick::Finish(2)),
-                17 => kit.get(entity).ok() == Some(&Pick::Swivel),
-                19 => {
+                17 | 23 => kit.get(entity).ok() == Some(&Pick::Customize),
+                19 => kit.get(entity).ok() == Some(&Pick::Finish(2)),
+                21 => kit.get(entity).ok() == Some(&Pick::Swivel),
+                15 => {
                     kit.get(entity).ok()
                         == Some(&Pick::Wiring(
                             kilowatt_tycoon::systems::garage::Wiring::Nacs,
@@ -490,12 +491,14 @@ fn check(
             assert!(mode.compact && !mode.drawer);
         }
         11 => assert!(mode.drawer && !build.is_open),
-        20 => {
+        16 => capture(&mut commands, &mut test, "connectors"),
+        22 => capture(&mut commands, &mut test, "customize"),
+        24 => {
             assert_eq!(build.selected_tool, BuildTool::ChargerL2);
             test.cash = game.cash;
             capture(&mut commands, &mut test, "build");
         }
-        24 => {
+        27 => {
             assert_eq!(site.grid.get_charger_bays().len(), 1);
             assert!(site.grid.validate_for_open().can_open);
             let installed = chargers.single().expect("customized charger");
@@ -509,7 +512,7 @@ fn check(
             game.ledger.verify_cash(game.cash).unwrap();
             test.cash = game.cash;
         }
-        28 => {
+        29 => {
             assert!(mode.drawer, "Escape should put down the tool first");
             assert_eq!(build.selected_tool, BuildTool::Select);
         }

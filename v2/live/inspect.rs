@@ -18,6 +18,8 @@ use kilowatt_tycoon::{
     ui::{self, DockedInspector, RadialMenu, RadialMenuAction as Action, RadialMenuButton},
 };
 
+use super::connector_icon::Plug;
+use super::control::ButtonFace;
 use super::host::{Orders, Patrol, UnitOrder};
 use kwt_engine::rf::LinkState;
 mod network;
@@ -25,7 +27,6 @@ mod network;
 pub(super) const INK: Color = Color::srgb_u8(13, 22, 34);
 pub(super) const PANEL: Color = Color::srgb_u8(19, 31, 47);
 pub(super) const TILE: Color = Color::srgb_u8(28, 44, 63);
-pub(super) const BUTTON: Color = Color::srgb_u8(37, 55, 76);
 pub(super) const LINE: Color = Color::srgb_u8(51, 70, 93);
 pub(super) const PAPER: Color = Color::srgb_u8(239, 246, 254);
 pub(super) const DIM: Color = Color::srgb_u8(171, 190, 211);
@@ -46,6 +47,58 @@ pub(super) enum Command {
 
 #[derive(Component)]
 struct InspectorButton;
+
+#[derive(Component)]
+struct InspectorPlug;
+
+#[derive(Component, Default)]
+pub(super) struct Details {
+    unit: Option<Entity>,
+    open: bool,
+}
+
+impl Details {
+    pub(super) fn back(&mut self, selected: Entity) -> bool {
+        self.unit == Some(selected) && std::mem::take(&mut self.open)
+    }
+}
+
+#[derive(Component)]
+enum Section {
+    Live,
+    Fault,
+    Details,
+}
+
+#[derive(Component, Clone, Copy)]
+enum ButtonIcon {
+    Lock,
+    Wrench,
+}
+
+impl ButtonIcon {
+    fn spawn(self, row: &mut ChildSpawnerCommands, assets: &AssetServer) {
+        let (path, size, color) = match self {
+            Self::Lock => ("kw://v2/art/icons/lock.png", 13., MUTED),
+            Self::Wrench => ("kw://v2/art/icons/wrench.png", 19., MINT),
+        };
+        row.spawn((
+            self,
+            ImageNode {
+                color,
+                ..ImageNode::new(assets.load(path))
+            },
+            Node {
+                width: px(size),
+                height: px(size),
+                flex_shrink: 0.,
+                margin: UiRect::right(px(6.)),
+                ..default()
+            },
+            Pickable::IGNORE,
+        ));
+    }
+}
 
 #[derive(Component, Clone, Copy, Debug)]
 enum Field {
@@ -85,7 +138,7 @@ pub(super) fn install(app: &mut App) {
     }
     app.add_systems(
         PostUpdate,
-        (mount, visibility, refresh, style_buttons)
+        (mount, visibility, sections, refresh, style_buttons)
             .chain()
             .after(super::lens_controls)
             .before(UiSystems::Prepare),
@@ -94,13 +147,74 @@ pub(super) fn install(app: &mut App) {
 
 // Remember the selected charger for Manage → Garage. Hide its controls
 // while the player chooses an action or uses the camera in the same corner.
-fn visibility(mode: Res<super::ViewMode>, mut inspectors: Query<&mut Node, With<DockedInspector>>) {
+fn visibility(
+    mode: Res<super::ViewMode>,
+    scale: Res<UiScale>,
+    window: Single<&Window, With<bevy::window::PrimaryWindow>>,
+    mut inspectors: Query<&mut Node, With<DockedInspector>>,
+) {
     let display = if mode.manage || mode.view_controls {
         Display::None
     } else {
         Display::Flex
     };
+    // Fit the live content instead of stretching a short panel to the lot.
+    let limit = px((window.height() / scale.0 - 180.).clamp(130., 703.));
     for mut node in &mut inspectors {
+        if node.max_height != limit {
+            node.max_height = limit;
+        }
+        if node.display != display {
+            node.display = display;
+        }
+    }
+}
+
+fn sections(
+    menu: Query<&RadialMenu, With<DockedInspector>>,
+    chargers: Query<&Charger>,
+    tech: Res<kilowatt_tycoon::resources::TechnicianState>,
+    session: Option<Res<kilowatt_tycoon::network::Session>>,
+    mut toggle: Query<(&mut Details, Ref<Interaction>, &Children)>,
+    mut sections: Query<(&Section, &mut Node)>,
+    mut labels: Query<&mut Text>,
+) {
+    let (Ok(menu), Ok((mut details, interaction, children))) = (menu.single(), toggle.single_mut())
+    else {
+        return;
+    };
+    let entity = menu.charger_entity;
+    let Ok(charger) = chargers.get(entity) else {
+        return;
+    };
+    if details.unit != Some(entity) {
+        details.unit = Some(entity);
+        details.open = false;
+    } else if interaction.is_changed() && *interaction == Interaction::Pressed {
+        details.open = !details.open;
+    }
+    let caption = if details.open {
+        "‹   Back to charger"
+    } else if session.is_none() {
+        "Usage & cable protection   ›"
+    } else {
+        "Usage history   ›"
+    };
+    for child in children.iter() {
+        if let Ok(mut text) = labels.get_mut(child) {
+            text.set_if_neq(Text::new(caption));
+        }
+    }
+    let fault = charger.current_fault.is_some()
+        || tech.is_charger_queued(entity)
+        || charger.connectors.callout.is_some();
+    for (section, mut node) in &mut sections {
+        let show = match section {
+            Section::Live => !details.open,
+            Section::Fault => !details.open && fault,
+            Section::Details => details.open,
+        };
+        let display = if show { Display::Flex } else { Display::None };
         if node.display != display {
             node.display = display;
         }
@@ -203,11 +317,10 @@ fn button(grow: bool, height: f32) -> impl Bundle {
             flex_basis: px(0.),
             justify_content: JustifyContent::Center,
             align_items: AlignItems::Center,
-            border: UiRect::all(px(1.)),
+            border: ButtonFace::border(),
             ..default()
         },
-        BackgroundColor(BUTTON),
-        BorderColor::all(LINE),
+        ButtonFace::STANDARD.paint(Interaction::None),
     )
 }
 
@@ -227,13 +340,11 @@ fn mount(
                     position_type: PositionType::Absolute,
                     right: px(16.),
                     top: px(112.),
-                    bottom: px(68.),
                     width: px(352.),
                     max_height: px(703.),
                     padding: UiRect::axes(px(16.), px(14.)),
                     border: UiRect::all(px(1.)),
                     overflow: Overflow::scroll_y(),
-                    justify_content: JustifyContent::SpaceBetween,
                     ..column(7.)
                 },
                 GlobalZIndex(400),
@@ -328,8 +439,7 @@ fn mount(
                         .spawn((
                             Button,
                             InspectorButton,
-                            BackgroundColor(BUTTON),
-                            BorderColor::all(LINE),
+                            ButtonFace::STANDARD.paint(Interaction::None),
                             super::workshop::Open,
                             Name::new("Inspect connector"),
                             Node {
@@ -337,18 +447,24 @@ fn mount(
                                 width: percent(100.),
                                 height: px(34.),
                                 flex_shrink: 0.,
-                                border: UiRect::all(px(1.)),
+                                border: ButtonFace::border(),
                                 justify_content: JustifyContent::Center,
                                 align_items: AlignItems::Center,
+                                column_gap: px(7.),
                                 ..default()
                             },
                         ))
-                        .with_child(field(font, Field::Connector, 14.));
+                        .with_children(|button| {
+                            let plug = Plug(kilowatt_tycoon::components::ConnectorStandard::J1772);
+                            button.spawn((InspectorPlug, plug.icon(25.)));
+                            button.spawn(field(font, Field::Connector, 14.));
+                        });
                 });
                 if session.is_none() {
                     panel
                         .spawn((
                             Button,
+                            InspectorButton,
                             super::garage::Open,
                             Name::new("Garage · work on site"),
                             Node {
@@ -358,85 +474,101 @@ fn mount(
                                 flex_shrink: 0.,
                                 align_items: AlignItems::Center,
                                 justify_content: JustifyContent::Center,
-                                column_gap: px(8.),
+                                border: ButtonFace::border(),
                                 ..default()
                             },
-                            BackgroundColor(Color::srgb_u8(23, 71, 69)),
+                            ButtonFace::SERVICE.paint(Interaction::None),
                         ))
                         .with_children(|r| {
-                            r.spawn((
-                                ImageNode {
-                                    color: MINT,
-                                    ..ImageNode::new(assets.load("kw://v2/art/icons/wrench.png"))
-                                },
-                                Node {
-                                    width: px(19.),
-                                    height: px(19.),
-                                    ..default()
-                                },
-                                Pickable::IGNORE,
-                            ));
+                            ButtonIcon::Wrench.spawn(r, &assets);
+                            ButtonIcon::Lock.spawn(r, &assets);
                             r.spawn(field(font, Field::Garage, 15.));
                         });
                 }
-                panel.spawn(column(9.)).with_children(|session| {
-                    session.spawn(row()).with_children(|r| {
-                        r.spawn(field(font, Field::SessionTitle, 13.));
-                        r.spawn(field(font, Field::Rate, 14.));
+                panel
+                    .spawn((Section::Live, column(9.)))
+                    .with_children(|session| {
+                        session.spawn(row()).with_children(|r| {
+                            r.spawn(field(font, Field::SessionTitle, 13.));
+                            r.spawn(field(font, Field::Rate, 14.));
+                        });
+                        session.spawn(row()).with_children(|r| {
+                            r.spawn(field(font, Field::Driver, 15.));
+                            r.spawn(field(font, Field::Progress, 14.));
+                        });
+                        track(session, Gauge::Charge, MINT);
                     });
-                    session.spawn(row()).with_children(|r| {
-                        r.spawn(field(font, Field::Driver, 15.));
-                        r.spawn(field(font, Field::Progress, 14.));
-                    });
-                    track(session, Gauge::Charge, MINT);
-                });
-                panel.spawn(column(7.)).with_children(|service| {
-                    service.spawn(row()).with_children(|r| {
-                        r.spawn(label(font, "TECHNICIAN", 13., DIM));
-                        r.spawn(field(font, Field::Tech, 14.));
-                    });
-                    service.spawn(field(font, Field::Guidance, 14.));
-                    service.spawn(row()).with_children(|r| {
-                        r.spawn((
-                            button(true, 38.),
-                            super::host::Order::Unit,
-                            Name::new("Send hero"),
-                        ))
-                        .with_child((label(font, "", 15., MINT), Name::new("Inspector/Hero")));
-                    });
-                    service.spawn(row()).with_children(|r| {
-                        for action in [Action::Reboot, Action::Dispatch] {
-                            r.spawn((
-                                button(true, 38.),
-                                RadialMenuButton { action },
-                                Name::new(if action == Action::Reboot {
-                                    "Reboot charger"
-                                } else {
-                                    "Dispatch technician"
-                                }),
-                            ))
-                            .with_child(label(font, "", 14., PAPER));
-                        }
-                    });
-                    if session.is_none() {
+                panel
+                    .spawn((Section::Live, column(7.)))
+                    .with_children(|service| {
+                        service.spawn((Section::Fault, row())).with_children(|r| {
+                            r.spawn(label(font, "TECHNICIAN", 13., DIM));
+                            r.spawn(field(font, Field::Tech, 14.));
+                        });
+                        service.spawn(field(font, Field::Guidance, 14.));
                         service.spawn(row()).with_children(|r| {
                             r.spawn((
-                                button(true, 42.),
-                                RadialMenuButton {
-                                    action: Action::UpgradeAntiTheft,
-                                },
-                                Name::new("Cable protection"),
+                                button(true, 38.),
+                                super::host::Order::Unit,
+                                Name::new("Send hero"),
                             ))
-                            .with_child(label(font, "", 15., PAPER));
+                            .with_children(|button| {
+                                ButtonIcon::Lock.spawn(button, &assets);
+                                button.spawn((
+                                    label(font, "", 15., MINT),
+                                    Name::new("Inspector/Hero"),
+                                ));
+                            });
                         });
-                    }
+                        service.spawn((Section::Fault, row())).with_children(|r| {
+                            for action in [Action::Reboot, Action::Dispatch] {
+                                r.spawn((
+                                    button(true, 38.),
+                                    RadialMenuButton { action },
+                                    Name::new(if action == Action::Reboot {
+                                        "Reboot charger"
+                                    } else {
+                                        "Dispatch technician"
+                                    }),
+                                ))
+                                .with_children(|button| {
+                                    ButtonIcon::Lock.spawn(button, &assets);
+                                    button.spawn(label(font, "", 14., PAPER));
+                                });
+                            }
+                        });
+                    });
+                panel.spawn(row()).with_children(|r| {
+                    r.spawn((
+                        button(true, 37.),
+                        Details::default(),
+                        Name::new("Charger details"),
+                    ))
+                    .with_child(label(font, "", 14., PAPER));
                 });
-                panel.spawn(card()).with_children(|usage| {
-                    reading(usage, font, "Sessions", Field::Sessions);
-                    reading(usage, font, "Energy today", Field::Today);
-                    reading(usage, font, "Lifetime energy", Field::Lifetime);
-                    reading(usage, font, "Charging revenue", Field::Revenue);
-                });
+                panel
+                    .spawn((Section::Details, card()))
+                    .with_children(|usage| {
+                        reading(usage, font, "Sessions", Field::Sessions);
+                        reading(usage, font, "Energy today", Field::Today);
+                        reading(usage, font, "Lifetime energy", Field::Lifetime);
+                        reading(usage, font, "Charging revenue", Field::Revenue);
+                    });
+                if session.is_none() {
+                    panel.spawn((Section::Details, row())).with_children(|r| {
+                        r.spawn((
+                            button(true, 42.),
+                            RadialMenuButton {
+                                action: Action::UpgradeAntiTheft,
+                            },
+                            Name::new("Cable protection"),
+                        ))
+                        .with_children(|button| {
+                            ButtonIcon::Lock.spawn(button, &assets);
+                            button.spawn(label(font, "", 15., PAPER));
+                        });
+                    });
+                }
             });
     }
 }
@@ -727,12 +859,16 @@ fn refresh(
     mode: Res<super::ViewMode>,
     mut fields: Query<(&Field, &mut Text, &mut TextColor, &mut Node), Without<Gauge>>,
     mut bars: Query<(&Gauge, &mut Node)>,
+    mut plugs: Query<&mut Plug, With<InspectorPlug>>,
 ) {
     let Ok(menu) = menu.single() else { return };
     let entity = menu.charger_entity;
     let Ok((c, belongs, cabinet)) = chargers.get(entity) else {
         return;
     };
+    for mut icon in &mut plugs {
+        icon.set_if_neq(Plug(c.lead_set().standard(lead(c))));
+    }
     let station_status = displayed
         .as_ref()
         .filter(|s| s.0.id == belongs.site_id.0)
@@ -1155,7 +1291,12 @@ fn style_buttons(
         Res<MultiSiteManager>,
         Option<Res<kilowatt_tycoon::network::Session>>,
     ),
-    (orders, patrol, profile): (Orders, Res<Patrol>, Res<PlayerProfile>),
+    (orders, patrol, profile, repairs): (
+        Orders,
+        Res<Patrol>,
+        Res<PlayerProfile>,
+        super::equipment::Repairs,
+    ),
     menu: Query<&RadialMenu, With<DockedInspector>>,
     chargers: Query<&Charger>,
     (build, mode): (Res<BuildState>, Res<super::ViewMode>),
@@ -1164,7 +1305,7 @@ fn style_buttons(
             &Interaction,
             &Children,
             Option<&Command>,
-            Has<super::workshop::Open>,
+            Has<super::garage::Open>,
             Option<&RadialMenuButton>,
             Option<&ui::ButtonPressFlash>,
             Has<super::host::Order>,
@@ -1173,7 +1314,10 @@ fn style_buttons(
         ),
         With<InspectorButton>,
     >,
-    mut labels: Query<(&mut Text, &mut TextColor)>,
+    (mut labels, mut icons): (
+        Query<(&mut Text, &mut TextColor)>,
+        Query<(&ButtonIcon, &mut Node)>,
+    ),
 ) {
     let Ok(menu) = menu.single() else { return };
     let entity = menu.charger_entity;
@@ -1190,73 +1334,74 @@ fn style_buttons(
         .active_site()
         .zip(profile.character)
         .map(|(s, k)| (patrol.command(entity, c, s, &orders), k));
-    for (interaction, children, command, open, action, flash, order, mut bg, mut border) in
+    for (interaction, children, command, garage, action, flash, order, mut bg, mut border) in
         &mut buttons
     {
         let active = mode
             .detail
             .is_some_and(|d| d.unit == entity && Some(d.view.button()) == command.copied());
-        let mut fill = BUTTON;
+        let mut face = ButtonFace::STANDARD;
         let mut tint = PAPER;
-        let mut stroke = LINE;
-        let mut enabled = true;
-        if let Some(button) = action {
-            enabled = !(button.action == Action::Dispatch && helping)
-                && ui::is_action_enabled(button.action, c, entity, tech, Some(&orders.game));
-            if !enabled {
-                fill = INK;
+        if restricted && (action.is_some() || order) {
+            face = ButtonFace::Disabled;
+            tint = MUTED;
+        } else if let Some(button) = action {
+            if (button.action == Action::Dispatch && helping)
+                || !ui::is_action_enabled(button.action, c, entity, tech, Some(&orders.game))
+            {
+                face = ButtonFace::Disabled;
                 tint = MUTED;
-                stroke = TILE;
             } else if ui::is_action_recommended(button.action, c) {
-                fill = GOLD;
+                face = ButtonFace::PRIMARY;
                 tint = INK;
-                stroke = GOLD;
             } else if button.action == Action::UpgradeAntiTheft {
                 tint = if c.anti_theft_cable { PAPER } else { MINT };
             }
+        } else if garage {
+            // A booked job still opens its progress card.
+            face = if repairs.booking(c).is_some()
+                || (!tech.is_charger_queued(entity)
+                    && kilowatt_tycoon::systems::garage::eligible(c))
+            {
+                ButtonFace::SERVICE
+            } else {
+                ButtonFace::Disabled
+            };
         } else if order {
-            enabled = offer.is_some_and(|(cmd, _)| {
+            if offer.is_some_and(|(cmd, _)| {
                 !matches!(cmd, UnitOrder::Short { .. } | UnitOrder::TechnicianAssigned)
-            });
-            if enabled {
-                fill = Color::srgb_u8(23, 71, 69);
-                stroke = Color::srgb_u8(37, 100, 89);
+            }) {
+                face = ButtonFace::SERVICE;
                 tint = MINT;
             } else {
-                fill = INK;
-                stroke = TILE;
+                face = ButtonFace::Disabled;
                 tint = if offer.is_some() { GOLD } else { MUTED };
             }
         } else if command == Some(&Command::Focus) {
             tint = GOLD;
         } else if matches!(command, Some(Command::Meter | Command::Cable)) {
             if active {
-                fill = MINT;
+                face = ButtonFace::SELECTED;
                 tint = INK;
             } else {
                 tint = MINT;
             }
         }
-        if restricted && (action.is_some() || order) {
-            fill = INK;
-            tint = MUTED;
-            stroke = TILE;
-        } else if flash.is_some() {
-            stroke = WARNING;
-        } else if enabled && *interaction != Interaction::None {
-            fill = fill.mix(
-                &PAPER,
-                if *interaction == Interaction::Hovered {
-                    0.12
-                } else {
-                    0.22
-                },
-            );
-            stroke = DIM;
+        let disabled = matches!(face, ButtonFace::Disabled);
+        let (fill, mut edge) = face.paint(*interaction);
+        if flash.is_some() && !disabled {
+            edge = BorderColor::all(WARNING);
         }
-        bg.set_if_neq(BackgroundColor(fill));
-        border.set_if_neq(BorderColor::all(stroke));
+        bg.set_if_neq(fill);
+        border.set_if_neq(edge);
         for child in children.iter() {
+            if let Ok((icon, mut node)) = icons.get_mut(child) {
+                let show = matches!(icon, ButtonIcon::Lock) == disabled;
+                let display = if show { Display::Flex } else { Display::None };
+                if node.display != display {
+                    node.display = display;
+                }
+            }
             if let Ok((mut text, mut color)) = labels.get_mut(child) {
                 if order {
                     let title = offer
@@ -1284,10 +1429,81 @@ fn style_buttons(
                         (_, true) => "Back [M]",
                     }));
                 }
-                if !open {
+                // Live connector, Garage and network fields own their status colors.
+                if command.is_some() || order || action.is_some() {
                     color.set_if_neq(TextColor(tint));
                 }
             }
         }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn the_inspector_unlocks_cable_protection_when_the_price_becomes_affordable() {
+    use kilowatt_tycoon::resources::{
+        GameState, HeroAssignment, RepairRequestRegistry, TechnicianApproach, TechnicianState,
+    };
+
+    let mut app = App::new();
+    crate::live::register_assets(&mut app);
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+        .init_asset::<Image>()
+        .init_asset::<Font>()
+        .init_resource::<BuildState>()
+        .init_resource::<GameState>()
+        .init_resource::<HeroAssignment>()
+        .init_resource::<MultiSiteManager>()
+        .init_resource::<Patrol>()
+        .init_resource::<PlayerProfile>()
+        .init_resource::<RepairRequestRegistry>()
+        .init_resource::<TechnicianApproach>()
+        .init_resource::<TechnicianState>()
+        .init_resource::<super::ViewMode>()
+        .add_systems(Update, (mount, sections, style_buttons).chain());
+    let unit = Charger::default();
+    let price = unit.anti_theft_cable_price();
+    let charger_entity = app.world_mut().spawn(unit).id();
+    app.world_mut()
+        .spawn((RadialMenu { charger_entity }, DockedInspector));
+    app.update();
+    let world = app.world_mut();
+    for (section, node) in world.query::<(&Section, &Node)>().iter(world) {
+        assert_eq!(
+            node.display == Display::Flex,
+            matches!(section, Section::Live)
+        );
+    }
+    *world
+        .query_filtered::<&mut Interaction, With<Details>>()
+        .single_mut(world)
+        .unwrap() = Interaction::Pressed;
+    for (balance, locked) in [(price - 1, true), (price, false), (0, true)] {
+        app.world_mut()
+            .resource_mut::<GameState>()
+            .reset_with_cash(balance as f32);
+        app.update();
+        let world = app.world_mut();
+        for (section, node) in world.query::<(&Section, &Node)>().iter(world) {
+            assert_eq!(
+                node.display == Display::Flex,
+                matches!(section, Section::Details)
+            );
+        }
+        let (_, children, edge) = world
+            .query::<(&RadialMenuButton, &Children, &BorderColor)>()
+            .iter(world)
+            .find(|(button, ..)| button.action == Action::UpgradeAntiTheft)
+            .unwrap();
+        let lock = children
+            .iter()
+            .find(|&id| matches!(world.get::<ButtonIcon>(id), Some(ButtonIcon::Lock)))
+            .unwrap();
+        assert_eq!(
+            world.get::<Node>(lock).unwrap().display == Display::Flex,
+            locked
+        );
+        assert_eq!(edge.top == edge.bottom, locked);
+        assert_eq!(world.resource::<GameState>().cash, balance as f32);
     }
 }

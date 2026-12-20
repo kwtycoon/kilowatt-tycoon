@@ -203,6 +203,9 @@ impl Session {
         if self.paused {
             return Some(self.pause_default());
         }
+        if self.cable_brief() && self.quote_page != QuotePage::Service {
+            return Some(BackToQuote);
+        }
         if self.briefing {
             return (self.occupancy == BayStatus::Free).then_some(Hero);
         }
@@ -317,6 +320,9 @@ impl Session {
             return self.exit_options();
         }
         if self.leaving() || w.recheck || w.recovery || self.empty_at_bay() {
+            return list;
+        }
+        if self.cable_brief() && self.quote_page != QuotePage::Service {
             return list;
         }
         if self.briefing {
@@ -516,8 +522,10 @@ impl Session {
             Hire => "Queue technician",
             AfterVisit => "Service after visit",
             SendAway(_) => return format!("Send driver away    {} rep", BayStatus::REPUTATION),
-            PartsAndCosts if self.parts_expanded => "Hide parts & costs",
             PartsAndCosts => "Parts & costs",
+            CustomizeCable => "Customize cable",
+            BackToQuote if self.quote_page == QuotePage::Customize => "Back to parts",
+            BackToQuote => "Back to quote",
             Guidance if self.guided => "Hide hints",
             Guidance => "Show hints",
             Leave => "Leave repair",
@@ -873,6 +881,40 @@ fn scene_pointer(pointer: &GamePointer, touches: &Touches) -> ScenePointer {
     }
 }
 
+// A submenu owns its shortcuts. A stale press, T or a numbered shortcut
+// from the quote must never dispatch someone while browsing parts.
+fn browse(
+    page: QuotePage,
+    w: &Work,
+    keys: &ButtonInput<KeyCode>,
+    clicked: Option<ButtonAction>,
+) -> Option<ButtonAction> {
+    if keys.just_pressed(KeyCode::Enter) {
+        return Some(BackToQuote);
+    }
+    if keys.just_pressed(KeyCode::KeyP) {
+        return Some(Pause);
+    }
+    let next = match page {
+        QuotePage::Parts if keys.just_pressed(KeyCode::KeyC) => Some(CustomizeCable),
+        QuotePage::Parts if keys.just_pressed(KeyCode::KeyA) => Some(Do(Select(0))),
+        QuotePage::Parts if keys.just_pressed(KeyCode::KeyB) => Some(Do(Select(1))),
+        QuotePage::Customize if keys.just_pressed(KeyCode::KeyC) => {
+            Some(Do(Finish((w.finish + 1) % 3)))
+        }
+        QuotePage::Customize if keys.just_pressed(KeyCode::KeyU) => Some(Do(Upgrade)),
+        _ => clicked,
+    }?;
+    match (page, next) {
+        (_, BackToQuote | Pause | Guidance)
+        | (QuotePage::Parts, CustomizeCable)
+        | (QuotePage::Customize, Do(Finish(_))) => Some(next),
+        (QuotePage::Parts, Do(Select(i))) if i < w.count => Some(next),
+        (QuotePage::Customize, Do(Upgrade)) if !w.guides[w.head] => Some(next),
+        _ => None,
+    }
+}
+
 pub(super) fn read(s: &mut Session, input: &mut Input) -> Option<ButtonAction> {
     let keys = &mut input.keys;
     let esc = keys.just_pressed(KeyCode::Escape);
@@ -920,6 +962,13 @@ pub(super) fn read(s: &mut Session, input: &mut Input) -> Option<ButtonAction> {
         }
         return s.manipulate(input, clicked, esc);
     }
+    if s.cable_brief() && s.quote_page != QuotePage::Service {
+        return if esc {
+            Some(BackToQuote)
+        } else {
+            browse(s.quote_page, w, keys, clicked)
+        };
+    }
     if esc || keys.just_pressed(KeyCode::KeyP) {
         return Some(if s.paused {
             Resume
@@ -940,8 +989,19 @@ pub(super) fn read(s: &mut Session, input: &mut Input) -> Option<ButtonAction> {
         keys.clear_just_pressed(KeyCode::KeyG);
         return Some(Guidance);
     }
+    if s.briefing
+        && matches!(
+            clicked,
+            Some(Do(Finish(_) | Upgrade | Select(_)) | CustomizeCable | BackToQuote)
+        )
+    {
+        return None;
+    }
     if let Some(action) = clicked {
         return Some(action);
+    }
+    if s.cable_brief() && keys.just_pressed(KeyCode::KeyC) {
+        return Some(PartsAndCosts);
     }
     // T is always the paid order. A driver clearing the bay on the same
     // frame as 1 (free hold) must never turn that key into a purchase.
@@ -1058,6 +1118,9 @@ pub(super) fn read(s: &mut Session, input: &mut Input) -> Option<ButtonAction> {
     }
     if keys.just_pressed(KeyCode::KeyF) {
         return Some(Return);
+    }
+    if s.briefing {
+        return None;
     }
     if keys.just_pressed(KeyCode::KeyA) {
         return Some(Do(Select(0)));
@@ -1314,6 +1377,29 @@ mod tests {
         assert_eq!(w.count, 2);
         w.arrive(Bay);
         w
+    }
+
+    #[test]
+    fn browsing_the_quote_never_dispatches_or_changes_hidden_options() {
+        let w = ticket(0);
+        for page in [QuotePage::Parts, QuotePage::Customize] {
+            let mut keys = ButtonInput::default();
+            for action in [Hire, Hero, Exit, AfterVisit, Do(Plan(ServiceTask::Filter))] {
+                assert_eq!(browse(page, &w, &keys, Some(action)), None);
+            }
+            keys.press(KeyCode::KeyT);
+            keys.press(KeyCode::Digit1);
+            assert_eq!(browse(page, &w, &keys, None), None);
+            keys.press(KeyCode::Enter);
+            assert_eq!(browse(page, &w, &keys, Some(Hire)), Some(BackToQuote));
+        }
+        let mut keys = ButtonInput::default();
+        keys.press(KeyCode::KeyU);
+        assert_eq!(browse(QuotePage::Parts, &w, &keys, None), None);
+        assert_eq!(
+            browse(QuotePage::Customize, &w, &keys, None),
+            Some(Do(Upgrade))
+        );
     }
 
     fn act(w: &mut Work, a: Action, funds: f32) {

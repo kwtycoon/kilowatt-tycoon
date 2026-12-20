@@ -24,7 +24,9 @@ This is the fictional game’s [Garage](../../v2/live/garage.rs), with its [work
 | Choose A or B | Service | Local | Gap | NET-008 | A selects the first head and B the second where fitted. An authorized job cannot transfer a paid replacement to another lead. | Work.Select |
 | Choose replacement finish, C | Service | Local | Gap | NET-008 | Cycle Factory, Teal and Orange. Commit the selection with the job, independent of the Build kit. | Work.Finish |
 | Choose factory or swivel guide, U | Service | Local | Gap | NET-008 | Show the $85 option and refreshed quote. Charge only when the corresponding work commits. | Work.Upgrade |
-| Parts & costs | Service | Local | Gap | NET-008 | Review the cart, cable choices and itemized estimate before selecting the operator or technician. Expanding the quote has no effect on the company. | Garage.PartsAndCosts |
+| Parts & costs | Service | Local | Gap | NET-008 | Open a separate page for connector selection, cart and itemized estimate. C opens parts from the quote. | Garage.PartsAndCosts |
+| Customize cable | Service | Local | Gap | NET-008 | Open finish and swivel options from Parts & costs with the button or C. Keep dispatch and repair shortcuts inactive on both pages. | Garage.CustomizeCable |
+| Back to parts or quote | Service | Local | Gap | NET-008 | Go up one level with the button, Escape or Enter without hiring or starting a repair. | Garage.BackToQuote, [Fn.browse](../../v2/live/garage/controls.rs) |
 | Repair as the hero | Service | Write | Gap | NET-008 | Authorize the selected task with the site’s hero and a current parts quote. Bind the target, actor, warranty and stocked cart. | Garage.Hero |
 | Call, book or queue technician, T | Service | Write | Gap | NET-008 | Check occupancy and worker availability, travel and labor estimate, warranty and existing dispatch. Create one work order. This is distinct from dispatching an ordinary fault. | Garage.Hire |
 | Bring cart to job | Cart | Write | Gap | NET-008 | Assign the current site cart to the service target. Show the route and wait for actual arrival. | Garage.BringCart, JobPin.Handle, JobPin.Bay, JobPin.Trail |

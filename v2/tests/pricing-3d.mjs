@@ -181,6 +181,7 @@ test('both inspectors agree with the power limits, time of use boundary and ledg
   near(dollars, expectedDollars, 0.00001)
   assert.equal(outlet().receipts, 1)
   for (const p of tabs) {
+    await button(p, 'Charger details')
     assert.equal((await state(p)).inspector.Revenue, '$2.32')
   }
   app.check()

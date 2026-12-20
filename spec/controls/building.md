@@ -43,6 +43,7 @@ The game’s [catalog](../../src/ui/sidebar/mod.rs) has six charger models and 1
 | Original lead | Lot | Local | View | Required | Use the model’s J1772, CCS1 or MCS fit. Include the resulting configuration in the quote and installation. | Lead.Original, Connector.J1772, Connector.Ccs1, Connector.Mcs |
 | NACS kit | Lot | Local | View | Required | Offered for L2, 100, 150 and 350 kW models. Add $125 per AC lead or $750 per DC lead. | Lead.Nacs, Connector.Nacs |
 | CCS1 and NACS kit | Lot | Local | View | Required | Offered at 150 and 350 kW. Two heads share one cabinet and meter. Do not simulate simultaneous independent sessions. | Lead.Mixed |
+| Customize charger and Back to connectors | Lot | Local | View | Required | Show the finish and optional guides separately from connector type and price. Opening or leaving this page preserves the kit without placing equipment. | Kit.Customize |
 | Choose a finish | Lot | Local | View | Required | Select one of three finishes. Commit it on this purchase only and preserve it on restore. | Kit.Finish |
 | Reinforced lead guides | Lot | Local | View | Required | Toggle the optional kit. Add $85 per applicable lead to the installed quote. Carry the guide on the cabinet. | Kit.Swivel |
 

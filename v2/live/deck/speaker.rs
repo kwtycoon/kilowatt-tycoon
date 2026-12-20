@@ -1,5 +1,6 @@
 //! The same switch on the station bar and the repair toolbar.
 use super::{MINT, PAPER};
+use crate::live::control::ButtonFace;
 use bevy::{ecs::hierarchy::ChildSpawnerCommands, prelude::*};
 use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
@@ -28,13 +29,14 @@ pub(in crate::live) fn speaker(parent: &mut ChildSpawnerCommands, assets: &Asset
             Name::new("Toggle sound"),
             Node {
                 border_radius: BorderRadius::all(px(9)),
+                border: ButtonFace::border(),
                 width: px(40),
                 height: px(40),
                 align_items: AlignItems::Center,
                 justify_content: JustifyContent::Center,
                 ..default()
             },
-            BackgroundColor::default(),
+            ButtonFace::STANDARD.paint(Interaction::None),
         ))
         .with_children(|button| {
             button.spawn((
@@ -102,7 +104,15 @@ pub(super) fn sync(
     (sound, music): (Res<SoundEnabled>, Res<MusicVolume>),
     (sites, clock): (Res<MultiSiteManager>, Res<GameClock>),
     scale: Res<UiScale>,
-    mut buttons: Query<(&mut Node, &Interaction, &mut BackgroundColor), With<Speaker>>,
+    mut buttons: Query<
+        (
+            &mut Node,
+            &Interaction,
+            &mut BackgroundColor,
+            &mut BorderColor,
+        ),
+        With<Speaker>,
+    >,
     mut icons: Query<(&mut ImageNode, &mut Node), GlyphFilter>,
     mut captions: Query<(&ChildOf, &Children, &mut Node), CaptionFilter>,
     mut labels: Query<&mut Text>,
@@ -115,20 +125,15 @@ pub(super) fn sync(
     } else {
         width.min(52.)
     };
-    for (mut node, interaction, mut bg) in &mut buttons {
+    for (mut node, interaction, mut bg, mut border) in &mut buttons {
         if node.width != px(width) || node.height != px(height) {
             node.width = px(width);
             node.height = px(height);
             node.margin = UiRect::vertical(px((40. - height) * 0.5));
         }
-        let color = match interaction {
-            Interaction::Pressed => Color::srgb_u8(55, 94, 105),
-            Interaction::Hovered => Color::srgb_u8(42, 66, 86),
-            _ => Color::srgba(0.68, 0.81, 0.93, 0.12),
-        };
-        if bg.0 != color {
-            bg.0 = color;
-        }
+        let (fill, edge) = ButtonFace::STANDARD.paint(*interaction);
+        bg.set_if_neq(fill);
+        border.set_if_neq(edge);
     }
     for (mut icon, mut node) in &mut icons {
         let size = px((width * 0.62).clamp(26., 36.));
@@ -144,7 +149,7 @@ pub(super) fn sync(
     for (parent, children, mut node) in &mut captions {
         let hovered = buttons
             .get(parent.parent())
-            .is_ok_and(|(_, i, _)| *i == Interaction::Hovered);
+            .is_ok_and(|(_, i, ..)| *i == Interaction::Hovered);
         let display = if hovered {
             Display::Flex
         } else {

@@ -4,7 +4,7 @@ use super::{PLAN, Run, drive};
 use crate::live::{
     charger::garage::Part,
     garage::{
-        self, ButtonAction, Garage,
+        self, ButtonAction, Garage, QuotePage,
         flow::{Choice, ServiceFlow},
     },
     record::Recording,
@@ -461,7 +461,12 @@ fn press(
         return;
     }
     t.wait += 1;
-    if t.canopy && s.briefing && w.finish == 0 && (10..=15).contains(&t.wait) {
+    if t.canopy
+        && s.briefing
+        && s.quote_page == QuotePage::Service
+        && w.finish == 0
+        && (10..=15).contains(&t.wait)
+    {
         // The cut A lead starts just right of centre. Orbit toward that
         // side to reach the column within the camera's yaw limits.
         let from = vec2(window.width() * 0.42, window.height() * 0.28);
@@ -530,20 +535,15 @@ fn press(
     }
     let keyboard = t.ac && !t.live;
     if s.briefing {
-        if w.finish == 0 {
-            action = ButtonAction::Do(Action::Finish(1));
-            // Cable tickets collapse the finish controls until the player opens the quote.
-            if !keyboard
-                && ui.iter().any(|(b, _)| *b == ButtonAction::PartsAndCosts)
-                && !ui.iter().any(|(b, _)| *b == action)
-            {
-                action = ButtonAction::PartsAndCosts;
-            }
-        } else if !w.stock[0] {
-            action = ButtonAction::Do(Action::Upgrade);
-        } else {
-            action = ButtonAction::Hero;
-        }
+        action = match (s.quote_page, w.finish == 0, w.stock[0]) {
+            (QuotePage::Service, false, true) => ButtonAction::Hero,
+            (QuotePage::Service, _, _) => ButtonAction::PartsAndCosts,
+            (QuotePage::Parts, false, true) => ButtonAction::BackToQuote,
+            (QuotePage::Parts, _, _) => ButtonAction::CustomizeCable,
+            (QuotePage::Customize, true, _) => ButtonAction::Do(Action::Finish(1)),
+            (QuotePage::Customize, _, false) => ButtonAction::Do(Action::Upgrade),
+            (QuotePage::Customize, _, true) => ButtonAction::BackToQuote,
+        };
     } else if t.dc.is_some() && w.door && t.view < 18 {
         action = match t.view {
             0 => ButtonAction::Inspect(Part::Controller),
@@ -737,7 +737,9 @@ fn press(
     t.wait = 0;
     if keyboard {
         keys.press(match action {
-            ButtonAction::Do(Action::Finish(_)) => KeyCode::KeyC,
+            ButtonAction::PartsAndCosts
+            | ButtonAction::CustomizeCable
+            | ButtonAction::Do(Action::Finish(_)) => KeyCode::KeyC,
             ButtonAction::Do(Action::Upgrade) => KeyCode::KeyU,
             _ => {
                 assert_eq!(Some(action), s.primary());
@@ -1133,7 +1135,12 @@ fn observe(
         }
         assert!(clock.in_service());
         let w = s.work();
-        if t.canopy && s.briefing && w.finish == 0 && t.wait == 12 {
+        if t.canopy
+            && s.briefing
+            && s.quote_page == QuotePage::Service
+            && w.finish == 0
+            && t.wait == 12
+        {
             assert!(
                 orbit.yaw.cos().abs() < 0.15,
                 "side-on service camera at {} rad",
@@ -1262,7 +1269,11 @@ fn observe(
         } else if matches!(w.test, Test::Failed(_)) && w.remaining <= 0. {
             Some("failed")
         } else if s.briefing && t.wait >= 7 {
-            Some(if w.stock[0] { "kit" } else { "brief" })
+            match s.quote_page {
+                QuotePage::Service => Some("brief"),
+                QuotePage::Parts => Some("parts"),
+                QuotePage::Customize => w.stock[0].then_some("kit"),
+            }
         } else if s.primary() == Some(ButtonAction::BringCart) && t.wait >= 15 {
             Some("cart")
         } else if s.pushing_cart() && w.elapsed > 1.5 {

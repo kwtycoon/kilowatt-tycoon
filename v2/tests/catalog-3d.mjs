@@ -2,7 +2,7 @@
 // identity, balance and revision. No tab gets to invent a purchase receipt.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { button, click, key, mesa, readings, shown, state, tap } from './game-page.mjs'
+import { button, capture, click, key, mesa, readings, shown, state, tap } from './game-page.mjs'
 import { installedCompany } from './installed-company.mjs'
 
 const timeout = mesa ? 900_000 : 300_000
@@ -64,13 +64,23 @@ test('compare all charger cards and install the configured leads once on the sel
     'Build/ChargerDCFC150/Price': '$80k', 'Build/ChargerDCFC150/Spec': '1 space  ·  2 leads · CCS1 / NACS',
     'Build/ChargerDCFC350/Price': '$150k', 'Build/ChargerMCS1000/Price': '$300k',
   })
+  await capture(a, 'controller', 'charger-connectors')
+  await shown(a, 'Factory', false)
+  await shown(a, 'Fit swivel guides', false)
+  await tap(a, 'Customize charger')
+  await shown(a, 'CCS1 + NACS', false)
+  await readings(a, { 'Build/ChargerDCFC150/Price': '$80k' })
   await tap(a, 'Orange')
   await tap(a, 'Fit swivel guides')
-  await tap(a, 'CCS1 + NACS')
   await readings(a, {
-    'Build/ChargerDCFC150/Price': '$80,920',
+    'Build/ChargerDCFC150/Price': '$80,170',
     'Build/Kit': 'Orange   ·   30% less latch wear, 45% less wave flex',
   })
+  await capture(a, 'controller', 'charger-customize')
+  await tap(a, 'Back to connectors')
+  await shown(a, 'Orange', false)
+  await tap(a, 'CCS1 + NACS')
+  await readings(a, { 'Build/ChargerDCFC150/Price': '$80,920' })
   assert.equal((await state(b)).selected_build_tool, null)
   assert.deepEqual(app.writes, [])
   const fitted = []
@@ -94,14 +104,21 @@ test('compare all charger cards and install the configured leads once on the sel
   await install('DCFC150', [6, 5], 80920, 150, ['Ccs1', 'Nacs'], { wiring: 'Mixed', finish: 2, swivel: true })
   await key(a, 'Digit1')
   await shown(a, 'CCS1 + NACS', false)
+  await capture(a, 'controller', 'ac-connectors')
+  await tap(a, 'Customize charger')
   await tap(a, 'Fit swivel guides')
   await tap(a, 'Teal')
+  await key(a, 'Escape')
   await tap(a, 'NACS')
   await readings(a, { 'Build/ChargerL2/Price': '$3,125' })
   await install('L2', [6, 9], 3125, 11.5, ['Nacs'], { wiring: 'Nacs', finish: 1, swivel: false })
   await key(a, 'Digit2')
   await shown(a, 'NACS', false)
+  await shown(a, 'CCS1', false)
+  await readings(a, { 'Build/ChargerDCFC50/Connector': 'CCS1' })
+  await tap(a, 'Customize charger')
   await tap(a, 'Factory')
+  await tap(a, 'Back to connectors')
   await install('DCFC50', [8, 5], 40000, 50, ['Ccs1', 'Ccs1'])
   await click(a, 'BuildTool_ChargerDCFC100', true)
   await install('DCFC100', [10, 5], 60000, 100, ['Ccs1'])
@@ -112,7 +129,9 @@ test('compare all charger cards and install the configured leads once on the sel
   await key(a, 'Minus')
   await buy('Sell', [8, 5], -20000)
   await click(a, 'BuildTool_ChargerMCS1000', true)
-  await shown(a, 'MCS')
+  await shown(a, 'MCS', false)
+  await readings(a, { 'Build/ChargerMCS1000/Connector': 'MCS' })
+  await capture(a, 'controller', 'mcs-connector')
   await install('MCS1000', [8, 5], 300000, 1000, ['Mcs'])
   const restored = await restore(7)
   for (const original of fitted) {
