@@ -301,7 +301,9 @@ The runner verifies the release manifest and both archives. It serves `kwt-game-
 
 Both suites pin the same Playwright version. The five mobile projects emulate phones and tablets in Chromium with SwiftShader. Each spec selects the projects it exercises. Each runner uses one worker and one diagnostic retry. A flaky result still fails the check. Real-device testing remains in the [platform matrix](V2_RELEASE_PLAN.md#platform-matrix).
 
-CI builds the game and hosts in parallel. Each browser job checks the archive digests before unpacking them. The [runner](../tools/network/check_game.py) interleaves Playwright’s project-qualified test list across mobile jobs so the longer phone flows run concurrently. Use the group from the failing job to repeat it on a local release pair.
+CI builds the game and hosts in parallel. Each browser job checks the archive digests before unpacking them. The **Production game and mobile Playwright** summary reports build time separately. The browser stage has a 20-minute budget from the first browser job entering the queue to the last one finishing. It includes browser setup and artifact downloads. Reruns measure only the current attempt.
+
+The [runner](../tools/network/check_game.py) interleaves Playwright’s project-qualified test list across mobile jobs so the longer phone flows run concurrently. Use the group from the failing job to repeat it on a local release pair.
 
 ```sh
 python3 tools/network/check_game.py --matrix push

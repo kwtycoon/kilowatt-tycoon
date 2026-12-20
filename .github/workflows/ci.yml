@@ -240,12 +240,10 @@ jobs:
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
       digest: ${{ steps.game.outputs.digest }}
-      started: ${{ steps.plan.outputs.started }}
     steps:
       - uses: actions/checkout@v7
       - id: plan
         run: |
-          echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
           echo "matrix=$(python3 tools/network/check_game.py --matrix "$GITHUB_EVENT_NAME")" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v7
@@ -304,10 +302,7 @@ jobs:
     outputs:
       digest: ${{ steps.host.outputs.digest }}
       native: ${{ steps.native.outputs.digest }}
-      started: ${{ steps.start.outputs.started }}
     steps:
-      - id: start
-        run: echo "started=$(date +%s)" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
@@ -448,17 +443,47 @@ jobs:
     if: ${{ !cancelled() }}
     runs-on: ubuntu-24.04
     timeout-minutes: 2
+    permissions:
+      actions: read
     steps:
       - name: Check both builds and every browser group
         env:
           GAME: ${{ needs.production-game.result }}
           HOST: ${{ needs.production-host.result }}
           BROWSERS: ${{ needs.browser-checks.result }}
-          GAME_START: ${{ needs.production-game.outputs.started }}
-          HOST_START: ${{ needs.production-host.outputs.started }}
         run: |
           echo "Game $GAME, hosts $HOST, browsers $BROWSERS" | tee -a "$GITHUB_STEP_SUMMARY"
           [[ $GAME == success && $HOST == success && $BROWSERS == success ]]
-          start=$(( GAME_START < HOST_START ? GAME_START : HOST_START ))
-          elapsed=$(( $(date +%s) - start ))
-          printf 'Build and browser wall time %dm %02ds\n' "$((elapsed/60))" "$((elapsed%60))" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # Use Actions timestamps, including queueing for the browser matrix.
+      # A partial rerun must not include the idle time between attempts.
+      - name: Report separate build and Playwright times
+        if: ${{ !cancelled() }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          jobs="$RUNNER_TEMP/jobs.jsonl"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '.jobs[]' > "$jobs"
+          elapsed() {
+            jq -s --arg pattern "$1" --arg start "$2" '
+              map(select(.name | test($pattern)) | select(.completed_at != null)) |
+              if length == 0 then 0
+              else (map(.completed_at | fromdateiso8601) | max) - (map(.[$start] | fromdateiso8601) | min)
+              end' "$jobs"
+          }
+          builds=$(elapsed '^Build (production game|and test production hosts)$' started_at)
+          browsers=$(elapsed '^Playwright ' created_at)
+          {
+            printf '\n| Stage | Wall time |\n| --- | ---: |\n'
+            if (( builds > 0 )); then
+              printf '| Game and hosts | %dm %02ds |\n' "$((builds/60))" "$((builds%60))"
+            fi
+            if (( browsers > 0 )); then
+              printf '| Playwright | %dm %02ds |\n' "$((browsers/60))" "$((browsers%60))"
+            fi
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          if (( browsers > 20*60 )); then
+            echo "::error::Playwright exceeded its 20-minute budget, including browser setup and queues."
+            exit 1
+          fi
