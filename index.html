@@ -69,8 +69,12 @@
 
     <!-- The launcher needs the route even on previews with analytics removed. -->
     <script>
-    const networkOpening = new URLSearchParams(location.search).has("network");
+    const openingParams = new URLSearchParams(location.search);
+    const networkOpening = openingParams.has("network");
     const siteOpening = !networkOpening && /^#(embed|site)=/.test(location.hash);
+    // Choose the tour art before the browser resolves any portrait URLs.
+    const classicOpening = !networkOpening && openingParams.get("view") === "2d";
+    if (classicOpening) document.documentElement.classList.add("classic-view");
     </script>
 
     <!-- Google tag (gtag.js) — production only -->
@@ -149,11 +153,10 @@
         // Keep explicit classic bookmarks and the model download recovery path.
         window.addEventListener('DOMContentLoaded', function() {
             const alternate = new URL(location.href);
-            const classic = alternate.searchParams.get('view') === '2d';
-            alternate.searchParams.set('view', classic ? '3d' : '2d');
+            alternate.searchParams.set('view', classicOpening ? '3d' : '2d');
             alternate.hash = 'play';
-            document.querySelector(classic ? '#game-launch .alternate-view' : '#model-retry a').href = alternate;
-            document.getElementById('play-mode').textContent = classic ? '2D' : '3D';
+            document.querySelector(classicOpening ? '#game-launch .alternate-view' : '#model-retry a').href = alternate;
+            document.getElementById('play-mode').textContent = classicOpening ? '2D' : '3D';
             if (hasCompanyOnDevice()) {
                 document.getElementById('play-label').textContent = 'RETURN TO GAME';
                 document.querySelector('#hero .kicker').textContent = 'Welcome back';

@@ -260,6 +260,9 @@
 #splash-page .ant { --portrait: url("../../v2/art/operators/ant-portrait.jpg"); }
 #splash-page .mallard { --portrait: url("../../v2/art/operators/mallard-portrait.jpg"); }
 #splash-page .doc { --portrait: url("../../v2/art/operators/doc-portrait.jpg"); }
+.classic-view #splash-page .ant { --portrait: url("../characters/Main/Ant.png"); }
+.classic-view #splash-page .mallard { --portrait: url("../characters/Main/Mallard.png"); }
+.classic-view #splash-page .doc { --portrait: url("../characters/Main/Raccoon.png"); }
 #tour-operators { display: flex; }
 #tour-operators::before { content: none; }
 #tour-operators span {

@@ -8,9 +8,20 @@ test.describe("Splash page rendering", () => {
     await page.goto("/", { waitUntil: "domcontentloaded" });
   });
 
-  test("splash page is visible on load", async ({ page }) => {
+  test("the splash page shows portraits for the requested view", async ({ page }) => {
     const splash = page.locator("#splash-page");
     await expect(splash).toBeVisible({ timeout: WASM_READY_TIMEOUT });
+    const portraits = splash.locator("#tour-operators span");
+    await expect(portraits).toHaveCount(3);
+    for (const [i, name] of ["ant", "mallard", "doc"].entries()) {
+      await expect(portraits.nth(i)).toHaveCSS("background-image", new RegExp(`/v2/art/operators/${name}-portrait\\.jpg`));
+    }
+
+    await page.goto("/?view=2d", { waitUntil: "domcontentloaded" });
+    await expect(splash).toBeVisible();
+    for (const [i, name] of ["Ant", "Mallard", "Raccoon"].entries()) {
+      await expect(portraits.nth(i)).toHaveCSS("background-image", new RegExp(`/assets/characters/Main/${name}\\.png`));
+    }
   });
 
   test("the tour presents one Play button and credits Relion on every viewport", async ({ page }) => {
