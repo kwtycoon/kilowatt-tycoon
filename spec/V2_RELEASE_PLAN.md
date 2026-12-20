@@ -412,8 +412,8 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 
 ### QA-002 Verify repairs and persistence
 
-- [ ] **Open** · Unassigned
-  - [x] Resume Ant's authorized Marina repair before opening, pay once and leave a verified bay from the closed panel without a purchase in the [browser flows](../tests/e2e/specs/gameplay-flow.spec.ts).
+- [ ] **Review** · Unassigned
+  - [ ] Resume Ant's authorized Marina repair before opening, pay once and leave a verified bay from the closed panel without a purchase in the [browser flows](../tests/e2e/specs/gameplay-flow.spec.ts).
   - [ ] Direct the hero, trigger faults, dispatch a technician and complete a Garage repair. Test tools, component replacement, cancellation and recovery with correct parts and cost.
   - [x] Load [current company fixtures](../src/save/tests/recovery.rs), recover a damaged head from backup and reject unsupported formats. Confirm a restored company can rent Canal Street without an automatic purchase.
   - [x] On a full browser store, preserve both saves through a failed write, retry and a practice run.
@@ -421,8 +421,10 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
   - Evidence — `cargo v2-check` passed 474 library and 422 game tests, with three ignored by default. [Save tests](../src/save/tests.rs) include the full portfolio, backup recovery and [repairs in progress](../src/save/tests/shifts.rs).
   - Evidence — 108 save and Garage tests passed on Linux. All 18 closed-station strategy settings trigger an independent save and Continue. The current writer recovered a partially completed repair and rejected previous company formats without automatic replacement. The Company and server suites passed 64 and 48 tests with the migration paths removed.
   - Evidence — `58b0f95` · All 43 save tests passed, including changing only the peak-shaving threshold with the station closed and recovering it with Continue.
-  - [x] Verify the [cold-start service shift](../tests/e2e/specs/gameplay-flow.spec.ts#L640) through cart delivery, isolation, reload and the hired crew invoice.
+  - [x] Verify the [cold-start service shift](../tests/e2e/specs/gameplay-flow.spec.ts#L648) through cart delivery, isolation, reload and the hired crew invoice.
   - Evidence — `a4dab5d` · Chromium with `iphone-14-landscape` against the merged Bevy 0.20.1 build. The test now brings the parts cart to Bay 04 when offered. It passed through the breaker and filter checks, a morning reload, a contractor dispatch and payment without buying the site twice.
+  - Evidence — `3be95ea` · A phone trace caught a missed Leave repair press when the panel finished moving. One of three single-press reruns also failed. The [overlay regression](../v2/live/garage/overlay.rs) now holds the same pressed entity through that change. The [browser checks](../tests/e2e/specs/gameplay-flow.spec.ts) read operating expenses separately from charging and idle fees.
+  - Handoff — Codex · `v2` · 2026-12-20 · Running the same single-press test, all four technician invoices and the mobile suite on the new web build. Keep the save and service checks open until verified.
 
 ### PERF-001 Resolve startup latency and meet frame budgets
 
