@@ -12,7 +12,7 @@ Each station represents one cabinet with one EVSE and numbered leads. **Station*
 
 Service `take_commands` through the host's authorization policy. Report the original command ID and outcome using `command_result`, then synchronize. A pending start still needs a fitted attempt, approval and actual charging. Stop, unlock and deferred availability finish on the matching physical transition. Read the resulting meter and receipt once. The host supplies network transport, credentials, retry storage and the decision to accept device work. See [authority and outcomes](PROTOCOL_INTEGRATION.md#authority-and-outcomes).
 
-The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtrip.rs). **Wire** checks names, directions and typed fixtures against [independent schemas](../tools/network/protocol_schemas.py). **Boot** covers registration and reconnect. **Visit** covers the physical session, profiles and restore. **Start** covers remote admission. **Control** covers management, **Config** covers authorization lists, settings, reports and triggers, and **Device** exercises delegation. Wire coverage alone makes no claim about an external device.
+The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtrip.rs). **Wire** checks names, directions and typed fixtures against [independent schemas](../tools/network/protocol_schemas.py). **Boot** covers registration and reconnect. **Visit** covers the physical session, profiles and restore. **Start** covers remote admission. **Control** covers management, **Limit** covers power limits and periodic readings in [smart_charging.rs](../crates/kwt-ocpp/tests/smart_charging.rs), **Config** covers authorization lists, settings, reports and triggers, and **Device** exercises delegation. Wire coverage alone makes no claim about an external device.
 
 | Version | Action | Caller | Handling | Fields and effect | Limits and failure | Test |
 | --- | --- | --- | --- | --- | --- | --- |
@@ -26,7 +26,7 @@ The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtri
 | Both | ClearChargingProfile | Central | Simulated | ID or scope, stack and purpose criteria, remove matching limits | Unknown on no match, other policy ceilings stay active | Visit |
 | 2.0.1 | ClearDisplayMessage | Central | Host | Message ID | Host reply or NotSupported | Wire |
 | 2.0.1 | ClearVariableMonitoring | Central | Host | Monitor IDs | Host reply or NotSupported | Wire |
-| 2.0.1 | ClearedChargingLimit | Station | Host | Limit source and optional EVSE | Host sends valid data or the call is rejected | Wire |
+| 2.0.1 | ClearedChargingLimit | Station | Simulated | Limit source and EVSE, sent when the last limit set by anyone except the CSMS ends | The host may also send valid data | Limit |
 | 2.0.1 | CostUpdated | Central | Host | Transaction ID and total cost | Host reply or NotSupported | Wire |
 | 2.0.1 | CustomerInformation | Central | Host | Request ID, report or clear flag and customer selectors | Host reply or NotSupported | Wire |
 | Both | DataTransfer | Both | Host | Vendor, optional message ID and data | Host reply or NotSupported, outbound payload checked | Device |
@@ -52,7 +52,7 @@ The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtri
 | 2.0.1 | InstallCertificate | Central | Host | Certificate type and certificate | Host reply or NotSupported | Device |
 | 2.0.1 | LogStatusNotification | Station | Host | Log transfer status and request ID, also triggerable | Host sends valid data or the call is rejected | Wire |
 | Both | MeterValues | Station | Simulated | Selected lead or EVSE, energy register and power | Reporting only, no independent meter writes | Visit |
-| 2.0.1 | NotifyChargingLimit | Station | Host | Limit source and optional schedules | Host sends valid data or the call is rejected | Wire |
+| 2.0.1 | NotifyChargingLimit | Station | Simulated | Source Other and the lowest limit in W set by anyone except the CSMS | Changes while offline are sent once, as the current value. The host may also send valid data | Limit |
 | 2.0.1 | NotifyCustomerInformation | Station | Host | Request ID, timestamp, sequence and data | Host sends valid data or the call is rejected | Wire |
 | 2.0.1 | NotifyDisplayMessages | Station | Host | Request ID and message list | Host sends valid data or the call is rejected | Wire |
 | 2.0.1 | NotifyEVChargingNeeds | Station | Host | EVSE ID and vehicle requirements | Host sends valid data or the call is rejected | Wire |
@@ -69,10 +69,10 @@ The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtri
 | 2.0.1 | RequestStopTransaction | Central | Simulated | Station transaction ID, stop that live session | Unknown or finished transaction rejected | Visit |
 | 2.0.1 | ReservationStatusUpdate | Station | Simulated | Reservation ID and Expired on hold expiry | No end notification for ordinary use | Wire |
 | Both | ReserveNow | Central | Simulated | Bound token, reservation ID, scope and expiry, request a hold | Reject bad binding or expiry, report occupied, unavailable or faulted equipment | Control |
-| Both | Reset | Central | Simulated | Valid station scope, request a cabinet reset | Both reset types use the same physical operation, invalid scope rejected | Control |
+| Both | Reset | Central | Simulated | [Hard, Soft, Immediate and OnIdle](PROTOCOL_INTEGRATION.md#power-loss-and-resets), including EVSE 1 in 2.0.1 | Reject invalid scope, service holds or an unpowered cabinet | Control |
 | 2.0.1 | SecurityEventNotification | Station | Host | Event type, timestamp and optional technical data | Host sends valid data or the call is rejected | Wire |
 | Both | SendLocalList | Central | Simulated | Full or differential update, version and authorization records | Reject stale version or oversized batch | Config |
-| Both | SetChargingProfile | Central | Simulated | Scope, purpose, stack and periods, apply one OCPP ceiling | Unsupported schedule, stale transaction or invalid selector rejected | Visit |
+| Both | SetChargingProfile | Central | Simulated | Scope, purpose, stack 0–200 and periods, apply one OCPP ceiling | 64 installed profiles. Unsupported schedule, stale transaction or invalid selector rejected | Visit, Limit |
 | 2.0.1 | SetDisplayMessage | Central | Host | Message information and content | Host reply or NotSupported | Wire |
 | 2.0.1 | SetMonitoringBase | Central | Host | Monitoring base | Host reply or NotSupported | Wire |
 | 2.0.1 | SetMonitoringLevel | Central | Host | Severity | Host reply or NotSupported | Wire |

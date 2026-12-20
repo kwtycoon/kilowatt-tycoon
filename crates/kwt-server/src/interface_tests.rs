@@ -634,6 +634,247 @@ fn journal_is_ordered_filtered_and_bounded_across_restore() {
 }
 
 #[test]
+fn breakers_interrupt_once_and_preserve_branch_and_operator_settings() {
+    let mut n = network(false);
+    step_until(&mut n, |n| first(n).wh > 10.);
+    let charger = first(&n).charger_id;
+    let second = n.equipment().nth(1).unwrap().id;
+    let branch = |open| Operation::Breaker { charger, open };
+    let main = |open| Operation::MainBreaker {
+        location: charger.location,
+        open,
+    };
+    assert_eq!(
+        issue(
+            &mut n,
+            Operation::Limit {
+                charger,
+                kw: Some(42.),
+                until: None
+            }
+        )
+        .status,
+        Applied
+    );
+    let before = first(&n).clone();
+    let cursor = n.event_cursor();
+    assert_eq!(issue(&mut n, branch(true)).status, Applied);
+    let cut = n.event_cursor();
+    assert_eq!(issue(&mut n, branch(true)).status, Applied);
+    assert_eq!(n.event_cursor(), cut);
+    assert!(first(&n).breaker_open && first(&n).isolated);
+    assert_eq!((first(&n).kw, first(&n).requested_kw), (0., 0.));
+    assert_eq!(first(&n).status, ChargerStatus::Unavailable);
+    assert_eq!(first(&n).engaged, before.engaged);
+    assert!(!n.outlet(second).unwrap().isolated);
+    assert_eq!(
+        issue(
+            &mut n,
+            Operation::Availability {
+                charger,
+                enabled: true
+            }
+        )
+        .status,
+        Rejected
+    );
+    assert_eq!(
+        issue(
+            &mut n,
+            Operation::PowerCycle {
+                charger,
+                mode: ResetMode::Immediate
+            }
+        )
+        .status,
+        Rejected
+    );
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    assert_eq!(
+        issue(
+            &mut n,
+            Operation::Availability {
+                charger: second,
+                enabled: false
+            }
+        )
+        .status,
+        Applied
+    );
+    assert_eq!(issue(&mut n, main(true)).status, Applied);
+    assert!(n.outlet(second).unwrap().isolated);
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    assert_eq!(issue(&mut n, main(false)).status, Applied);
+    assert!(first(&n).isolated);
+    let other = n.outlet(second).unwrap();
+    assert!(!other.isolated && other.disabled && other.withdrawing);
+    // Even a reclose at exactly the same tick must not resume the old sale.
+    assert_eq!(issue(&mut n, branch(false)).status, Applied);
+    step_until(&mut n, |n| first(n).engaged.is_none());
+    let o = first(&n);
+    assert_eq!(o.wh, before.wh);
+    assert_eq!(o.receipts, before.receipts + 1);
+    assert_eq!(o.limit, Some(42.));
+    assert_eq!(o.status, ChargerStatus::Available);
+    let events = n.events_since(cursor).unwrap().events;
+    let stops = events
+        .iter()
+        .filter(|e| {
+            matches!(
+                e.event,
+                Transition::ChargingStopped {
+                    interrupted: true,
+                    remote: false,
+                    ..
+                }
+            )
+        })
+        .count();
+    assert_eq!(stops, 1);
+    let edges = events
+        .iter()
+        .filter_map(|e| match e.event {
+            Transition::ChargerPowerChanged {
+                charger: c,
+                powered,
+                ..
+            } if c == charger => Some(powered),
+            _ => None,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(edges, [false, true]);
+}
+
+#[test]
+fn main_breaker_covers_refits_and_pending_admission_cannot_survive_a_cut() {
+    let mut n = network(true);
+    let contact = waiting(&mut n);
+    let charger = contact.attempt.charger();
+    let main = |open| Operation::MainBreaker {
+        location: charger.location,
+        open,
+    };
+    let other = n.equipment().nth(1).unwrap();
+    let mut grid = n.sites[&1].site().grid.clone();
+    grid.remove_equipment(other.pad.0, other.pad.1).unwrap();
+    n.refit(1, grid).unwrap();
+    assert_eq!(issue(&mut n, main(true)).status, Applied);
+    assert!(!first(&n).awaiting_admission);
+    let mut grid = n.sites[&1].site().grid.clone();
+    grid.install_at_pad(other.pad, kwt_engine::grid::ChargerPadType::DCFC50)
+        .unwrap();
+    n.refit(1, grid).unwrap();
+    let new = n.equipment().nth(1).unwrap().id;
+    assert_ne!(other.id, new);
+    assert!(n.outlet(new).unwrap().isolated);
+    assert_eq!(
+        issue(
+            &mut n,
+            Operation::Breaker {
+                charger: other.id,
+                open: false
+            }
+        )
+        .status,
+        Rejected
+    );
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    assert_eq!(issue(&mut n, main(false)).status, Applied);
+    assert!(!n.outlet(new).unwrap().isolated);
+    let start = Operation::Start {
+        attempt: contact.attempt,
+        visit: contact.visit,
+    };
+    assert_eq!(issue(&mut n, start).status, Rejected);
+    step_until(&mut n, |n| first(n).engaged.is_none());
+    assert_eq!(first(&n).wh, 0.);
+}
+
+#[test]
+fn breaker_holds_override_a_timed_power_cycle_and_other_sites_stay_live() {
+    let mut n = Network::new(vec![
+        Config::new(1, Layout::Express),
+        Config::new(2, Layout::Express),
+    ])
+    .unwrap();
+    let charger = first(&n).charger_id;
+    n.step();
+    let cycle = Operation::PowerCycle {
+        charger,
+        mode: ResetMode::Immediate,
+    };
+    assert_eq!(issue(&mut n, cycle.clone()).status, Applied);
+    assert_eq!(issue(&mut n, cycle).status, Rejected);
+    assert_eq!(
+        issue(
+            &mut n,
+            Operation::MainBreaker {
+                location: charger.location,
+                open: true
+            }
+        )
+        .status,
+        Applied
+    );
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    for _ in 0..RESTART_TICKS + 1 {
+        n.step();
+    }
+    assert!(first(&n).isolated);
+    assert!(first(&n).restart.is_none());
+    assert!(
+        n.sites[&2]
+            .observations()
+            .outlets
+            .iter()
+            .all(|o| !o.isolated)
+    );
+}
+
+#[test]
+fn a_service_hold_blocks_main_closure_and_a_timed_return_to_power() {
+    let mut n = network(false);
+    n.step();
+    let charger = n.equipment().nth(1).unwrap().id;
+    let set_hold = |n: &mut Network, hold| {
+        let station = n.sites.get_mut(&1).unwrap();
+        let entity = station.entity(1).unwrap();
+        station
+            .world_mut()
+            .get_mut::<Charger>(entity)
+            .unwrap()
+            .connectors
+            .service = hold;
+    };
+    let main = |open| Operation::MainBreaker {
+        location: charger.location,
+        open,
+    };
+    assert_eq!(issue(&mut n, main(true)).status, Applied);
+    set_hold(&mut n, true);
+    let cursor = n.event_cursor();
+    assert_eq!(issue(&mut n, main(false)).status, Rejected);
+    assert_eq!(n.event_cursor(), cursor);
+    assert!(first(&n).isolated && n.outlet(charger).unwrap().isolated);
+    set_hold(&mut n, false);
+    assert_eq!(issue(&mut n, main(false)).status, Applied);
+    let reset = Operation::PowerCycle {
+        charger,
+        mode: ResetMode::Immediate,
+    };
+    assert_eq!(issue(&mut n, reset).status, Applied);
+    set_hold(&mut n, true);
+    for _ in 0..RESTART_TICKS {
+        n.step();
+    }
+    assert!(n.outlet(charger).unwrap().isolated);
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    set_hold(&mut n, false);
+    n.step();
+    assert!(!n.outlet(charger).unwrap().isolated);
+}
+
+#[test]
 fn a_reset_recovers_a_remote_fault_once_and_obeys_the_physical_cooldown() {
     let mut n = network(false);
     let charger = first(&n).charger_id;

@@ -469,7 +469,7 @@ impl Network {
             let o = s.observations();
             let incidents: Vec<_> = (0..o.outlets.len()).map(|i| s.incident(i)).collect();
             let state = s.site();
-            sites.push(json!({"id":id,"name":state.name,"tick":s.tick(),"outlets":o.outlets,"incidents":incidents,
+            sites.push(json!({"id":id,"name":state.name,"tick":s.tick(),"main_breaker_open":o.main_breaker_open,"outlets":o.outlets,"incidents":incidents,
                 "installation":state.installation,"layout":s.config.layout,"layout_revision":s.engine.layout_revision(),"utc_offset_seconds":s.config.offset_seconds(),"local_seconds":clock.local_seconds(s.config.offset_seconds()),
                 "visits":o.active,"driver_tokens":tokens,"events":o.trace,"arrivals":o.arrivals,"exits":o.exits,"sessions":state.sessions,
                 "weather":state.weather,"price":state.pricing.flat.price_kwh,"tariff":state.pricing,

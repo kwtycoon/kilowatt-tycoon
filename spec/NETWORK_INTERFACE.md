@@ -61,6 +61,9 @@ The trusted Rust entry point is `network.execute(&command)` or `company.execute(
 | `limit` | Set an outlet ceiling. Zero is a cap. Null clears it. Optional `until` is an exclusive tick boundary. |
 | `import`, `operator_import` | Set the utility or operator ceiling at a site's AC meter in kW. The lower active ceiling applies. Each source has an independent optional `until` tick. Zero blocks purchases and null clears only the named source. A player’s `Input::Import` always binds to `operator_import`. |
 | `availability` | Withdraw or enable a charger. Withdrawal lets an active visit release before the cabinet becomes disabled. |
+| `breaker` | Set `open` on one installed `charger`. Opening cuts its supply immediately, including during a charge. |
+| `main_breaker` | Set `open` at a `location`. The main feeds every charger at that site, including new installations. Each branch keeps its own handle setting. |
+| `power_cycle` | Trusted host only. Request a reset by `charger` and `mode`. See [reset timing](PROTOCOL_INTEGRATION.md#power-loss-and-resets). |
 | `reset` | Reboot an idle charger subject to service holds, fault eligibility and cooldown. |
 | `unlock` | Release an unpowered seated attempt through the normal connector stroke. An energized, jammed or isolated lead cannot be forcibly freed. |
 | `reserve`, `cancel_reservation` | Hold an available charger for a named visit until contact, cancellation or expiry. A hold uses a host-supplied reservation ID and an exclusive tick. It affects actual bay selection and queue promotion. |
@@ -72,6 +75,10 @@ A player's command goes to `company.execute_game` or `company.execute_json` afte
 ## Consume a consistent stream
 
 Each site publishes the [engine forecast](CONNECTED_PLAY.md#weather-and-power) in `weather`, including `current_weather`, the base `temperature_f` and two upcoming conditions in `forecast`. The same frame carries both `import_limits.utility` and `import_limits.operator`. Each is null or a kW ceiling with an optional expiry tick. Read `import_limit_kw` for the effective ceiling and `grid.current_kw` for measured purchases.
+
+Read `main_breaker_open` on the site and `breaker_open` on each outlet for the handle positions. Read `isolated` for actual loss of supply, including a timed reset. An outlet's `restart` is null, waiting for release or cycling until a simulation tick. A manual opening cancels any scheduled return. Repeating the same handle setting has no effect. Closing the main checks all affected branches for service holds before restoring any of them.
+
+A `breaker_changed` transition identifies the handle by charger ID, or null for the main. A `charger_power_changed` transition carries the affected installation, `powered` and optional reset mode. Loss of supply zeros delivery immediately and revokes pending admission. The next physical step settles an interrupted sale once, even if the breaker closed again in the same tick. A close preserves withdrawal and power limits. The site's upstream solar and battery controls remain independent.
 
 1. Read `snapshot_for(include)` at join time and record `network_id` and `event_cursor`. A subscriber that needs the initial installation events can read from cursor zero while it is retained.
 2. Advance the owner with `step()` at 30 ticks per simulated second. Each step runs every site, even if a subscriber sees just one. Commands between steps can emit multiple events at the same tick.
@@ -91,7 +98,7 @@ Every full or filtered frame carries the same [UTC clock](PROTOCOL_INTEGRATION.m
 
 Checkpoint the owner between completed ticks. Restore with the matching `Network::restore` or `Company::restore`. Persist the checkpoint and the host's corresponding consumer state together. The network-level `delivered_wh` field always sums the lifetime meter readings of every installation, including retired equipment and sites outside the current view. The checkpoint includes the namespace, installation and session counters, active attempts and permits, meter registers, holds, ordered history and cursor. Restore validates the saved layout revision, equipment, occupants and history before returning the replacement world. It emits no synthetic installation, admission or sale.
 
-Only network checkpoint format **7** is supported. It preserves tick zero in UTC, each site's offset, traffic profile, demand settings, session pause and independent power limits. A work order names the exact installed charger. Each station uses checkpoint **4** with its own forecast and operating policy. The game also requires Company checkpoint **3** with the response schedule for transformer fires. Restore a complete group with its [matching runtime](PROTOCOL_INTEGRATION.md#compatibility-and-upgrades).
+Only network checkpoint format **8** is supported. It preserves breaker positions, pending restarts, tick zero in UTC, each site's offset, traffic profile, demand settings, session pause and independent power limits. A work order names the exact installed charger. Each station uses checkpoint **4** with its own forecast and operating policy. The game also requires Company checkpoint **3** with the response schedule for transformer fires. Restore a complete group with its [matching runtime](PROTOCOL_INTEGRATION.md#compatibility-and-upgrades).
 
 Run these from the workspace root with the [matching Wasm tools](../tools/network/README.md#run-the-network-without-a-filesystem).
 

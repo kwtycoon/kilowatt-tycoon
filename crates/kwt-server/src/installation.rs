@@ -66,6 +66,7 @@ impl Network {
             }
         }
         let mut outlets = Vec::with_capacity(state.pads.len());
+        let mut unpowered = Vec::new();
         for (index, &pad) in state.pads.iter().enumerate() {
             if let Some(i) = old.iter().position(|p| *p == pad) {
                 let mut o = s.observations().outlets[i].clone();
@@ -80,6 +81,9 @@ impl Network {
                 };
                 next += 1;
                 let mut o = Outlet::installed(id, &state.grid, pad);
+                if s.observations().main_breaker_open {
+                    unpowered.push(index);
+                }
                 if let Some(setup) = cabinets.iter().find(|setup| setup.pad == pad) {
                     o.finish = setup.finish;
                 }
@@ -96,6 +100,10 @@ impl Network {
         let mut obs = s.world_mut().resource_mut::<Observations>();
         obs.outlets = outlets;
         obs.active.values_mut().for_each(remap);
+        for i in unpowered {
+            s.set_supply(i, s.entity(i).expect("newly installed charger"), true, None);
+        }
+        self.journal.collect(s);
         // Historical observations retain the identities and indices at emission.
         Ok(())
     }

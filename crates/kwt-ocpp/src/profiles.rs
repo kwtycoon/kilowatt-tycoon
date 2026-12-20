@@ -3,6 +3,11 @@
 use super::*;
 use chrono::{DateTime, Utc};
 
+/// Highest accepted priority, independent of how many schedules fit in memory.
+pub const MAX_STACK_LEVEL: u32 = 200;
+pub const MAX_PROFILES: usize = 64;
+pub const MAX_SCHEDULE_PERIODS: usize = 1024;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 enum Purpose {
     Maximum,
@@ -139,7 +144,7 @@ impl Station {
             .ok_or("missing profile ID")?;
         let level = body["stackLevel"]
             .as_u64()
-            .filter(|n| *n <= 64)
+            .filter(|n| *n <= u64::from(MAX_STACK_LEVEL))
             .ok_or("invalid stack level")? as u32;
         let purpose = match body["chargingProfilePurpose"].as_str() {
             Some("ChargePointMaxProfile" | "ChargingStationMaxProfile")
@@ -162,7 +167,9 @@ impl Station {
                     .get(&plug.attempt.number)
                     .filter(|t| t.ending.is_none())
                     .ok_or("no active transaction")?;
-                if !tx.matches(&body["transactionId"], self.version) {
+                // 1.6 may leave it out and mean the session on this connector.
+                let implied = self.version == Version::V16 && body.get("transactionId").is_none();
+                if !implied && !tx.matches(&body["transactionId"], self.version) {
                     return Err("wrong transaction".into());
                 }
             } else if body.get("transactionId").is_some() {
@@ -214,7 +221,7 @@ impl Station {
             .transpose()?;
         let periods = schedule["chargingSchedulePeriod"]
             .as_array()
-            .filter(|p| !p.is_empty() && p.len() <= 1024)
+            .filter(|p| !p.is_empty() && p.len() <= MAX_SCHEDULE_PERIODS)
             .ok_or("invalid periods")?;
         let mut steps = Vec::new();
         for p in periods {
@@ -236,9 +243,11 @@ impl Station {
             if !matches!(phases, 1..=3) {
                 return Err("invalid phase count".into());
             }
+            // Level 2 here is single-phase and DC current has no phases, so
+            // a phase count never multiplies the limit.
             let kw = match schedule["chargingRateUnit"].as_str() {
                 Some("W") => limit / 1000.,
-                Some("A") => limit * self.voltage() * phases as f32 / 1000.,
+                Some("A") => limit * self.voltage() / 1000.,
                 _ => return Err("unsupported rate unit".into()),
             };
             steps.push((start, kw));
@@ -271,11 +280,51 @@ impl Station {
             p.id != next.id
                 && (p.purpose, p.scope, p.level) != (next.purpose, next.scope, next.level)
         });
-        if set.0.len() >= 64 {
+        if set.0.len() >= MAX_PROFILES {
             return Err("profile capacity reached".into());
         }
         set.0.push(next);
         Ok(set)
+    }
+
+    /// Lowest limit set by anyone except this CSMS.
+    fn other_limit(&self, tick: u64) -> Option<f32> {
+        self.others
+            .iter()
+            .filter(|c| c.until.is_none_or(|end| end > tick))
+            .map(|c| c.kw)
+            .reduce(f32::min)
+    }
+
+    /// Only 2.0.1 has messages for this. Changes while the CSMS is away are
+    /// reported once, as the value that applies when it returns.
+    pub(super) fn report_other_limit(&mut self) {
+        if self.version != Version::V201
+            || self.retired
+            || !self.powered()
+            || !self.link.online
+            || self.link.registration != Registration::Accepted
+        {
+            return;
+        }
+        let kw = self.other_limit(self.clock.tick);
+        if kw == self.reported_limit {
+            return;
+        }
+        self.reported_limit = kw;
+        if let Some(kw) = kw {
+            self.notify(
+                "NotifyChargingLimit",
+                json!({"evseId":1,"chargingLimit":{"chargingLimitSource":"Other"},
+                    "chargingSchedule":[{"id":1,"startSchedule":self.time(),"chargingRateUnit":"W","minChargingRate":0,
+                        "chargingSchedulePeriod":[{"startPeriod":0,"limit":(kw*10000.).round()/10.}]}]}),
+            );
+        } else {
+            self.notify(
+                "ClearedChargingLimit",
+                json!({"evseId":1,"chargingLimitSource":"Other"}),
+            );
+        }
     }
 
     pub(super) fn refresh_limit(&mut self) {
@@ -411,11 +460,13 @@ impl Station {
                 let mut steps = Vec::new();
                 let mut last = None;
                 for second in 0..duration {
+                    let at = self.clock.tick + second * HZ;
                     let kw = self
                         .profiles
-                        .limit(self.clock.tick + second * HZ, scope, self.operating_point())
-                        .unwrap_or(self.equipment.rating_kw)
-                        .min(self.equipment.rating_kw);
+                        .limit(at, scope, self.operating_point())
+                        .into_iter()
+                        .chain(self.other_limit(at))
+                        .fold(self.equipment.rating_kw, f32::min);
                     if last != Some(kw) {
                         steps.push(
                             json!({"startPeriod":second,"limit":(kw*10000./voltage).round()/10.}),

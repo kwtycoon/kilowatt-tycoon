@@ -22,7 +22,37 @@ struct Panel;
 struct Readout;
 
 #[derive(Component)]
-struct Preset(Option<f32>);
+enum Preset {
+    Import(Option<f32>),
+    MainBreaker { open: bool },
+}
+
+fn button(row: &mut ChildSpawnerCommands, preset: Preset, name: String, label: &str) {
+    row.spawn((
+        preset,
+        Button,
+        Name::new(name),
+        Node {
+            display: Display::None,
+            min_height: px(32),
+            flex_grow: 1.,
+            justify_content: JustifyContent::Center,
+            align_items: AlignItems::Center,
+            border_radius: BorderRadius::all(px(5)),
+            ..default()
+        },
+        BackgroundColor(colors::BUTTON_NORMAL),
+    ))
+    .with_child((
+        Text::new(label),
+        TextFont {
+            font_size: FontSize::Px(12.),
+            ..default()
+        },
+        TextColor(colors::TEXT_PRIMARY),
+        Pickable::IGNORE,
+    ));
+}
 
 pub(super) fn spawn(parent: &mut ChildSpawnerCommands) {
     parent
@@ -54,32 +84,28 @@ pub(super) fn spawn(parent: &mut ChildSpawnerCommands) {
                 .with_children(|row| {
                     for cap in [Some(25.), Some(50.), Some(100.), None] {
                         let label = cap.map_or_else(|| "Clear".into(), |kw| format!("{kw} kW"));
-                        row.spawn((
-                            Preset(cap),
-                            Button,
-                            Name::new(format!("Grid import {label}")),
-                            Node {
-                                display: Display::None,
-                                min_height: px(32),
-                                flex_grow: 1.,
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                border_radius: BorderRadius::all(px(5)),
-                                ..default()
-                            },
-                            BackgroundColor(colors::BUTTON_NORMAL),
-                        ))
-                        .with_child((
-                            Text::new(label),
-                            TextFont {
-                                font_size: FontSize::Px(12.),
-                                ..default()
-                            },
-                            TextColor(colors::TEXT_PRIMARY),
-                            Pickable::IGNORE,
-                        ));
+                        button(
+                            row,
+                            Preset::Import(cap),
+                            format!("Grid import {label}"),
+                            &label,
+                        );
                     }
                 });
+            // Separate, fixed intents prevent a queued click on Open from
+            // becoming a Close after another controller changes the handle.
+            button(
+                panel,
+                Preset::MainBreaker { open: true },
+                "Open main breaker".into(),
+                "Open main breaker   ·   Cut all chargers",
+            );
+            button(
+                panel,
+                Preset::MainBreaker { open: false },
+                "Close main breaker".into(),
+                "Close main breaker   ·   Restore supply",
+            );
         });
 }
 
@@ -130,11 +156,16 @@ fn update(
     let restriction = station_restriction(input.session());
     let limits = site.import_limits;
     let label = format!(
-        "Grid import   {:.1} kW   ·   {}\nUtility   {}\nOperator   {}",
+        "Grid import   {:.1} kW   ·   {}\nUtility   {}\nOperator   {}\nMain breaker   {}",
         site.grid.current_kw,
         restriction.unwrap_or("15 min presets"),
         describe(limits.utility, site.tick),
         describe(limits.operator, site.tick),
+        if site.main_breaker_open {
+            "Open   ·   All chargers off"
+        } else {
+            "Closed"
+        },
     );
     for mut reading in &mut readings {
         if reading.0 != label {
@@ -142,7 +173,13 @@ fn update(
         }
     }
     for (preset, interaction, mut node) in &mut buttons {
-        let enabled = restriction.is_none() && (preset.0.is_some() || limits.operator.is_some());
+        let enabled = restriction.is_none()
+            && match *preset {
+                Preset::Import(kw) => kw.is_some() || limits.operator.is_some(),
+                Preset::MainBreaker { open } => {
+                    open != site.main_breaker_open && !site.outlets.is_empty()
+                }
+            };
         let offered = node.display != Display::None;
         node.display = if enabled {
             Display::Flex
@@ -150,9 +187,12 @@ fn update(
             Display::None
         };
         if enabled && offered && interaction.is_changed() && *interaction == Interaction::Pressed {
-            let command = Input::Import {
-                kw: preset.0,
-                until: preset.0.map(|_| site.tick.saturating_add(WINDOW)),
+            let command = match *preset {
+                Preset::Import(kw) => Input::Import {
+                    kw,
+                    until: kw.map(|_| site.tick.saturating_add(WINDOW)),
+                },
+                Preset::MainBreaker { open } => Input::MainBreaker { open },
             };
             let _ = input.act(SiteId(site.id), Action::Operate { input: command });
         }

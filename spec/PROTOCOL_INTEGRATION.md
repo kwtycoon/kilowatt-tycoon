@@ -29,10 +29,10 @@ The public integration API covers the [standalone Rust entry points](../tools/ne
 | --- | --- |
 | `format` | Release manifest schema, currently 1. Reject unknown formats before interpreting the fields. |
 | `game`, `company` | Software versions. The installed example pairs them exactly before issuing a grant. Two older builds both reported `0.1.0` with different interfaces. Check the remaining fields too. |
-| `interface` | Game commands, outcomes and snapshots evolve together. Revision 6 requires each site’s [weather and independent operator and utility limits](NETWORK_INTERFACE.md#consume-a-consistent-stream). It includes the delivered energy rate and the physical contact tick. It binds each request number to one intent and requires company and property data on every game snapshot. Reboot requires the cabinet’s current `fault_revision` because remote faults can lack a technician ticket. A full Company must declare the current revision. Increment this number on incompatible changes, including changed units or command semantics. Use a standalone Network for station simulations and a Company for the game. |
+| `interface` | Game commands, outcomes and snapshots evolve together. Revision 7 adds the main and individual breaker positions, effective isolation and restart state. It requires each site’s [weather and independent operator and utility limits](NETWORK_INTERFACE.md#consume-a-consistent-stream). It includes the delivered energy rate and the physical contact tick. It binds each request number to one intent and requires company and property data on every game snapshot. Reboot requires the cabinet’s current `fault_revision` because remote faults can lack a technician ticket. A full Company must declare the current revision. Increment this number on incompatible changes, including changed units or command semantics. Use a standalone Network for station simulations and a Company for the game. |
 | `tick_hz`, `layout_revisions` | Compare the client's clock rate and embedded map bytes to the host. A revision names one layout. The installation counter identifies purchases and sales inside a running site. |
 | `protocols` | Negotiate the [wire version](PROTOCOL_SUPPORT.md) with each peer independently. A wire version does not identify the adapter's saved state. |
-| `checkpoints` | Current writers emit Company 3, player sessions 1, network 7, station 4, OCPP 1 and OCPI 3. Company checkpoints require the fire response schedule even if it is empty. Read each format only through its matching restore API. |
+| `checkpoints` | Current writers emit Company 3, player sessions 1, network 8, station 4, OCPP 2 and OCPI 3. Company checkpoints require the fire response schedule even if it is empty. Read each format only through its matching restore API. |
 | `packages`, `browser`, `bindings` | Compare each archive and entry point against the sizes and SHA-256 digests in the trusted release manifest. Keep the original artifacts for deterministic replay. |
 
 Before joining, compare `JSON.parse(game.networkCompatibility())` from the loaded browser with `JSON.parse(release_manifest())` from the loaded host. The example checks `game`, `interface`, `tick_hz` and all four `layout_revisions`. A mismatch returns HTTP 409 with the incompatible field before allocating a player or granting control. A compatible client still needs authorization on each write.
@@ -220,6 +220,23 @@ One endpoint corresponds to one physical cabinet. Its two possible leads share o
 4. To reserve a bay, associate a known driver visit with its token via `bind_token(token, visit)` before accepting the reservation. Remove old associations with `unbind_token(token)`.
 
 The two versions share a transaction lifecycle and map the same real session onto their respective [1.6J messages](https://ocpp-spec.org/schemas/v1.6/) and [2.0.1 messages](https://ocpp-spec.org/schemas/v2.0.1/). A 1.6 start requires the actual CSMS-assigned transaction number. A 2.0.1 transaction retains its station-issued ID and sequence. No automatic reconnect retry is made for an outstanding financial call. Inspect `in_flight()` and reconcile it with the peer.
+
+### Power loss and resets
+
+A [breaker operation](EMBEDDING.md#control-charger-power) in the host or a connected game changes the same physical installation. Synchronize the adapter after commands and every simulation tick, even with the socket closed. Read `station.powered()` after synchronization. Drain the reset reply and any final transaction message before closing a controlled link. On physical loss the station goes silent immediately. Call `station.disconnected()` on close, reconnect once powered and forward the new boot exchange. An ordinary transport reconnect preserves registration.
+
+| Request | Effect during a visit | Registration |
+| --- | --- | --- |
+| Open a branch or the main | Cut delivery immediately. Keep the final register and report `PowerLoss` on return. | Boot on physical restoration. OCPP 2.0.1 reports `PowerUp`. |
+| OCPP 1.6J `Hard` | Interrupt and report `HardReset` after boot. | Power cycle and register again. |
+| OCPP 1.6J `Soft` | Report `SoftReset` before reboot when the link is available. | Register again. An idle soft reset can reboot at once. |
+| OCPP 2.0.1 `Immediate` | End with `ImmediateReset` and trigger `ResetCommand`. | Power cycle and boot with `RemoteReset`. |
+| OCPP 2.0.1 `OnIdle` | Reply `Scheduled` while occupied and wait for physical release. | Reboot once idle. |
+| OCPP 2.0.1 reset with `evseId: 1` | Apply the requested timing to just the EVSE. | Keep the controller registered and the link open. |
+
+A timed cycle lasts `RESTART_TICKS` (one simulated second). A manual breaker takes precedence. Keep in-flight financial calls for reconciliation. One interrupted visit produces a single settlement at the last physical meter reading.
+
+For dynamic load management, both versions accept integer `stackLevel` values from 0 through `OCPP_MAX_STACK_LEVEL` (200). The separate `OCPP_MAX_PROFILES` limit is 64 installed profiles. Read `ChargeProfileMaxStackLevel` via 1.6J GetConfiguration or `SmartChargingCtrlr.ProfileStackLevel` via 2.0.1 GetVariables. A higher active stack takes priority within its scope and purpose. Clearing or expiring that profile reveals the next applicable one. Operator and utility ceilings remain in force.
 
 ## Sharing a backend across companies
 

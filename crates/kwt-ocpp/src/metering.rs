@@ -57,6 +57,29 @@ impl Station {
         self.notify("TransactionEvent", value);
     }
 
+    /// Send the periodic readings due in this span of ticks. They follow the
+    /// clock, because a session without power has no meter changes.
+    pub(super) fn sample_periodic(&mut self, from: u64, through: u64) {
+        let every = u64::from(self.config.sample) * HZ;
+        if every == 0 {
+            return;
+        }
+        while let Some(tx) = self
+            .plug
+            .as_ref()
+            .and_then(|p| self.transactions.get_mut(&p.attempt.number))
+            .filter(|tx| tx.ending.is_none() && tx.confirmed)
+        {
+            let due = tx.last_sample.saturating_add(every).max(from);
+            if due > through {
+                return;
+            }
+            tx.last_sample = due;
+            self.clock.tick = due;
+            self.sample("Sample.Periodic", None);
+        }
+    }
+
     pub(super) fn sample(&mut self, context: &str, lead: Option<u32>) {
         let at = self.time();
         let reading = sample(
@@ -105,6 +128,9 @@ impl Station {
         self.notify("MeterValues", data);
     }
     pub(super) fn statuses(&mut self, only: Option<u32>) {
+        if !self.powered() || self.link.registration != Registration::Accepted {
+            return;
+        }
         for number in 1..=self.equipment.connectors.len() as u32 {
             if only.is_some_and(|n| n != number) {
                 continue;

@@ -25,11 +25,14 @@ class Peer:
         self.pending = {}
         self.actions = []
 
-    async def request(self, station, action, data):
+    async def exchange(self, station, action, data):
         uid = str(uuid.uuid4())
         future = self.pending[uid] = asyncio.get_running_loop().create_future()
         await self.connections[station].send_json([2, uid, action, data])
-        response = await asyncio.wait_for(future, 10)
+        return await asyncio.wait_for(future, 10)
+
+    async def request(self, station, action, data):
+        response = await self.exchange(station, action, data)
         if response != {"status": "Accepted"}:
             raise AssertionError((action, response))
 
@@ -143,7 +146,7 @@ async def exercise(runner, peer, stations):
     before = readings()
     profile = {
         "chargingProfileId": 17,
-        "stackLevel": 0,
+        "stackLevel": 100,
         "chargingProfilePurpose": "ChargePointMaxProfile",
         "chargingProfileKind": "Absolute",
         "chargingSchedule": {
@@ -154,7 +157,7 @@ async def exercise(runner, peer, stations):
     if modern:
         profile = {
             "id": 17,
-            "stackLevel": 0,
+            "stackLevel": 100,
             "chargingProfilePurpose": "ChargingStationMaxProfile",
             "chargingProfileKind": "Absolute",
             "chargingSchedule": [dict(id=1, **profile["chargingSchedule"])],

@@ -116,14 +116,6 @@ impl Station {
                 self.power_kw = reading.power_kw;
                 if let Some(tx) = self.transactions.get_mut(&reading.attempt.number) {
                     tx.meter = reading.meter_wh;
-                    if tx.confirmed
-                        && self.config.sample > 0
-                        && self.clock.tick.saturating_sub(tx.last_sample)
-                            >= u64::from(self.config.sample) * HZ
-                    {
-                        tx.last_sample = self.clock.tick;
-                        self.sample("Sample.Periodic", None);
-                    }
                 }
             }
             ChargingSuspended { .. } => {
@@ -385,6 +377,8 @@ impl Station {
             Version::V201 => {
                 let trigger = match reason.as_str() {
                     "Remote" => "RemoteStop",
+                    "ImmediateReset" => "ResetCommand",
+                    "PowerLoss" => "AbnormalCondition",
                     "EVDisconnected" => "EVDeparted",
                     "DeAuthorized" => "Deauthorized",
                     _ => "ChargingStateChanged",

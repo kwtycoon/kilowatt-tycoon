@@ -122,24 +122,39 @@ impl Station {
 
     pub(super) fn reset(&mut self, i: usize) -> Result<(), &'static str> {
         let entity = self.entity(i)?;
-        let charger = self.observations().outlets[i].charger_id;
+        let outlet = &self.observations().outlets[i];
+        let charger = outlet.charger_id;
+        if outlet.charging || outlet.engaged.is_some() || outlet.restart.is_some() {
+            return Err("charger busy");
+        }
+        self.restart_controller(entity, false)?;
+        self.emit(Transition::ChargerReset { charger });
+        self.sync_outlet(i, entity);
+        Ok(())
+    }
+
+    pub(super) fn restart_controller(
+        &mut self,
+        entity: Entity,
+        hard: bool,
+    ) -> Result<(), &'static str> {
         let now = self.tick() as f32 / HZ as f32;
         let recovery = self.site().monitoring.remote_recovery.unwrap_or(1.);
         let mut unit = self
             .world_mut()
             .get_mut::<Charger>(entity)
             .ok_or("installation missing")?;
-        if unit.is_charging
-            || unit.connectors.engaged.is_some()
-            || unit.reserved_for_service()
-            || unit.isolated
-        {
+        if unit.reserved_for_service() || unit.isolated {
             return Err("charger busy");
         }
         if unit.current_fault.is_some_and(|f| f.requires_technician()) {
             return Err("technician required");
         }
-        let action = unit.reboot_action();
+        let action = if hard {
+            kwt_engine::charger::RemoteAction::HardReboot
+        } else {
+            unit.reboot_action()
+        };
         // The engine's reboot actions are deterministic. Remote commands
         // must not perturb the traffic RNG.
         match unit.remote_action(action, 0.) {
@@ -148,8 +163,6 @@ impl Station {
             RemoteResult::CoolingDown => return Err("reset on cooldown"),
             _ => return Err("reset unavailable"),
         }
-        self.emit(Transition::ChargerReset { charger });
-        self.sync_outlet(i, entity);
         Ok(())
     }
 

@@ -646,7 +646,12 @@ impl ServiceState {
     ) -> Result<(), String> {
         let mut registry = StationRepairs::default();
         for mut request in self.requests {
-            request.charger_entity = cabinet(&request.charger_id)?;
+            request.charger_entity = match cabinet(&request.charger_id) {
+                Ok(id) => id,
+                // A closed repair can outlive a cabinet that was sold.
+                Err(_) if !request.status.is_open() => placeholder(),
+                Err(e) => return Err(e.into()),
+            };
             registry.restore(request);
         }
         use TechnicianMode::*;

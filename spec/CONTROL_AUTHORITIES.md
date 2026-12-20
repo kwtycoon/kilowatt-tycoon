@@ -127,6 +127,7 @@ A [synthetic reporter](../src/protocol_session.rs) can recover short visits from
 | Boot or online authorization unavailable | Retry registration with backoff. Reject or expire new attempts that require an unavailable peer. Never synthesize success. |
 | Start sent, result unknown | Keep the visit non-energized. Record an uncertain outcome and reconcile with the backend before retrying a potentially accepted start. |
 | Connection lost during a confirmed session | Continue within local constraints and still-valid profiles. Expire schedules at their defined time. Honor a configured fallback ceiling if present. Buffer readings and the terminal record. |
+| Physical breaker opens | Cut delivery and reject new attempts immediately. Retain the terminal register and report one `PowerLoss` after registration. A missing telemetry acknowledgment cannot hold up boot. Reconcile outstanding starts and stops by their original IDs. |
 | Buffer exhausted | Preserve lifecycle records and final registers. Report sampling gaps. Block new starts if the runtime cannot retain their critical records. |
 | Reconnect or restart | Restore bindings and pending operations, reconcile uncertain outcomes, and resume ordered delivery. Never invent a new remote ID or bill the same interval twice. |
 

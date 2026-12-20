@@ -58,8 +58,11 @@ function transaction(link, attempt, opening, reading, samples, remote, epoch) {
       const register = sampledValue.find(s => s.measurand === 'Energy.Active.Import.Register')
       assert.equal(register.unitOfMeasure?.unit ?? register.unit, 'Wh')
       const tick = Math.round((Date.parse(timestamp) - Date.parse(epoch)) * TICK_HZ / 1000)
+      // Readings continue while a session has no power. The register then
+      // still shows the last meter change.
+      const last = [...samples].findLast(([at]) => at <= tick)?.[1] ?? opening
       const expected = register.context === 'Transaction.Begin' ? opening
-        : register.context === 'Transaction.End' ? reading.meter_wh : samples.get(tick)
+        : register.context === 'Transaction.End' ? reading.meter_wh : last
       near(Number(register.value), expected, 0.00051)
       registers++
     }

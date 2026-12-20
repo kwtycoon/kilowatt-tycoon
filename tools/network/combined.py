@@ -40,7 +40,7 @@ async def apply_limits(peer, events, duration):
         "evseId": 0,
         "chargingProfile": {
             "id": 17,
-            "stackLevel": 0,
+            "stackLevel": 100,
             "chargingProfilePurpose": "ChargingStationMaxProfile",
             "chargingProfileKind": "Absolute",
             "chargingSchedule": [

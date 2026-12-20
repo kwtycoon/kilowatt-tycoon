@@ -102,7 +102,8 @@ pub(super) fn validate(s: &Site, plan: &Plan) -> Result<(), &'static str> {
             .get_tile(pad.0, pad.1)
             .and_then(|t| t.charger_type)
             .ok_or("missing cabinet")?;
-        if o.rating != model.power_kw()
+        if !o.valid_supply(s.main_breaker_open, s.tick)
+            || o.rating != model.power_kw()
             || !o.kw.is_finite()
             || o.leads.len() != model.lead_set().count()
             || o.engaged.is_some_and(|i| i >= o.leads.len())
@@ -140,6 +141,7 @@ fn read_outlet(c: &mut Charger, s: &Site, index: usize) {
     let o = &s.outlets[index];
     c.is_charging = o.charging;
     c.is_disabled = o.disabled;
+    c.isolated = o.isolated;
     c.current_power_kw = o.kw;
     c.requested_power_kw = o.requested_kw;
     c.flow.output_kw = o.kw;

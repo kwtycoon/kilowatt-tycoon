@@ -78,8 +78,16 @@ pub(super) struct Link {
     pub host_results: Vec<Frame>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Supply {
+    Live,
+    Off,
+    Resetting,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Station {
+    supply: Supply,
     pub(super) version: Version,
     pub(super) clock: Timeline,
     pub(super) equipment: InstalledCharger,
@@ -95,10 +103,24 @@ pub struct Station {
     pub(super) transactions: BTreeMap<u64, Transaction>,
     pub(super) profiles: Profiles,
     pub(super) applied: Option<f32>,
+    /// Limits from everyone else, read from the simulation at each sync.
+    #[serde(skip)]
+    pub(super) others: Vec<PowerConstraint>,
+    #[serde(default)]
+    pub(super) reported_limit: Option<f32>,
     pub(super) commands: Commands<Effect>,
     pub(super) unlocks: BTreeMap<String, AttemptId>,
     pub(super) bindings: BTreeMap<String, String>,
     pub(super) reservation: Option<Reservation>,
+}
+
+fn other_limits(outlet: &Outlet) -> Vec<PowerConstraint> {
+    outlet
+        .constraints
+        .iter()
+        .filter(|(source, _)| source.as_str() != "ocpp")
+        .map(|(_, limit)| *limit)
+        .collect()
 }
 
 impl Station {
@@ -119,6 +141,11 @@ impl Station {
             clock: Timeline::new(network, epoch)?,
             equipment: outlet.equipment(),
             retired: false,
+            supply: if outlet.controller_powered() {
+                Supply::Live
+            } else {
+                Supply::Off
+            },
             status: outlet.status,
             fault: outlet.active_fault,
             meter_wh: outlet.wh,
@@ -130,6 +157,8 @@ impl Station {
             transactions: BTreeMap::new(),
             profiles: Profiles::default(),
             applied: None,
+            others: other_limits(outlet),
+            reported_limit: None,
             commands: Commands::default(),
             unlocks: BTreeMap::new(),
             bindings: BTreeMap::new(),
@@ -144,6 +173,10 @@ impl Station {
     }
     pub fn version(&self) -> Version {
         self.version
+    }
+    /// Power at the station controller, independent of the transport.
+    pub fn powered(&self) -> bool {
+        self.supply == Supply::Live
     }
     pub fn registration(&self) -> Registration {
         self.link.registration
@@ -202,17 +235,29 @@ impl Station {
     }
     pub fn sync(&mut self, network: &Network) -> Result<(), String> {
         let batch = self.clock.read(network)?;
+        self.read_limits(network);
         self.observe(&batch, network.tick)
+    }
+    pub(super) fn read_limits(&mut self, network: &Network) {
+        self.others = network
+            .outlet(self.charger())
+            .map(other_limits)
+            .unwrap_or_default();
     }
     /// Only full, contiguous batches are accepted. Each call is timestamped
     /// at its simulation event, regardless of the host's polling interval.
     pub fn observe(&mut self, batch: &EventBatch, tick: u64) -> Result<(), String> {
+        let mut from = self.clock.tick;
         if !self.clock.accept(batch, tick)? {
             return Ok(());
         }
         for record in &batch.events {
             if record.event.charger() != Some(self.charger()) {
                 continue;
+            }
+            if record.tick > from {
+                self.sample_periodic(from, record.tick - 1);
+                from = record.tick;
             }
             self.clock.tick = record.tick;
             use Transition::*;
@@ -233,17 +278,20 @@ impl Station {
                     self.reservation = Some(reservation.clone())
                 }
                 ReservationEnded { id, reason, .. } => self.end_reservation(id, *reason),
+                ChargerPowerChanged { powered, reset, .. } => self.power_changed(*powered, *reset),
                 ChargerReset { .. } => self.reboot(),
                 _ => self.transaction_event(&record.event),
             }
         }
+        self.sample_periodic(from, tick);
         self.clock.tick = tick;
         self.advance();
         Ok(())
     }
     fn advance(&mut self) {
         self.refresh_limit();
-        if self.retired || !self.link.online || self.clock.tick < self.link.due {
+        self.report_other_limit();
+        if self.retired || !self.powered() || !self.link.online || self.clock.tick < self.link.due {
             return;
         }
         if self.link.registration != Registration::Accepted {
@@ -261,6 +309,57 @@ impl Station {
             .chain(self.link.queue.iter())
             .any(|call| matches!(&call.frame, Frame::Call{action:a,..} if a==action))
     }
+    fn power_changed(&mut self, powered: bool, reset: Option<ResetMode>) {
+        let evse_only = reset.is_some_and(ResetMode::evse_only);
+        if powered {
+            if !evse_only {
+                self.supply = Supply::Live;
+                self.link.due = self.clock.tick;
+                self.boot(false, reset.is_some());
+            }
+            return;
+        }
+        self.power_kw = 0.;
+        if let Some(plug) = &self.plug {
+            let reason = match (reset, self.version) {
+                (None, _) => "PowerLoss",
+                (Some(ResetMode::Soft), Version::V16) => "SoftReset",
+                (Some(_), Version::V16) => "HardReset",
+                (Some(_), Version::V201) => "ImmediateReset",
+            };
+            self.finish(plug.attempt.number, reason);
+        }
+        if evse_only {
+            return;
+        }
+        self.supply = if reset.is_some() {
+            Supply::Resetting
+        } else {
+            Supply::Off
+        };
+        self.link.registration = Registration::Unregistered;
+        // Drop obsolete liveness and status traffic. Never resend an
+        // ambiguous transaction or host CALL. Its owner must reconcile it.
+        let obsolete = |c: &Call| {
+            matches!(
+                c.origin,
+                Origin::Boot | Origin::Heartbeat | Origin::Authorize(_)
+            ) || matches!(&c.frame, Frame::Call {action, ..} if action == "StatusNotification")
+        };
+        self.link.queue.retain(|call| !obsolete(call));
+        // A notification already handed to the link has no reply payload
+        // to apply. Do not let a lost acknowledgement block the next boot.
+        // Keep unsent readings queued in order, including the final register.
+        if self
+            .link
+            .waiting
+            .as_ref()
+            .is_some_and(|call| obsolete(call) || matches!(call.origin, Origin::Notify))
+        {
+            self.link.waiting = None;
+        }
+    }
+
     pub(super) fn reboot(&mut self) {
         self.link.registration = Registration::Unregistered;
         self.link.due = self.clock.tick;
@@ -339,7 +438,7 @@ impl Station {
     /// Results can pass an outstanding station CALL. Exactly one station
     /// CALL may be waiting for its response at a time.
     pub fn take_outbound(&mut self) -> Vec<Frame> {
-        if !self.link.online {
+        if !self.link.online || self.supply == Supply::Off {
             return vec![];
         }
         let mut frames = std::mem::take(&mut self.link.replies);
@@ -347,6 +446,11 @@ impl Station {
             && self.link.queue.front().is_some_and(|call| {
                 self.link.registration == Registration::Accepted
                     || matches!(call.origin, Origin::Boot)
+                    // A controlled reset acknowledges the request and can
+                    // report its final meter before the controller reboots.
+                    || (self.supply == Supply::Resetting && matches!(call.origin, Origin::End(_))
+                        && matches!(&call.frame, Frame::Call { payload, .. }
+                            if payload["reason"] == "SoftReset" || payload["transactionInfo"]["stoppedReason"] == "ImmediateReset"))
             })
         {
             let call = self.link.queue.pop_front().unwrap();
@@ -365,7 +469,10 @@ impl Station {
         self.receive_frame(Frame::parse(raw)?)
     }
     pub fn receive_frame(&mut self, frame: Frame) -> Result<(), String> {
-        if !self.link.online {
+        if !self.link.online
+            || self.supply == Supply::Off
+            || (!self.powered() && matches!(frame, Frame::Call { .. }))
+        {
             return Err("station offline".into());
         }
         if frame.id().is_empty() || frame.id().chars().count() > 36 {
@@ -569,7 +676,8 @@ impl CommandSource for Station {
             Effect::Control { id } => {
                 let status = if ok
                     && result.status == CommandStatus::Pending
-                    && self.incoming_action(&id) == "ChangeAvailability"
+                    && (self.incoming_action(&id) == "ChangeAvailability"
+                        || self.version == Version::V201 && self.incoming_action(&id) == "Reset")
                 {
                     "Scheduled"
                 } else {

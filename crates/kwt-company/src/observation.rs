@@ -45,6 +45,7 @@ pub struct Site {
     pub voltage: kwt_engine::power::VoltageState,
     pub energy: kwt_engine::energy::EnergyBalance,
     pub sessions: u64,
+    pub main_breaker_open: bool,
     pub import_limit_kw: Option<f32>,
     pub import_limits: kwt_server::ImportLimit,
     pub visits: BTreeMap<String, Visit>,

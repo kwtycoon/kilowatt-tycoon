@@ -17,7 +17,7 @@ class Client201(ChargePoint):
                     "model": "KWT virtual",
                     "vendor_name": "Kilowatt Tycoon",
                 },
-                reason="PowerUp",
+                reason=self.link.boot_reason,
             ),
             suppress=False,
         )
@@ -111,10 +111,39 @@ class Client201(ChargePoint):
                 }
             ],
         }
-        reason = {"Remote": "RemoteStop", "DeAuthorized": "Deauthorized"}.get(
-            tx.get("reason"), "EnergyLimitReached"
-        )
+        reason = {
+            "Remote": "RemoteStop",
+            "DeAuthorized": "Deauthorized",
+            "ImmediateReset": "ResetCommand",
+            "PowerLoss": "AbnormalCondition",
+        }.get(tx.get("reason"), "EnergyLimitReached")
         await self.event(tx, "Ended", reason, sample, tx["stop_call"])
+
+    @on(Action.get_variables)
+    async def settings(self, get_variable_data, **extra):
+        from stations import MAX_PROFILES, MAX_STACK_LEVEL
+
+        values = {
+            "ProfileStackLevel": str(MAX_STACK_LEVEL),
+            "MaxChargingProfilesInstalled": str(MAX_PROFILES),
+            "ChargingScheduleMaxPeriods": "1",
+        }
+        results = []
+        for item in get_variable_data:
+            component, variable = item["component"], item["variable"]
+            result = {"component": component, "variable": variable}
+            if component["name"] != "SmartChargingCtrlr" or "evse" in component or "instance" in component:
+                status = "UnknownComponent"
+            elif variable["name"] not in values or "instance" in variable:
+                status = "UnknownVariable"
+            elif item.get("attribute_type", "Actual") != "Actual":
+                status = "NotSupportedAttributeType"
+            else:
+                status = "Accepted"
+                result["attribute_value"] = values[variable["name"]]
+            result["attribute_status"] = status
+            results.append(result)
+        return call_result.GetVariables(results)
 
     @on(Action.set_charging_profile)
     async def profile(self, evse_id, charging_profile, call_unique_id, **extra):
@@ -135,7 +164,7 @@ class Client201(ChargePoint):
             )
             kw, expiry = ceiling(profile, 0, self.link.runner.instant)
             ok = await self.link.limit(
-                call_unique_id, kw, expiry, charging_profile["id"]
+                call_unique_id, kw, expiry, charging_profile["id"], charging_profile["stack_level"]
             )
         except (KeyError, IndexError, TypeError, ValueError):
             ok = False
@@ -150,16 +179,11 @@ class Client201(ChargePoint):
         **extra,
     ):
         c = charging_profile_criteria or {}
-        current = self.link.runner.get("limit/" + self.link.name)
-        match = (
-            current
-            and charging_profile_id in (None, current["id"])
-            and c.get("evse_id", 0) == 0
-            and c.get("stack_level", 0) == 0
-            and c.get("charging_profile_purpose", "ChargingStationMaxProfile")
-            == "ChargingStationMaxProfile"
+        ok = (
+            c.get("evse_id", 0) == 0
+            and c.get("charging_profile_purpose", "ChargingStationMaxProfile") == "ChargingStationMaxProfile"
+            and await self.link.clear_limit(call_unique_id, charging_profile_id, c.get("stack_level"))
         )
-        ok = match and await self.link.limit(call_unique_id, None, None, None)
         return call_result.ClearChargingProfile("Accepted" if ok else "Unknown")
 
     @on(Action.change_availability)
@@ -207,12 +231,4 @@ class Client201(ChargePoint):
 
     @on(Action.reset)
     async def reset(self, type, call_unique_id, evse_id=None, **extra):
-        s = self.link
-        if (
-            s.runner.mode != "managed"
-            or evse_id not in (None, 1)
-            or s.unit["engaged"] is not None
-        ):
-            return call_result.Reset("Rejected")
-        s.reboot = True
-        return call_result.Reset("Accepted")
+        return call_result.Reset(await self.link.reset(call_unique_id, type, evse_id))

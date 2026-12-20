@@ -530,6 +530,122 @@ class Network(IsolatedAsyncioTestCase):
             len([ev for ev in work.changes(r, 0) if ev["phase"] == "Resolved"]), 1
         )
 
+    async def test_profile_priority_is_restored_after_expiry_and_restart(self):
+        r = await self.boot("managed")
+        await r.step()
+        s = Station(r, "DC-01")
+        s.online = True
+
+        async def commit(operation):
+            pending = asyncio.create_task(operation)
+            await asyncio.sleep(0)
+            await r.step()
+            self.assertTrue(await pending)
+
+        await commit(s.limit("priority", 11, r.epoch + 1, 1, 200))
+        await commit(s.limit("normal", 30, None, 2, 100))
+        self.assertEqual(s.unit["limit"], 11)
+        self.assertFalse(await s.limit("over", 0, None, 3, 201))
+        self.assertFalse(await s.clear_limit("wrong", None, 99))
+        r = await self.boot("managed")
+        s = Station(r, "DC-01")
+        s.online = True
+        while r.tick < HZ:
+            await r.step()
+        self.assertEqual(s.unit["limit"], 11)
+        await r.step()
+        self.assertEqual(s.unit["limit"], 30)
+        await commit(s.clear_limit("matching", None, 100))
+        self.assertIsNone(s.unit["limit"])
+        self.assertIsNone(r.get("limit/DC-01"))
+
+    async def check_remote_power_cycle(self, protocol):
+        modern = protocol == "ocpp2.0.1"
+        r = await self.boot("managed", epoch=SHIFT_NOON)
+        await r.replay(40 * HZ, [])
+        s = Station(r, "DC-01", protocol)
+        await r.step()
+        peer = Peer(protocol)
+        app = web.Application()
+        app.router.add_get("/{name}", peer.handle)
+        async with TestServer(app) as backend, ClientSession() as client:
+            url = str(backend.make_url("/").with_scheme("ws"))
+            tasks = [
+                asyncio.create_task(s.connect(client, url)),
+                asyncio.create_task(drive_from_current_tick(r)),
+            ]
+            try:
+                await until(lambda: s.online and s.unit["wh"] > 0, 8)
+                schedule = {
+                    "chargingRateUnit": "W",
+                    "chargingSchedulePeriod": [{"startPeriod": 0, "limit": 10000}],
+                }
+                profile = {"stackLevel": 100, "chargingProfileKind": "Absolute"}
+                if modern:
+                    result = await peer.exchange(s.name, "GetVariables", {
+                        "getVariableData": [{
+                            "component": {"name": "SmartChargingCtrlr"},
+                            "variable": {"name": "ProfileStackLevel"},
+                        }]
+                    })
+                    self.assertEqual(result["getVariableResult"][0]["attributeValue"], "200")
+                    profile.update(id=1, chargingProfilePurpose="ChargingStationMaxProfile",
+                                   chargingSchedule=[dict(id=1, **schedule)])
+                    data = {"evseId": 0, "chargingProfile": profile}
+                    clear = {"chargingProfileCriteria": {"stackLevel": 100}}
+                    mode = "Immediate"
+                else:
+                    result = await peer.exchange(s.name, "GetConfiguration", {
+                        "key": ["ChargeProfileMaxStackLevel"]
+                    })
+                    self.assertEqual(result["configurationKey"][0]["value"], "200")
+                    profile.update(chargingProfileId=1, chargingProfilePurpose="ChargePointMaxProfile",
+                                   chargingSchedule=schedule)
+                    data = {"connectorId": 0, "csChargingProfiles": profile}
+                    clear = {"stackLevel": 100}
+                    mode = "Hard"
+                await peer.request(s.name, "SetChargingProfile", data)
+                self.assertGreater(s.unit["kw"], 0)
+                self.assertLessEqual(s.unit["kw"], 10)
+                profile["stackLevel"] = 201
+                self.assertEqual(await peer.exchange(s.name, "SetChargingProfile", data), {"status": "Rejected"})
+                await peer.request(s.name, "ClearChargingProfile", clear)
+                self.assertIsNone(s.unit["limit"])
+                await peer.request(s.name, "Reset", {"type": mode})
+                self.assertTrue(s.unit["isolated"])
+                self.assertEqual(s.unit["kw"], 0)
+                await until(lambda: s.online and s.name in peer.finished
+                            and peer.actions.count((s.name, "BootNotification")) == 2, 8)
+                self.assertEqual(s.unit["receipts"], 1)
+                self.assertEqual(peer.finished[s.name], round(s.unit["wh"]))
+                frames = [event["payload"] for event in r.feed if event.get("direction") == "out"]
+                stop = next(f[3] for f in frames if f[0] == 2 and
+                            (f[2] == "StopTransaction" or f[3].get("eventType") == "Ended"))
+                reason = stop["transactionInfo"]["stoppedReason"] if modern else stop["reason"]
+                self.assertEqual(reason, mode + "Reset")
+                if modern:
+                    boots = [f[3]["reason"] for f in frames if f[0] == 2 and f[2] == "BootNotification"]
+                    self.assertEqual(boots, ["PowerUp", "RemoteReset"])
+                # The local disconnect is independent of CSMS availability.
+                for open_ in (True, False):
+                    reply = await r.submit("operator", f"breaker-{open_}",
+                                           action("breaker", outlet=0, open=open_))
+                    self.assertIsNone(reply["reason"])
+                    self.assertEqual(s.unit["isolated"], open_)
+                    if open_:
+                        await until(lambda: s.name not in peer.connections, 4)
+                await until(lambda: s.online and peer.actions.count((s.name, "BootNotification")) == 3, 8)
+            finally:
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+
+    async def test_managed_power_cycle_and_stack_level(self):
+        await self.check_remote_power_cycle("ocpp2.0.1")
+
+    async def test_legacy_power_cycle_and_stack_level(self):
+        await self.check_remote_power_cycle("ocpp1.6")
+
     async def test_profile_validity_across_restart(self):
         r = await self.boot("hybrid")
         await r.step()
@@ -833,7 +949,11 @@ class Policies(TestCase):
             "stack_level": 0,
             "charging_schedule": schedule,
         }
-        self.assertEqual(ceiling(p, 0, now), (0, None))
+        for level in (0, 1, 100, 200):
+            self.assertEqual(ceiling(dict(p, stack_level=level), 0, now), (0, None))
+        for level in (-1, 201, 100.5, True, "100"):
+            with self.assertRaises(ValueError):
+                ceiling(dict(p, stack_level=level), 0, now)
         with self.assertRaises(ValueError):
             ceiling(p, 1, now)
         with self.assertRaises(ValueError):

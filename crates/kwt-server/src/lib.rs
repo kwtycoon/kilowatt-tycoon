@@ -44,6 +44,8 @@ pub use clock::NetworkClock;
 mod contracts;
 mod control;
 mod installation;
+mod supply;
+pub use supply::{RESTART_TICKS, ResetMode, Restart};
 #[cfg(test)]
 mod interface_tests;
 mod network;
@@ -259,6 +261,7 @@ impl Station {
             );
         }
         self.engine.step();
+        self.finish_restarts();
         if let Some(ticks) = self.config.admission_timeout_ticks {
             self.expire_admissions(ticks);
         }

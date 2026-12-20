@@ -209,6 +209,10 @@ Each site publishes `weather` with the current condition, base temperature in Fa
 
 Both kinds of solar use local daylight multiplied by 100% in sun, 60% under clouds, 30% in rain, 90% in cold and 120% during a heatwave. These are the solo game’s balance settings. A 25 kW array at 16:00 produces 6.25 kW in sun or 3.75 kW under clouds. At night it produces zero. The meter accounts for local consumption, storage, curtailment and sales after this adjustment.
 
+Select an installed charger and use **Open breaker** in its inspector to cut power to that charger. Use **Manage → Power controls → Open main breaker** to cut power to all chargers at the current site. Only the player with control can operate the breakers. Observers see the results. The main leaves other sites running.
+
+Use **Close breaker** or **Close main breaker** to restore supply. Both handles must be closed for a charger to receive power. An open breaker interrupts the sale at the current meter reading. Closing it keeps any availability withdrawal or load limit in force. For a temporary pause that keeps the customer's session open, use the session pause control.
+
 Manage → Power controls can cap grid purchases for 15 minutes. The operator and utility each own one ceiling at the site meter. The host publishes both in `import_limits`, the lower active value in `import_limit_kw` and actual draw in `grid.current_kw`. Clearing a preset removes only the operator ceiling. Cabinet limits and the charging power target stay in force.
 
 ### Authoritative time

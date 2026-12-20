@@ -74,6 +74,9 @@ fn contract() -> Value {
             "name": location.name(),
             "layouts": location.layouts().collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
+        "ocpp_max_stack_level": kwt_ocpp::MAX_STACK_LEVEL,
+        "ocpp_max_profiles": kwt_ocpp::MAX_PROFILES,
+        "restart_ticks": kwt_server::RESTART_TICKS,
         "ocpp_message_type": {
             "CALL": message_type::CALL,
             "CALL_RESULT": message_type::CALL_RESULT,

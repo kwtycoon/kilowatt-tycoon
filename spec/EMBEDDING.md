@@ -64,6 +64,27 @@ The [JSON Schema](embedding.schema.json) ships as `@kwt/host/schema.json`. Its r
 
 A site needs `site` and `layout`. Omit `arrivals_until` for continuous traffic. Use `TrafficProfile.Realistic` or `TrafficProfile.Accelerated` for presets, or a structured `{ custom: { arrivals_per_day: 120 } }` value. The object API rejects non-finite values and unsafe integers before converting to JSON. A deliberate `kw: null` clears a limit.
 
+## Control charger power
+
+A trusted host can use the same installation IDs as the game and OCPP adapters. These helpers take a live Company and return the command outcome. Use the ID from `readEquipment(company)` for the selected installation.
+
+```js
+import { operate, OperationKind, ResetMode } from '@kwt/host/node'
+
+export const setBreaker = (company, charger, open) =>
+  operate(company, { kind: OperationKind.Breaker, charger, open })
+
+export const setMain = (company, location, open) =>
+  operate(company, { kind: OperationKind.MainBreaker, location, open })
+
+export const cycle = (company, charger) =>
+  operate(company, { kind: OperationKind.PowerCycle, charger, mode: ResetMode.Immediate })
+```
+
+Pass `true` to open and `false` to close. Closing the main leaves open branches off. An open handle blocks automatic restart. Check the outcome against `CommandStatus` and follow the [physical transitions](NETWORK_INTERFACE.md#consume-a-consistent-stream). Connected players use `PlayerInputKind.Breaker` or `PlayerInputKind.MainBreaker` with their current control grant. Only a trusted host can request a timed cycle.
+
+The SDK exports `RESTART_TICKS`, `OCPP_MAX_STACK_LEVEL` and `OCPP_MAX_PROFILES` from the same contract. See [power loss and resets](PROTOCOL_INTEGRATION.md#power-loss-and-resets) for transport handling and dynamic load management.
+
 ## Campaign locations and installed layouts
 
 A **location** identifies the authored property. A **layout** selects installed equipment and power settings. The host assigns each instance a numeric `site` ID. Two sites can use the same layout. `OcpiModule.Locations` is the name of the OCPI endpoint that lists live locations.

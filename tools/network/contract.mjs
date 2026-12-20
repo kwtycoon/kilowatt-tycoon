@@ -105,6 +105,8 @@ export async function buildContract(root, manifest) {
   }))].sort()
   types.push('export type OcppHostAction = ' + hostActions.map(action => JSON.stringify(action)).join(' | '))
   for (const [name, value] of Object.entries({
+    OCPP_MAX_STACK_LEVEL: data.ocpp_max_stack_level, OCPP_MAX_PROFILES: data.ocpp_max_profiles,
+    RESTART_TICKS: data.restart_ticks,
     TICK_HZ: data.tick_hz, MAX_REQUESTS: data.max_requests, INTERFACE_VERSION: data.interface,
   })) {
     assert.ok(Number.isSafeInteger(value) && value > 0)

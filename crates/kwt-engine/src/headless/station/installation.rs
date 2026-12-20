@@ -4,6 +4,7 @@ use super::*;
 use crate::{control::OutletControl, equipment::ChargerSetup};
 use crate::{
     driver::Driver, equipment::InstalledPad, grid::TileContent, navigation::sync_grid_nav,
+    technician::Technician,
 };
 use bevy::ecs::world::CommandQueue;
 use bevy_northstar::prelude::CardinalGrid;
@@ -113,6 +114,10 @@ impl Station {
                 || w.query::<&Driver>()
                     .iter(w)
                     .any(|d| d.assigned_charger == Some(id))
+                // The work order settles only once the technician has left.
+                || w.query::<&Technician>()
+                    .iter(w)
+                    .any(|t| t.target_charger == id)
             {
                 return Err("cabinet still in use");
             }
@@ -154,6 +159,8 @@ impl Station {
             .get_mut::<CardinalGrid>(lot.root)
             .ok_or("station navigation unavailable")?;
         sync_grid_nav(&mut nav, &grid);
+        // Northstar refuses every route until an edited grid is rebuilt.
+        nav.build();
         queue.apply(w);
         for id in removed {
             self.periods.previous.remove(&id);

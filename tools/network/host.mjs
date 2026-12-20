@@ -175,7 +175,7 @@ function transaction(version, mode) {
   }
   sync()
   const schedule = { chargingRateUnit: 'W', chargingSchedulePeriod: [{ startPeriod: 0, limit: 40000 }] }
-  const common = { stackLevel: 1, chargingProfilePurpose: 'TxDefaultProfile', chargingProfileKind: 'Relative' }
+  const common = { stackLevel: 200, chargingProfilePurpose: 'TxDefaultProfile', chargingProfileKind: 'Relative' }
   const body = modern
     ? { evseId: 1, chargingProfile: { ...common, id: 1, chargingSchedule: [{ ...schedule, id: 1 }] } }
     : { connectorId: 0, csChargingProfiles: { ...common, chargingProfileId: 1, chargingSchedule: schedule } }

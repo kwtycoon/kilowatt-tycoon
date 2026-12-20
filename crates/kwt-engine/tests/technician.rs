@@ -202,6 +202,66 @@ fn retry_charges_labour_twice_and_parts_once() {
     );
 }
 
+/// The station reconciles requests with equipment on every tick, also while
+/// the technician walks out. A detected fault must not hide the failure.
+#[test]
+fn a_failed_repair_of_a_detected_fault_still_needs_a_retry() {
+    let mut w = station();
+    let a = order(&mut w, "bay", HERE, FaultType::GroundFault);
+    {
+        let mut c = w.get_mut::<Charger>(a.entity).unwrap();
+        c.fault_is_detected = true;
+        c.fault_discovered = true;
+        c.fault_detected_at = Some(2.);
+    }
+    let reconcile = |w: &mut World| {
+        w.run_system_once(
+            |mut requests: ResMut<RepairRequestRegistry>,
+             mut units: Query<(Entity, &mut Charger, &BelongsToSite)>| {
+                for (id, c, owner) in &mut units {
+                    requests.reconcile(id, c, owner.site_id, 6000.);
+                }
+            },
+        )
+        .unwrap();
+    };
+    let status = |w: &World| {
+        let requests = w.resource::<RepairRequestRegistry>();
+        requests.get(a.id).unwrap().status
+    };
+    dispatch(&mut w);
+    travel(&mut w, 1800.).unwrap();
+    assert!(w.resource_mut::<TechnicianState>().begin_repairing());
+    let (report, _) = repair(&mut w, true, Some(0.)).unwrap();
+    assert!(matches!(report.result, Attempt::Failed { .. }));
+    for _ in 0..3 {
+        reconcile(&mut w);
+        assert_eq!(status(&w), RepairRequestStatus::NeedsRetry);
+    }
+
+    // The host can send the same job again, and the second attempt closes it.
+    w.resource_mut::<TechnicianState>().set_idle();
+    let event = w
+        .resource::<RepairRequestRegistry>()
+        .get(a.id)
+        .unwrap()
+        .dispatch();
+    w.run_system_once(move |mut service: FieldService<()>| {
+        service.admit(&event, 6001., |_, _| ());
+    })
+    .unwrap();
+    dispatch(&mut w);
+    travel(&mut w, 0.).unwrap();
+    assert!(w.resource_mut::<TechnicianState>().begin_repairing());
+    let (report, _) = repair(&mut w, true, Some(0.9)).unwrap();
+    assert!(matches!(report.result, Attempt::Repaired { .. }));
+    reconcile(&mut w);
+    assert_eq!(status(&w), RepairRequestStatus::Resolved);
+    let entries = &w.resource::<Ledger>().entries;
+    let count = |kind| entries.iter().filter(|e| e.0 == kind).count();
+    assert_eq!((count(Expense::Parts), count(Expense::Labour)), (1, 2));
+}
+
 #[test]
 fn replacement_occurrence_cannot_inherit_the_old_approval() {
     let mut w = station();

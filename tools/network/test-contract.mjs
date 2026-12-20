@@ -36,6 +36,9 @@ test('contract constants are frozen and agree with the installed guest and schem
   assert.equal(contract.Layout, Layout)
   assert.equal(contract.INTERFACE_VERSION, manifest.interface)
   assert.equal(TICK_HZ, manifest.tick_hz)
+  assert.equal(contract.OCPP_MAX_STACK_LEVEL, 200)
+  assert.equal(contract.OCPP_MAX_PROFILES, 64)
+  assert.equal(contract.RESTART_TICKS, TICK_HZ)
   assert.equal(contract.MAX_REQUESTS, schema.definitions.Batch.properties.requests.maxItems)
   assert.deepEqual(Object.values(Layout).sort(), Object.keys(manifest.layout_revisions).sort())
   assert.deepEqual(Object.values(OcppVersion), manifest.protocols.ocpp)
@@ -136,6 +139,54 @@ test('structured company, game, operator, and player messages agree with their s
   assert.equal(response.replies[0].outcome.status, CommandStatus.Applied)
   host.wake(now + 1000)
   assert.equal(readClock(company).tick, TICK_HZ)
+})
+
+test('a connected breaker controls the same installation as the OCPP adapter', t => {
+  const host = Host.live(options)
+  const { company } = host
+  const [{ id: charger }, { id: other }] = readEquipment(company)
+  const station = createStation(company, charger, OcppVersion.V201)
+  t.after(() => { station.free(); company.free() })
+  station.connected()
+  const [[, id]] = takeOcpp(station)
+  receiveOcpp(station, [OcppMessageType.CallResult, id, {
+    status: 'Accepted', currentTime: readClock(company).utc, interval: 30,
+  }])
+  const a = host.join(now)
+  const b = host.join(now)
+  const opening = host.poll(a, now, {})
+  const revision = opening.control.revision
+  const breaker = (open, charger_id = charger) => ({ command: {
+    ...command, charger_id, action: { kind: ActionKind.Operate, input: {
+      kind: contract.PlayerInputKind.Breaker, outlet: 0, open,
+    } },
+  } })
+  const send = (tab, id, intent) => {
+    const poll = submit(revision, id, intent)
+    check('PollRequest', poll)
+    return host.poll(tab, now, poll).replies[0].outcome
+  }
+  assert.equal(send(b, 1, breaker(true)).status, CommandStatus.Rejected)
+  assert.equal(send(a, 1, breaker(true, other)).status, CommandStatus.Rejected)
+  station.sync(company)
+  assert.equal(station.powered(), true)
+  const first = send(a, 2, breaker(true))
+  assert.equal(first.status, CommandStatus.Applied)
+  station.sync(company)
+  assert.equal(station.powered(), false)
+  assert.deepEqual(takeOcpp(station), [])
+  const main = open => ({ kind: OperationKind.MainBreaker, location: 1, open })
+  assert.equal(operate(company, main(true)).status, CommandStatus.Applied)
+  assert.equal(send(a, 3, breaker(false)).status, CommandStatus.Applied)
+  assert.deepEqual(send(a, 2, breaker(true)), first)
+  station.sync(company)
+  assert.equal(station.powered(), false)
+  assert.equal(operate(company, main(false)).status, CommandStatus.Applied)
+  station.sync(company)
+  assert.equal(station.powered(), true)
+  const [[, , boot, payload]] = takeOcpp(station)
+  assert.equal(boot, OcppAction.BootNotification)
+  assert.equal(payload.reason, 'PowerUp')
 })
 
 test('a site publishes its forecast and preserves each writer’s grid limit', t => {

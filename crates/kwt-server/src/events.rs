@@ -116,6 +116,17 @@ pub enum Transition {
         charger: ChargerId,
         enabled: bool,
     },
+    /// None denotes the site's main disconnect. Report handle positions
+    /// even when another open switch already isolates the same equipment.
+    BreakerChanged {
+        charger: Option<ChargerId>,
+        open: bool,
+    },
+    ChargerPowerChanged {
+        charger: ChargerId,
+        powered: bool,
+        reset: Option<ResetMode>,
+    },
     ChargerReset {
         charger: ChargerId,
     },
@@ -144,6 +155,7 @@ impl Transition {
             | FaultCleared { charger, .. }
             | LimitChanged { charger, .. }
             | AvailabilityChanged { charger, .. }
+            | ChargerPowerChanged { charger, .. }
             | ChargerReset { charger }
             | ReservationCreated { charger, .. }
             | ReservationEnded { charger, .. } => *charger,
@@ -155,6 +167,7 @@ impl Transition {
             | ChargingSuspended { session }
             | ChargingResumed { session } => session.charger,
             ChargingStopped { reading, .. } | MeterUpdated(reading) => reading.session.charger,
+            BreakerChanged { charger, .. } => return *charger,
             ImportLimitChanged { .. } | TariffChanged(_) => return None,
         })
     }

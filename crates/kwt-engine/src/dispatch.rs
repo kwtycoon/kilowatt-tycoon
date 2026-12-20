@@ -173,6 +173,7 @@ impl Dispatch<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::metering::BessMode;
 
     #[test]
     fn customers_keep_arrival_order_ahead_of_service_under_a_real_power_cap() {
@@ -222,6 +223,128 @@ mod tests {
         assert_eq!(
             requests.map(|r| (r.index, r.kw)),
             [(2, 8.), (1, 4.), (3, 0.), (0, 0.)]
+        );
+    }
+
+    /// One large customer ahead of a battery. Return storage kW (negative
+    /// while charging), customer kW and the power imported at the site meter.
+    fn limited(
+        mode: BessMode,
+        hour: f32,
+        load: f32,
+        solar_kw: f32,
+        import_limit_kw: Option<f32>,
+        stored: f32,
+    ) -> (f32, f32, f32) {
+        let pf = 0.95;
+        let mut requests = [Request {
+            unit: Entity::PLACEHOLDER,
+            index: 0,
+            start: 1.,
+            branch: Branch {
+                breaker: Breaker {
+                    volts: 480,
+                    poles: Poles::Three,
+                    amps: 400,
+                    zone: Zone::Land,
+                },
+                input_amps: 320,
+                phase: None,
+            },
+            conversion: Conversion {
+                efficiency: 1.,
+                ..Default::default()
+            },
+            power_factor: pf,
+            duty: 1.,
+            kw: load,
+            kva: load / pf,
+        }];
+        let mut pack = BessState {
+            capacity_kwh: 200.,
+            max_charge_kw: 100.,
+            max_discharge_kw: 100.,
+            soc_kwh: stored,
+            mode,
+            ..Default::default()
+        };
+        let mut meter = UtilityMeter::default();
+        meter.peak_demand_kw = 150.;
+        meter.peak_without_refill_kw = 150.;
+        let dispatch = Dispatch {
+            tariff: &SiteEnergyConfig::default(),
+            meter: &meter,
+            end: hour * 3600.,
+            seconds: 1. / 30.,
+            solar_kw,
+            solar_policy: SolarExportPolicy::Never,
+            export_multiplier: 1.,
+            limit_kva: 500.,
+            import_limit_kw,
+        };
+        let supply = Capacity::new(1, 500., [500.].into_iter(), 500., 1.);
+        let (storage, _) = dispatch.allocate(supply, &mut pack, &mut requests);
+        let cars = requests[0].kw;
+        (storage, cars, cars - solar_kw - storage)
+    }
+
+    #[test]
+    fn storage_never_breaks_an_import_limit_or_charges_ahead_of_customers() {
+        for mode in [
+            BessMode::PeakShaving,
+            BessMode::TouArbitrage,
+            BessMode::GridExport,
+            BessMode::Backup,
+            BessMode::Manual,
+        ] {
+            for hour in [3., 8., 12., 18., 22.] {
+                for load in [0., 20., 120.] {
+                    for solar in [0., 15., 60.] {
+                        for stored in [0., 20., 50., 190.] {
+                            for cap in [0., 10., 45.] {
+                                let (storage, cars, import) =
+                                    limited(mode, hour, load, solar, Some(cap), stored);
+                                let case = format!(
+                                    "{mode:?} at {hour}:00, {load} kW, {solar} kW solar, {stored} kWh, {cap} kW limit: storage {storage}, cars {cars}, import {import}"
+                                );
+                                assert!(import <= cap + 0.01, "{case}");
+                                assert!(storage >= 0. || cars >= load - 0.01, "{case}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn storage_charges_within_the_import_limit_and_covers_a_curtailment() {
+        let near = |(a, b, c): (f32, f32, f32), (x, y, z): (f32, f32, f32)| {
+            assert!(
+                (a - x).abs() < 0.05 && (b - y).abs() < 0.05 && (c - z).abs() < 0.05,
+                "storage {a}, cars {b}, import {c}"
+            );
+        };
+        let shave = BessMode::PeakShaving;
+        // Overnight, only the room left under the limit goes to storage.
+        near(
+            limited(shave, 5., 20., 0., Some(45.), 50.),
+            (-25., 20., 45.),
+        );
+        // In the evening, storage covers the power the limit takes away.
+        for mode in [shave, BessMode::TouArbitrage, BessMode::GridExport] {
+            near(
+                limited(mode, 18., 120., 0., Some(45.), 190.),
+                (75., 120., 45.),
+            );
+        }
+        // Without an import limit the original policy is unchanged.
+        near(limited(shave, 5., 20., 0., None, 50.), (-100., 20., 120.));
+        near(limited(shave, 18., 120., 0., None, 190.), (0., 120., 120.));
+        // At the reserve there is nothing to give, so the limit cuts the car.
+        near(
+            limited(shave, 18., 120., 0., Some(45.), 20.),
+            (0., 45., 45.),
         );
     }
 }

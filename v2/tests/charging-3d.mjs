@@ -161,5 +161,33 @@ test('decline, pause, resume and stop only the selected visit', {
   assert.equal(selected().receipts, 1)
   assert.notDeepEqual(selected().contact.session, active.contact.session)
   await meter()
+  const last = selected()
+  for (const open of [true, false]) {
+    await shown(b, 'Toggle charger breaker', false)
+    const { id, intent: { command } } = await request(a, 'Toggle charger breaker', 1)
+    assert.deepEqual(command, {
+      network_id: network, site: 1, installation: 0, charger_id: last.charger_id,
+      action: { kind: 'operate', input: { kind: 'breaker', outlet: 1, open } },
+    })
+    const result = execute(command)
+    assert.equal(result.status, 'applied', result.reason)
+    await reply(a, id, result)
+    await publish(step())
+    assert.equal(selected().breaker_open, open)
+    assert.equal(selected().isolated, open)
+    assert.equal(selected().wh, last.wh)
+    assert.equal(selected().receipts, 2)
+    assert.equal(second(frame).isolated, false)
+    for (const page of tabs) {
+      await page.waitForFunction(open =>
+        (window.__kwtycoon_bridge?.inspector?.Status === 'Breaker open') === open, open)
+    }
+    if (open) {
+      await shown(a, 'Toggle availability', false)
+      const restored = (await freshGuest()).restore(host.checkpoint())
+      host.free()
+      host = restored
+    }
+  }
   assert.deepEqual(errors, [])
 })

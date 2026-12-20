@@ -85,6 +85,10 @@ impl OcppStation {
             "protocol": self.0.version(),
         }))
     }
+    /// Whether the station controller has supply. Transport remains host-owned.
+    pub fn powered(&self) -> bool {
+        self.0.powered()
+    }
     pub fn connected(&mut self) {
         self.0.connected();
     }

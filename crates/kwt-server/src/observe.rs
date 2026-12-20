@@ -83,6 +83,11 @@ pub struct Outlet {
     pub limit: Option<f32>,
     pub engaged: Option<usize>,
     pub disabled: bool,
+    /// Physical handle position. A closed branch can still lack mains power.
+    pub breaker_open: bool,
+    /// Effective loss of supply, including a restart or open main.
+    pub isolated: bool,
+    pub restart: Option<Restart>,
     #[serde(default)]
     pub withdrawing: bool,
     #[serde(default)]
@@ -95,6 +100,7 @@ pub struct Outlet {
 #[derive(Resource, Default, Debug, PartialEq, Serialize)]
 pub struct Observations {
     pub tick: u64,
+    pub main_breaker_open: bool,
     pub arrivals: usize,
     pub exits: usize,
     pub peak_queue: usize,

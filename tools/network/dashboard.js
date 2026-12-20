@@ -83,6 +83,8 @@ const order = () =>
       !["Resolved", "Cancelled"].includes(o.status),
   );
 function status(u) {
+  if (u.breaker_open) return "Breaker open";
+  if (u.isolated) return u.restart ? "Restarting" : "Main breaker open";
   if (u.active_fault) return u.active_fault.replaceAll("_", " ");
   if (u.disabled) return "Withdrawn";
   if (u.charging) return u.kw > 0 ? "Charging" : "Suspended";
@@ -313,8 +315,13 @@ function update() {
     .join("  ·  ");
   $("controls").hidden = !["operator", "admin"].includes(data.role);
   $("controls").disabled = data.stale;
-  $("availability").textContent = u.disabled ? "Restore" : "Withdraw";
+  $("breaker").textContent = u.breaker_open ? "Close breaker" : "Open breaker";
+  $("main-breaker").textContent = s.main_breaker_open
+    ? "Close main breaker"
+    : "Open main breaker";
+  $("availability").textContent = u.withdrawing ? "Restore" : "Withdraw";
   $("availability").disabled =
+    u.isolated ||
     data.mode === "managed" ||
     (data.mode === "hybrid" && stationName() === "AC-03");
   $("limit").disabled = $("clear").disabled = data.mode !== "local";
@@ -397,8 +404,15 @@ $("sync").onclick = async () => {
 $("limit").onclick = () =>
   input("limit", { kw: Number($("kw").value), until: null });
 $("clear").onclick = () => input("limit", { kw: null, until: null });
+$("breaker").onclick = () => input("breaker", { open: !current().breaker_open });
+$("main-breaker").onclick = () =>
+  send({
+    type: "site",
+    site: site + 1,
+    input: { kind: "main_breaker", open: !local().main_breaker_open },
+  });
 $("availability").onclick = () =>
-  input("availability", { enabled: current().disabled });
+  input("availability", { enabled: current().withdrawing });
 $("stop").onclick = () => input("stop", { attempt: current().attempt });
 $("fault").onclick = () => input("fault");
 $("jam").onclick = () => input("jam");

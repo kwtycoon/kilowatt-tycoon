@@ -27,6 +27,19 @@ pub enum Input {
         kw: Option<f32>,
         until: Option<u64>,
     },
+    /// Physical disconnect. Opening it cuts power even during delivery.
+    Breaker {
+        outlet: usize,
+        open: bool,
+    },
+    MainBreaker {
+        open: bool,
+    },
+    #[cfg_attr(feature = "schema", schemars(skip))]
+    PowerCycle {
+        outlet: usize,
+        mode: ResetMode,
+    },
     Availability {
         outlet: usize,
         enabled: bool,
@@ -270,6 +283,9 @@ impl Station {
                 self.set_ceiling(outlet, "operator", kw, until)?;
                 return Ok(Applied);
             }
+            Breaker { outlet, open } => return self.switch_breaker(Some(outlet), open),
+            MainBreaker { open } => return self.switch_breaker(None, open),
+            PowerCycle { outlet, mode } => return self.power_cycle(outlet, mode),
             Availability { outlet, .. }
             | Admission { outlet, .. }
             | Stop { outlet, .. }
@@ -281,7 +297,13 @@ impl Station {
         let w = self.engine.world_mut();
         let c = w.get::<Charger>(id).ok_or("installation missing")?;
         match *input {
-            ZoneChange { .. } | Price { .. } | Import { .. } | Limit { .. } => unreachable!(),
+            ZoneChange { .. }
+            | Price { .. }
+            | Import { .. }
+            | Limit { .. }
+            | Breaker { .. }
+            | MainBreaker { .. }
+            | PowerCycle { .. } => unreachable!(),
             Availability { enabled, .. } => {
                 if enabled && (c.isolated || c.connectors.service) {
                     return Err("service hold");

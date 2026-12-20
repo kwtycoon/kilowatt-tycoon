@@ -6,6 +6,15 @@ use kilowatt_tycoon::ui::input::Interaction;
 use kwt_server::{ChargerStatus, Contact, Input, Outlet};
 
 pub(super) fn status(outlet: &Outlet) -> Option<(&'static str, Color)> {
+    if outlet.isolated {
+        return Some(if outlet.breaker_open {
+            ("Breaker open", WARNING)
+        } else if outlet.restart.is_some() {
+            ("Restarting", GOLD)
+        } else {
+            ("Main breaker open", WARNING)
+        });
+    }
     Some(match outlet.status {
         ChargerStatus::Connected if outlet.awaiting_admission => ("Awaiting admission", GOLD),
         ChargerStatus::Connected => ("Connected", MINT),
@@ -35,6 +44,7 @@ enum Operation {
     Limit,
     Clear,
     Enable,
+    Breaker,
     Stop,
     Pause,
     Resume,
@@ -183,6 +193,9 @@ pub(super) fn controls(parent: &mut ChildSpawnerCommands, font: &Handle<Font>) {
         ][..],
         &[
             (Enable, "Toggle availability"),
+            (Breaker, "Toggle charger breaker"),
+        ],
+        &[
             (Pause, "Pause charging"),
             (Resume, "Resume charging"),
             (Stop, "Stop charging"),
@@ -294,7 +307,19 @@ fn paint(
                     },
                 )
             }
-            Enable => (
+            Breaker => (
+                if o.breaker_open {
+                    "Close breaker"
+                } else {
+                    "Open breaker"
+                },
+                if o.breaker_open { MINT } else { WARNING },
+                Input::Breaker {
+                    outlet,
+                    open: !o.breaker_open,
+                },
+            ),
+            Enable if !o.isolated => (
                 if off { "Enable" } else { "Disable" },
                 PAPER,
                 Input::Availability {
@@ -302,7 +327,9 @@ fn paint(
                     enabled: off,
                 },
             ),
-            Pause | Resume if o.charging && contact.is_some_and(|c| c.session.is_some()) => {
+            Pause | Resume
+                if !o.isolated && o.charging && contact.is_some_and(|c| c.session.is_some()) =>
+            {
                 let suspended = matches!(op, Pause);
                 if o.paused_session.is_some() == suspended {
                     continue;
@@ -317,7 +344,7 @@ fn paint(
                     },
                 )
             }
-            Stop if o.charging && contact.is_some_and(|c| c.session.is_some()) => (
+            Stop if !o.isolated && o.charging && contact.is_some_and(|c| c.session.is_some()) => (
                 "Stop charge",
                 WARNING,
                 Input::Stop {

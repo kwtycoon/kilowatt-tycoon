@@ -214,10 +214,8 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
         if request.discovered_at.is_none() {
             request.discovered_at = Some(discovered_at);
         }
-        if matches!(
-            request.status,
-            RepairRequestStatus::OpenUndiscovered | RepairRequestStatus::NeedsRetry
-        ) {
+        // Detection must not erase a failed attempt. The host retries it.
+        if request.status == RepairRequestStatus::OpenUndiscovered {
             request.status = RepairRequestStatus::OpenDiscovered;
         }
         request.source = source;

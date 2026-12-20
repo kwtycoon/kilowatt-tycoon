@@ -351,5 +351,25 @@ test('grid import preserves the utility ceiling when the operator changes after 
   await apply(b, 2, 25)
   await publish()
   await readings(25, 'None', '25 kW   14:59 left')
+  for (const open of [true, false]) {
+    const label = open ? 'Open main breaker' : 'Close main breaker'
+    await shown(a, label, false)
+    const { id, intent: { command } } = await request(b, label, 2)
+    assert.deepEqual(command, { network_id, site: 1, installation: 0,
+      action: { kind: 'operate', input: { kind: 'main_breaker', open } },
+    })
+    const result = JSON.parse(host.execute(JSON.stringify(command)))
+    assert.equal(result.status, 'applied', result.reason)
+    await reply(b, id, result)
+    await publish()
+    const site = frame.sites[0]
+    assert.equal(site.main_breaker_open, open)
+    assert.ok(site.outlets.every(o => o.isolated === open && !o.breaker_open))
+    assert.equal(site.import_limits.operator.kw, 25)
+    for (const page of tabs) {
+      await page.waitForFunction(label => window.__kwtycoon_bridge?.grid_limits?.includes(label),
+        'Main breaker   ' + (open ? 'Open' : 'Closed'))
+    }
+  }
   assert.deepEqual(errors, [])
 })

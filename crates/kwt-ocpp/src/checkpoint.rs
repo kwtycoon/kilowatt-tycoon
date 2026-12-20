@@ -13,7 +13,7 @@ struct Load {
 }
 
 impl Station {
-    pub const CHECKPOINT_VERSION: u32 = 1;
+    pub const CHECKPOINT_VERSION: u32 = 2;
     fn check(&self, network: &Network) -> Result<(), String> {
         self.clock.check(network)?;
         if !self.link.host_requests.is_empty() {
@@ -26,6 +26,8 @@ impl Station {
         let outlet = outlet.ok_or("unknown charger")?;
         if outlet.equipment() != self.equipment
             || outlet.status != self.status
+            || outlet.controller_powered() != self.powered()
+            || !self.powered() && self.link.registration != Registration::Unregistered
             || outlet.active_fault != self.fault
             || outlet.wh != self.meter_wh
             || outlet.contact.as_ref().map(|c| c.attempt) != self.plug.as_ref().map(|p| p.attempt)
@@ -68,6 +70,8 @@ impl Station {
             ));
         }
         load.station.check(network)?;
-        Ok(load.station)
+        let mut station = load.station;
+        station.read_limits(network);
+        Ok(station)
     }
 }

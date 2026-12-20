@@ -83,7 +83,7 @@ export class Link {
   async limit(kw) {
     if (kw === null) return this.control(OcppAction.ClearChargingProfile, this.modern ? { chargingProfileId: 3 } : { id: 3 })
     const schedule = { chargingRateUnit: 'W', chargingSchedulePeriod: [{ startPeriod: 0, limit: kw * 1000 }] }
-    const profile = { stackLevel: 1, chargingProfileKind: 'Relative', chargingProfilePurpose: 'TxDefaultProfile' }
+    const profile = { stackLevel: 100, chargingProfileKind: 'Relative', chargingProfilePurpose: 'TxDefaultProfile' }
     return this.control(OcppAction.SetChargingProfile, this.modern
       ? { evseId: 1, chargingProfile: { ...profile, id: 3, chargingSchedule: [{ ...schedule, id: 1 }] } }
       : { connectorId: 0, csChargingProfiles: { ...profile, chargingProfileId: 3, chargingSchedule: schedule } })

@@ -147,6 +147,21 @@ fn station_notice(
             "Withdrawn from service"
         }
         .into(),
+        BreakerChanged { charger, open } => {
+            let device = if charger.is_some() {
+                "Breaker"
+            } else {
+                "Main breaker"
+            };
+            format!("{device} {}", if *open { "opened" } else { "closed" })
+        }
+        ChargerPowerChanged { reset: None, .. } => return None,
+        ChargerPowerChanged { powered, .. } => if *powered {
+            "Power restored"
+        } else {
+            "Restarting"
+        }
+        .into(),
         ChargerReset { .. } => "Rebooted".into(),
         ReservationCreated { .. } => "Reserved".into(),
         ReservationEnded { .. } => "Reservation ended".into(),

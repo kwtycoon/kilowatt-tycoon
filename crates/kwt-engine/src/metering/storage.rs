@@ -181,7 +181,7 @@ impl BessState {
         self.max_charge_kw = power;
         self.max_discharge_kw = power;
         if self.soc_kwh > capacity {
-            self.soc_kwh = capacity * 0.5;
+            self.soc_kwh = capacity;
             self.carry.stored = 0.;
         }
     }
@@ -284,5 +284,26 @@ impl BessState {
         self.current_power_kw = 0.0;
         self.total_discharged_kwh = 0.0;
         self.total_charged_kwh = 0.0;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn selling_a_battery_keeps_the_energy_the_rest_can_hold() {
+        for (stored, kept) in [(300., 200.), (201., 200.), (200., 200.), (120., 120.)] {
+            let mut pack = BessState {
+                capacity_kwh: 400.,
+                soc_kwh: stored,
+                ..Default::default()
+            };
+            pack.adjust_capacity(200., 100.);
+            assert_eq!((pack.capacity_kwh, pack.max_discharge_kw), (200., 100.));
+            assert_eq!(pack.soc_kwh, kept, "{stored} kWh stored");
+            pack.adjust_capacity(0., 0.);
+            assert_eq!(pack.soc_kwh, 0.);
+        }
     }
 }

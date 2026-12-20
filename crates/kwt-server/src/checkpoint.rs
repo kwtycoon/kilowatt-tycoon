@@ -13,7 +13,7 @@ use std::collections::BTreeMap;
 
 // Pre-release snapshots are tied to one schema. Reject any other version
 // before attaching a station or allowing commands against its equipment.
-const VERSION: u32 = 7;
+const VERSION: u32 = 8;
 const MAX_BYTES: usize = 128 * 1024 * 1024;
 
 #[derive(Serialize, Deserialize)]
@@ -40,6 +40,7 @@ struct Property {
     config: Config,
     next_charger: u64,
     station: StationCheckpoint,
+    main_breaker_open: bool,
     arrivals: usize,
     exits: usize,
     peak_queue: usize,
@@ -74,6 +75,7 @@ impl Network {
                 config: s.config.clone(),
                 next_charger: s.next_charger,
                 station,
+                main_breaker_open: obs.main_breaker_open,
                 arrivals: obs.arrivals,
                 exits: obs.exits,
                 peak_queue: obs.peak_queue,
@@ -138,6 +140,7 @@ impl Network {
                 config,
                 next_charger,
                 station,
+                main_breaker_open,
                 arrivals,
                 exits,
                 peak_queue,
@@ -171,6 +174,7 @@ impl Network {
             }
             let observations = Observations {
                 tick: data.tick,
+                main_breaker_open,
                 arrivals,
                 exits,
                 peak_queue,
@@ -301,6 +305,8 @@ fn validate_identities(s: &mut Station) -> Result<(), String> {
             || o.limit_until != binding.expires
             || o.withdrawing != control.withdraw
             || o.disabled != c.is_disabled
+            || o.isolated != c.isolated
+            || !o.valid_supply(obs.main_breaker_open, s.tick())
             || o.wh != o.register.wh
             || o.opening_wh > o.wh
             || o.awaiting_admission

@@ -210,7 +210,17 @@ impl Station {
                 let enabled = p.get("type").unwrap_or(&p["operationalStatus"]) == "Operative";
                 self.submit(Operation::Availability { charger, enabled }, control);
             }
-            "Reset" if self.target_valid(p) => self.submit(Operation::Reset { charger }, control),
+            "Reset" if self.target_valid(p) => {
+                let mode = match (p["type"].as_str(), p.get("evseId").is_some()) {
+                    (Some("Hard" | "Immediate"), false) => ResetMode::Immediate,
+                    (Some("Soft"), false) => ResetMode::Soft,
+                    (Some("OnIdle"), false) => ResetMode::OnIdle,
+                    (Some("Immediate"), true) => ResetMode::EvseImmediate,
+                    (Some("OnIdle"), true) => ResetMode::EvseOnIdle,
+                    _ => return self.reply_status(id, "Rejected"),
+                };
+                self.submit(Operation::PowerCycle { charger, mode }, control);
+            }
             "Reset" | "ChangeAvailability" => self.reply_status(id, "Rejected"),
             "UnlockConnector" => self.unlock(id, p),
             "ReserveNow" => self.reserve(id, p),

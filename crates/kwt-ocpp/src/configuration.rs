@@ -22,6 +22,11 @@ const VARIABLES: &[(&str, &str, &str)] = &[
     ("AuthCtrlr", "LocalPreAuthorize", "LocalPreAuthorize"),
     (
         "SmartChargingCtrlr",
+        "ProfileStackLevel",
+        "ChargeProfileMaxStackLevel",
+    ),
+    (
+        "SmartChargingCtrlr",
         "ChargingScheduleMaxPeriods",
         "ChargingScheduleMaxPeriods",
     ),
@@ -177,10 +182,10 @@ impl Configuration {
             ("MeterValuesSampledData",(true,"Energy.Active.Import.Register,Power.Active.Import".into())),
             ("ReserveConnectorZeroSupported",(true,"true".into())),
             ("SupportedFeatureProfiles",(true,"Core,FirmwareManagement,LocalAuthListManagement,Reservation,SmartCharging,RemoteTrigger".into())),
-            ("ChargeProfileMaxStackLevel",(true,"64".into())),
+            ("ChargeProfileMaxStackLevel",(true,MAX_STACK_LEVEL.to_string())),
             ("ChargingScheduleAllowedChargingRateUnit",(true,"Current,Power".into())),
-            ("ChargingScheduleMaxPeriods",(true,"1024".into())),
-            ("MaxChargingProfilesInstalled",(true,"64".into())),
+            ("ChargingScheduleMaxPeriods",(true,MAX_SCHEDULE_PERIODS.to_string())),
+            ("MaxChargingProfilesInstalled",(true,MAX_PROFILES.to_string())),
         ])
     }
     fn change(&mut self, key: &str, input: &str) -> &'static str {

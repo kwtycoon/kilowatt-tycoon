@@ -154,6 +154,11 @@ impl Outlet {
         // Refresh it without taking a second meter reading or creating a sale.
         self.revenue = c.total_revenue;
         self.disabled = c.is_disabled;
+        self.isolated = c.isolated;
+        if self.isolated {
+            self.kw = 0.;
+            self.requested_kw = 0.;
+        }
         self.withdrawing = control.withdraw;
         self.jammed = c.connectors.jammed;
         self.finish = c.connectors.finish;
@@ -165,9 +170,11 @@ impl Outlet {
     }
 
     pub(super) fn hardware_status(&self, c: &Charger) -> ChargerStatus {
-        if c.current_fault.is_some() || c.rack_offline() {
+        if c.isolated {
+            ChargerStatus::Unavailable
+        } else if c.current_fault.is_some() || c.rack_offline() {
             ChargerStatus::Faulted
-        } else if self.disabled || c.isolated {
+        } else if self.disabled {
             ChargerStatus::Unavailable
         } else if self.charging {
             if self.kw > 0. {

@@ -137,7 +137,7 @@ export class Visit {
       duration, chargingRateUnit: 'W',
       chargingSchedulePeriod: [{ startPeriod: 0, limit: kw * 1000 }],
     }
-    const profile = { stackLevel: 1, chargingProfilePurpose: 'TxDefaultProfile', chargingProfileKind: 'Relative' }
+    const profile = { stackLevel: 100, chargingProfilePurpose: 'TxDefaultProfile', chargingProfileKind: 'Relative' }
     const body = this.modern
       ? { evseId: 1, chargingProfile: { ...profile, id: 3, chargingSchedule: [{ ...schedule, id: 1 }] } }
       : { connectorId: 0, csChargingProfiles: { ...profile, chargingProfileId: 3, chargingSchedule: schedule } }

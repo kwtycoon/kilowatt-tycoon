@@ -1535,6 +1535,70 @@
               "$ref": "#/definitions/ChargerId"
             },
             "kind": {
+              "const": "breaker",
+              "type": "string"
+            },
+            "open": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "charger",
+            "open"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "main_breaker",
+              "type": "string"
+            },
+            "location": {
+              "$ref": "#/definitions/SiteId"
+            },
+            "open": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "location",
+            "open"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A controller restart is distinct from an operator holding a breaker open.",
+          "properties": {
+            "charger": {
+              "$ref": "#/definitions/ChargerId"
+            },
+            "kind": {
+              "const": "power_cycle",
+              "type": "string"
+            },
+            "mode": {
+              "$ref": "#/definitions/ResetMode"
+            }
+          },
+          "required": [
+            "kind",
+            "charger",
+            "mode"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "charger": {
+              "$ref": "#/definitions/ChargerId"
+            },
+            "kind": {
               "const": "reset",
               "type": "string"
             }
@@ -1931,6 +1995,47 @@
         },
         {
           "additionalProperties": false,
+          "description": "Physical disconnect. Opening it cuts power even during delivery.",
+          "properties": {
+            "kind": {
+              "const": "breaker",
+              "type": "string"
+            },
+            "open": {
+              "type": "boolean"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "outlet",
+            "open"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "main_breaker",
+              "type": "string"
+            },
+            "open": {
+              "type": "boolean"
+            }
+          },
+          "required": [
+            "kind",
+            "open"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "enabled": {
               "type": "boolean"
@@ -2137,6 +2242,16 @@
         "until"
       ],
       "type": "object"
+    },
+    "ResetMode": {
+      "enum": [
+        "immediate",
+        "soft",
+        "on_idle",
+        "evse_immediate",
+        "evse_on_idle"
+      ],
+      "type": "string"
     },
     "Scenario": {
       "additionalProperties": false,
@@ -2723,7 +2838,7 @@
         "name": "Canal Street"
       }
     ],
-    "interface": 6,
+    "interface": 7,
     "max_requests": 32,
     "ocpi": {
       "commands": [
@@ -2909,11 +3024,14 @@
         "protocol": "ocpp2.0.1"
       }
     ],
+    "ocpp_max_profiles": 64,
+    "ocpp_max_stack_level": 200,
     "ocpp_message_type": {
       "CALL": 2,
       "CALL_ERROR": 4,
       "CALL_RESULT": 3
     },
+    "restart_ticks": 30,
     "tick_hz": 30
   }
 }

@@ -18,6 +18,7 @@ mod transaction;
 use configuration::Configuration;
 use metering::{register, sample};
 use profiles::Profiles;
+pub use profiles::{MAX_PROFILES, MAX_SCHEDULE_PERIODS, MAX_STACK_LEVEL};
 pub use station::{Admission, Registration, Station};
 use station::{Effect, Origin};
 use transaction::{Plug, Transaction};
@@ -25,7 +26,8 @@ use transaction::{Plug, Transaction};
 use chrono::{DateTime, SecondsFormat, Utc};
 use kwt_server::{
     AttemptId, ChargerId, ChargerStatus, CommandOutcome, CommandStatus, EventBatch, FaultType, HZ,
-    InstalledCharger, Network, Operation, Reservation, ReservationEnd, SessionId, Transition,
+    InstalledCharger, Network, Operation, Outlet, PowerConstraint, Reservation, ReservationEnd,
+    ResetMode, SessionId, Transition,
     adapter::{Commands, Timeline},
 };
 use serde::{Deserialize, Serialize};

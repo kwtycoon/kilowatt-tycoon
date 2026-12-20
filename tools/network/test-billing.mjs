@@ -60,8 +60,11 @@ function reconcile(r, expectedWh, cents, interrupted) {
       const tick = Math.round((Date.parse(timestamp) - epoch) * 30 / 1000)
       const register = sampledValue.find(m => m.measurand === 'Energy.Active.Import.Register')
       assert.equal(register.unitOfMeasure?.unit ?? register.unit, 'Wh')
+      // Readings continue while a session has no power. The register then
+      // still shows the last meter change.
+      const last = [...samples].findLast(([at]) => at <= tick)?.[1] ?? opening
       const wh = register.context === 'Transaction.Begin' ? opening
-        : register.context === 'Transaction.End' ? reading.meter_wh : samples.get(tick)
+        : register.context === 'Transaction.End' ? reading.meter_wh : last
       near(Number(register.value), wh, 0.00051)
       count++
     }

@@ -41,7 +41,7 @@ def authorize(runner, role, command):
         raise web.HTTPBadRequest()
     action = command["input"]
     capability = action.get("kind")
-    if capability not in ("price", "limit", "availability", "stop", "fault", "jam"):
+    if capability not in ("price", "limit", "availability", "breaker", "main_breaker", "stop", "fault", "jam"):
         raise web.HTTPForbidden()
     delegated = (
         runner.mode == "managed"

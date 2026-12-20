@@ -31,13 +31,17 @@ impl Dispatch<'_> {
         let transition = tariff.hours_to_transition(end).max(hours);
         let peak = tariff.current_tou_period(end) == TouPeriod::OnPeak;
         let event = self.export_multiplier >= 2.;
-        let above_limit = (net - limit * pf).max(0.);
+        // The kW import limit binds the site meter, so it binds storage too.
+        let import = self.import_limit_kw.unwrap_or(f32::INFINITY);
+        let above_limit = (net - (limit * pf).min(import)).max(0.);
         // Only explicit Grid Export may send stored energy past the site meter.
         let desired = match pack.mode {
             BessMode::Manual | BessMode::Backup => return 0.,
             BessMode::GridExport if event => discharge,
             BessMode::PeakShaving => {
-                let target = (limit * pf * pack.peak_shave_threshold).min(meter.peak_demand_kw);
+                let target = (limit * pf * pack.peak_shave_threshold)
+                    .min(meter.peak_demand_kw)
+                    .min(import);
                 (net - target).max(0.)
             }
             BessMode::TouArbitrage if peak => {
@@ -71,7 +75,7 @@ impl Dispatch<'_> {
                 _ if meter.peak_without_refill_kw > 0. => under_peak.min(paced),
                 _ => paced,
             };
-            budget.min(headroom)
+            budget.min(headroom).min((import - net).max(0.))
         };
         let input = (solar_fill + grid_fill).min(charge);
         if input <= 0. {

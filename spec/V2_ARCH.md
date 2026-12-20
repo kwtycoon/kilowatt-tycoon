@@ -48,7 +48,7 @@ flowchart TB
     end
 
     Source["Your site data<br/>CSMS, API or extension"] -->|"snapshot v1, once"| Import
-    Connected <-->|"interface 6"| Sessions
+    Connected <-->|"interface 7"| Sessions
     Sessions --> Company
     Company -->|events| OCPP
     Company -->|events| OCPI
@@ -440,10 +440,10 @@ A contract here is any format that two separately built pieces must agree on. No
 | Contract | Connects | Version | Defined in | If it doesn't match |
 | --- | --- | --- | --- | --- |
 | Site snapshot and messages | Your page and the game iframe | `contract_version` **1** | [`v2/site-import/contract/v1`](../v2/site-import/contract/v1/) | `kwt:error` with `UNSUPPORTED_VERSION` |
-| Company interface: commands, results and snapshots | Host and connected game | **6** | [`company.rs`](../crates/kwt-company/src/company.rs), [`embedding.schema.json`](embedding.schema.json) | The example host answers HTTP 409, and the game refuses the snapshot |
+| Company interface: commands, results and snapshots | Host and connected game | **7** | [`company.rs`](../crates/kwt-company/src/company.rs), [`embedding.schema.json`](embedding.schema.json) | The example host answers HTTP 409, and the game refuses the snapshot |
 | Map check | Host and connected game | A hash of each layout | [`layout.rs`](../crates/kwt-engine/src/headless/layout.rs) | Same as above |
-| Page functions (`networkSnapshot` and six others) | Page script and connected game | Covered by interface 6 | [`web.rs`](../v2/live/network/web.rs) | The function throws an error |
-| `PlayerHost`: `compatibility`, `join`, `poll`, `leave` | The example web server and any backend | Covered by interface 6 | [`serve.d.mts`](../examples/connected/serve.d.mts) | `serve` refuses to start |
+| Page functions (`networkSnapshot` and six others) | Page script and connected game | Covered by interface 7 | [`web.rs`](../v2/live/network/web.rs) | The function throws an error |
+| `PlayerHost`: `compatibility`, `join`, `poll`, `leave` | The example web server and any backend | Covered by interface 7 | [`serve.d.mts`](../examples/connected/serve.d.mts) | `serve` refuses to start |
 | Release pair | Game archive and host archive | `format` **1** | [`release.mjs`](../tools/network/release.mjs) | `make verify-release` fails |
 
 The connected game's snapshot isn't described in the published JSON Schema. Pass it through unchanged rather than building your own.
@@ -454,7 +454,7 @@ The connected game's snapshot isn't described in the published JSON Schema. Pass
 | --- | --- | --- | --- |
 | OCPP-J messages | Station adapter and CSMS | **1.6J** or **2.0.1**, chosen per station | [`kwt-ocpp`](../crates/kwt-ocpp/src/wire.rs), [support table](PROTOCOL_SUPPORT.md) |
 | OCPI requests | CPO adapter and eMSP | **2.3.0** | [`kwt-ocpi`](../crates/kwt-ocpi/src/wire.rs), [support table](PROTOCOL_SUPPORT.md) |
-| Requested operations and results | Adapters and your host | Covered by interface 6 | [`adapter.rs`](../crates/kwt-server/src/adapter.rs), [`command.rs`](../crates/kwt-server/src/command.rs) |
+| Requested operations and results | Adapters and your host | Covered by interface 7 | [`adapter.rs`](../crates/kwt-server/src/adapter.rs), [`command.rs`](../crates/kwt-server/src/command.rs) |
 | Event journal | Network and anything following it | Latest 4,096 events, by cursor | [`events.rs`](../crates/kwt-server/src/events.rs) |
 | Pump | `kwt-server pump` and the Python pilot | **4** | [`pump.rs`](../crates/kwt-server/src/pump.rs) |
 
@@ -464,9 +464,9 @@ A busy network can fill the journal in seconds. If a reader falls too far behind
 
 | Record | Version | Notes |
 | --- | --- | --- |
-| Company | **3** | Contains Network **7** and Station **4** |
+| Company | **3** | Contains Network **8** and Station **4** |
 | Player sessions | **1** | Contains private connection tokens |
-| OCPP station | **1** | One per cabinet |
+| OCPP station | **2** | One per cabinet |
 | OCPI CPO | **3** | One per network |
 | Solo game save | **4** | A separate format. A host can't load it |
 

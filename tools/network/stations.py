@@ -14,16 +14,20 @@ from ocpp.v16.enums import Action
 from ocpp201 import Client201
 from runtime import HZ, PADS
 
+MAX_STACK_LEVEL = 200
+MAX_PROFILES = 64
+
 
 def ceiling(profile, connector, now):
-    """Support one station-wide, single-period limit in watts."""
+    """Normalize one currently active station-wide period in watts."""
     schedule = profile["charging_schedule"]
     periods = schedule["charging_schedule_period"]
     if (
         connector != 0
         or profile["charging_profile_purpose"] != "ChargePointMaxProfile"
         or profile["charging_profile_kind"] != "Absolute"
-        or profile["stack_level"] != 0
+        or type(profile["stack_level"]) is not int
+        or not 0 <= profile["stack_level"] <= MAX_STACK_LEVEL
         or "transaction_id" in profile
         or "recurrency_kind" in profile
         or schedule["charging_rate_unit"] != "W"
@@ -161,6 +165,11 @@ class Socket:
     async def send(self, text):
         self.log(text, "out")
         await self.ws.send_str(text)
+        if self.station.reboot_after:
+            frame = json.loads(text)
+            if frame[:2] == [3, self.station.reboot_after]:
+                self.station.reboot_after = None
+                self.station.reboot = True
 
 
 class Client(ChargePoint):
@@ -218,13 +227,30 @@ class Client(ChargePoint):
             suppress=False,
         )
 
+    @on(Action.get_configuration)
+    async def settings(self, key=None, **extra):
+        config = {
+            "ChargeProfileMaxStackLevel": str(MAX_STACK_LEVEL),
+            "MaxChargingProfilesInstalled": str(MAX_PROFILES),
+            "ChargingScheduleAllowedChargingRateUnit": "Power",
+            "ChargingScheduleMaxPeriods": "1",
+        }
+        return call_result.GetConfiguration(
+            configuration_key=[
+                {"key": k, "readonly": True, "value": v}
+                for k, v in config.items() if not key or k in key
+            ] or None,
+            unknown_key=[k for k in key or [] if k not in config] or None,
+        )
+
     @on(Action.set_charging_profile)
     async def profile(self, connector_id, cs_charging_profiles, call_unique_id):
         s = self.link
         try:
             kw, expiry = ceiling(cs_charging_profiles, connector_id, self.link.runner.instant)
             ok = await s.limit(
-                call_unique_id, kw, expiry, cs_charging_profiles["charging_profile_id"]
+                call_unique_id, kw, expiry, cs_charging_profiles["charging_profile_id"],
+                cs_charging_profiles["stack_level"],
             )
         except (KeyError, IndexError, TypeError, ValueError):
             ok = False
@@ -240,15 +266,11 @@ class Client(ChargePoint):
         stack_level=None,
     ):
         s = self.link
-        current = s.runner.get("limit/" + s.name)
-        match = (
-            current
-            and id in (None, current["id"])
-            and connector_id in (None, 0)
+        ok = (
+            connector_id in (None, 0)
             and charging_profile_purpose in (None, "ChargePointMaxProfile")
-            and stack_level in (None, 0)
+            and await s.clear_limit(call_unique_id, id, stack_level)
         )
-        ok = match and await s.limit(call_unique_id, None, None, None)
         return call_result.ClearChargingProfile("Accepted" if ok else "Unknown")
 
     @on(Action.change_availability)
@@ -285,16 +307,7 @@ class Client(ChargePoint):
 
     @on(Action.reset)
     async def reset(self, type, call_unique_id):
-        s = self.link
-        # A soft reboot is a transport operation. Never bypass a held lead.
-        if (
-            s.runner.mode != "managed"
-            or s.unit["engaged"] is not None
-            or type != "Soft"
-        ):
-            return call_result.Reset("Rejected")
-        s.reboot = True
-        return call_result.Reset("Accepted")
+        return call_result.Reset(await self.link.reset(call_unique_id, type))
 
 
 class Station:
@@ -304,11 +317,17 @@ class Station:
         self.runner, self.name = runner, name
         self.site, self.index = PADS[name]
         self.online = self.reboot = False
+        self.reboot_after = None
+        self.boot_reason = runner.get("boot/" + name) or "PowerUp"
+        self.waiting_reset = False
         self.delegated = runner.mode == "managed" or name == "AC-03"
         self.tx = runner.get("transaction/" + name, {})
         if self.tx.get("state") == "starting":
             self.tx["state"] = "uncertain"
             self.save()
+        self.profile_lock = asyncio.Lock()
+        self.profiles = runner.get("limit/" + name) or []
+        runner.before.append(self.expire_limits)
         runner.listeners.append(self.observe)
 
     def reconcile(self, start_call, transaction):
@@ -404,20 +423,103 @@ class Station:
             return False
         return not result["reason"]
 
-    async def limit(self, op, kw, expiry, identifier):
-        until = None if expiry is None else self.runner.tick_at(expiry)
-        profile = (
-            None
-            if kw is None
-            else {"id": identifier, "expiry": expiry, "kw": kw, "until": until}
+    def power_off(self):
+        restart = self.unit["restart"] or {}
+        mode = restart.get("cycling", {}).get("mode", "")
+        return self.unit["isolated"] and not mode.startswith("evse_")
+
+    async def reset(self, op, kind, evse=None):
+        if self.runner.mode != "managed" or evse not in (None, 1):
+            return "Rejected"
+        mode = {"Hard": "immediate", "Soft": "soft", "Immediate": "immediate", "OnIdle": "on_idle"}[kind]
+        if evse is not None:
+            mode = "evse_" + mode
+        scheduled = False
+
+        def accepted():
+            nonlocal scheduled
+            scheduled = "waiting" in (self.unit["restart"] or {})
+            if not scheduled and self.tx.get("state") in ("active", "confirmed"):
+                self.tx["reason"] = kind + "Reset"
+                self.runner.put("transaction/" + self.name, self.tx)
+            if evse is None:
+                if scheduled:
+                    self.waiting_reset = True
+                else:
+                    # Send the response on the original connection before restarting.
+                    self.reboot_after = op
+                    self.boot_reason = "RemoteReset"
+                    self.runner.put("boot/" + self.name, self.boot_reason)
+
+        if not await self.control(op, kind="power_cycle", mode=mode, on_accept=accepted):
+            return "Rejected"
+        return "Scheduled" if scheduled else "Accepted"
+
+    def active_profiles(self):
+        return [p for p in self.profiles if p["until"] is None or p["until"] > self.runner.tick]
+
+    def publish_limit(self, op, profiles):
+        # Only the highest priority contributes to the named station limit.
+        # Save every matching profile atomically with the accepted command.
+        profiles.sort(key=lambda p: p["level"], reverse=True)
+        top = profiles[0] if profiles else {}
+
+        def commit():
+            self.profiles = profiles
+            self.runner.put("limit/" + self.name, profiles or None)
+
+        return self.runner.submit(
+            "csms/" + self.name, op,
+            {
+                "type": "operate",
+                "network_id": self.runner.state["network_id"],
+                "operation": {
+                    "kind": "constraint", "charger": self.unit["charger_id"],
+                    "source": "ocpp", "kw": top.get("kw"), "until": top.get("until"),
+                },
+            },
+            on_accept=commit,
         )
-        return await self.control(
-            op,
-            kind="limit",
-            kw=kw,
-            until=until,
-            on_accept=lambda: self.runner.put("limit/" + self.name, profile),
-        )
+
+    def expire_limits(self, runner):
+        # A queued edit already accounts for expired entries at this tick.
+        # Select the fallback before the first interval after expiry.
+        if self.profiles and not self.profile_lock.locked():
+            active = self.active_profiles()
+            if len(active) != len(self.profiles):
+                self.publish_limit(f"expire-{runner.tick}", active)
+
+    async def apply_profiles(self, op, profiles):
+        if not self.online or len(profiles) > MAX_PROFILES:
+            return False
+        try:
+            result = await asyncio.shield(self.publish_limit(op, profiles))
+        except ValueError:
+            return False
+        return not result["reason"]
+
+    async def limit(self, op, kw, expiry, identifier, level=0):
+        if type(level) is not int or not 0 <= level <= MAX_STACK_LEVEL:
+            return False
+        async with self.profile_lock:
+            until = None if expiry is None else self.runner.tick_at(expiry)
+            if until is not None and until <= self.runner.tick:
+                return False
+            profiles = [
+                p for p in self.active_profiles()
+                if p["id"] != identifier and p["level"] != level
+            ]
+            profiles.append({"id": identifier, "level": level, "kw": kw, "until": until})
+            return await self.apply_profiles(op, profiles)
+
+    async def clear_limit(self, op, identifier, level):
+        async with self.profile_lock:
+            current = self.active_profiles()
+            remaining = [
+                p for p in current
+                if identifier not in (None, p["id"]) or level not in (None, p["level"])
+            ]
+            return len(remaining) != len(current) and await self.apply_profiles(op, remaining)
 
     def observe(self, runner):
         """Called inside the host's completed-interval database transaction."""
@@ -425,10 +527,24 @@ class Station:
         state = tx.get("state")
         visit = self.contact()
         changed = False
-        profile = runner.get("limit/" + self.name)
-        if profile and unit["limit"] is None:
-            runner.put("limit/" + self.name, None)
-        if visit and not tx:
+        if unit["breaker_open"] or self.location["main_breaker_open"]:
+            if self.boot_reason != "PowerUp":
+                self.boot_reason = "PowerUp"
+                runner.put("boot/" + self.name, self.boot_reason)
+            self.reboot = True
+            self.waiting_reset = False
+            self.online = False
+            if state in ("active", "confirmed"):
+                tx["reason"] = "PowerLoss"
+                changed = True
+        elif self.waiting_reset and unit["restart"] is None:
+            self.waiting_reset = False
+            self.boot_reason = "RemoteReset"
+            runner.put("boot/" + self.name, self.boot_reason)
+            self.reboot = True
+        elif (unit["restart"] or {}).get("waiting", {}).get("mode") == "on_idle":
+            self.waiting_reset = True
+        if visit and not tx and not unit["isolated"]:
             self.tx = tx = {
                 "state": "waiting",
                 "visit": visit,
@@ -601,10 +717,17 @@ class Station:
         if boot.status != "Accepted":
             raise ConnectionError("registration declined")
         self.online = True
+        if self.boot_reason != "PowerUp":
+            self.boot_reason = "PowerUp"
+            with self.runner.db:
+                self.runner.put("boot/" + self.name, None)
         interval = max(1, boot.interval)
         due = time.monotonic() + interval
         prior = {}
         while not self.reboot:
+            if self.reboot_after:
+                await asyncio.sleep(0.01)
+                continue
             if time.monotonic() >= due:
                 await cp.heartbeat()
                 due = time.monotonic() + interval
@@ -625,13 +748,21 @@ class Station:
                     prior[i] = status
             await self.transaction(cp)
             await asyncio.sleep(0.1)
+        # A soft or immediate reset can still report its final register on
+        # this connection. Hard resets and physical outages report after boot.
+        while self.tx.get("state") == "stopping" and self.tx.get("reason") in ("SoftReset", "ImmediateReset"):
+            await self.transaction(cp)
 
     async def connect(self, client, base):
         delay = 1
         while True:
+            if self.runner.state is None or self.power_off():
+                await asyncio.sleep(0.1)
+                continue
             tasks = []
             try:
                 self.reboot = False
+                self.reboot_after = None
                 async with client.ws_connect(
                     base.rstrip("/") + "/" + self.name,
                     protocols=(self.protocol,),

@@ -1,7 +1,7 @@
 //! Exercise both negotiated subprotocols against the same physical fixture.
 //! Only the test harness plays the role of a CSMS.
 use kwt_ocpp::{Admission, CommandSource, Direction, Frame, Registration, Station, Version};
-use kwt_server::{Config, HZ, Layout, Network};
+use kwt_server::{Command, Config, HZ, Layout, Network, Operation, RESTART_TICKS};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -162,6 +162,49 @@ impl Rig {
             .iter()
             .any(|(a, p)| a == "StopTransaction" || p["eventType"] == "Ended")
     }
+    fn breaker(&mut self, open: bool) {
+        self.network
+            .apply(&Command::Operate {
+                network_id: self.network.id().clone(),
+                operation: Operation::Breaker {
+                    charger: self.station.charger(),
+                    open,
+                },
+            })
+            .unwrap();
+        self.flush();
+    }
+
+    fn expected_meter(&self, wh: f64) -> f64 {
+        if self.modern() {
+            (wh * 1000.).round() / 1000.
+        } else {
+            wh.round()
+        }
+    }
+
+    fn final_reading(&self) -> (&str, f64) {
+        let mut stops = self
+            .messages
+            .iter()
+            .filter(|(a, p)| a == "StopTransaction" || p["eventType"] == "Ended");
+        let (_, stop) = stops.next().unwrap();
+        assert!(stops.next().is_none(), "duplicate transaction settlement");
+        if self.modern() {
+            (
+                stop["transactionInfo"]["stoppedReason"].as_str().unwrap(),
+                stop["meterValue"][0]["sampledValue"][0]["value"]
+                    .as_f64()
+                    .unwrap(),
+            )
+        } else {
+            (
+                stop["reason"].as_str().unwrap(),
+                stop["meterStop"].as_f64().unwrap(),
+            )
+        }
+    }
+
     fn profile(&self) -> Value {
         let mut schedule = json!({"duration":90,"chargingRateUnit":"W","chargingSchedulePeriod":[{"startPeriod":0,"limit":32000},{"startPeriod":2,"limit":18000}]});
         if self.modern() {
@@ -170,6 +213,303 @@ impl Rig {
         } else {
             json!({"connectorId":0,"csChargingProfiles":{"chargingProfileId":3,"stackLevel":1,"chargingProfilePurpose":"TxDefaultProfile","chargingProfileKind":"Relative","chargingSchedule":schedule}})
         }
+    }
+}
+
+#[test]
+fn breaker_loss_silences_the_endpoint_and_boots_once_before_reporting_the_stop() {
+    for version in BOTH {
+        let mut rig = Rig::new(version);
+        rig.flush();
+        assert_eq!(
+            rig.ask("set", "SetChargingProfile", rig.profile())["status"],
+            "Accepted"
+        );
+        rig.until(|o| o.wh > 10.);
+        let wh = rig.outlet().wh;
+        let at = rig.messages.len();
+        rig.breaker(true);
+        assert_eq!(rig.outlet().kw, 0.);
+        assert!(!rig.station.powered());
+        assert_eq!(rig.station.registration(), Registration::Unregistered);
+        rig.restore();
+        rig.station.disconnected();
+        rig.station.connected();
+        for _ in 0..6 * HZ {
+            rig.step();
+        }
+        assert!(
+            rig.station
+                .receive(r#"[2,"off","Reset",{"type":"Immediate"}]"#)
+                .is_err()
+        );
+        assert_eq!(rig.messages.len(), at);
+        assert_eq!(rig.outlet().wh, wh);
+        rig.restore();
+        rig.breaker(false);
+        assert_eq!(rig.messages[at].0, "BootNotification");
+        if rig.modern() {
+            assert_eq!(rig.messages[at].1["reason"], "PowerUp");
+        }
+        assert_eq!(rig.final_reading(), ("PowerLoss", rig.expected_meter(wh)));
+        assert_eq!(rig.station.registration(), Registration::Accepted);
+        rig.breaker(false);
+        rig.station.disconnected();
+        rig.station.connected();
+        rig.flush();
+        assert_eq!(rig.count("BootNotification"), 2);
+        assert_eq!(rig.outlet().receipts, 1);
+        assert!(!rig.outlet().constraints.contains_key("ocpp"));
+        rig.restore();
+    }
+}
+
+#[test]
+fn remote_resets_during_delivery_honor_timing_final_meter_and_boot_order() {
+    for (version, mode, reason) in [
+        (Version::V16, "Hard", "HardReset"),
+        (Version::V16, "Soft", "SoftReset"),
+        (Version::V201, "Immediate", "ImmediateReset"),
+    ] {
+        let mut rig = Rig::new(version);
+        rig.until(|o| o.wh > 10.);
+        let wh = rig.outlet().wh;
+        let request = json!({"type":mode});
+        assert_eq!(
+            rig.ask("reset", "Reset", request.clone())["status"],
+            "Accepted"
+        );
+        assert!(!rig.station.powered());
+        assert!(rig.outlet().isolated && rig.outlet().kw == 0.);
+        assert_eq!(rig.end(), mode != "Hard");
+        rig.restore();
+        for _ in 1..RESTART_TICKS {
+            rig.step();
+        }
+        assert!(!rig.station.powered());
+        assert_eq!(rig.count("BootNotification"), 1);
+        rig.step();
+        assert_eq!(rig.count("BootNotification"), 2);
+        assert!(rig.station.powered());
+        assert!(!rig.outlet().isolated);
+        assert_eq!(rig.final_reading(), (reason, rig.expected_meter(wh)));
+        assert_eq!(rig.outlet().wh, wh);
+        assert_eq!(rig.outlet().receipts, 1);
+        if rig.modern() {
+            let boot = rig
+                .messages
+                .iter()
+                .rev()
+                .find(|(a, _)| a == "BootNotification")
+                .unwrap();
+            assert_eq!(boot.1["reason"], "RemoteReset");
+            let end = rig
+                .messages
+                .iter()
+                .find(|(_, p)| p["eventType"] == "Ended")
+                .unwrap();
+            assert_eq!(end.1["triggerReason"], "ResetCommand");
+        }
+        assert_eq!(rig.ask("reset", "Reset", request)["status"], "Accepted");
+        assert!(rig.station.powered());
+        assert_eq!(rig.count("BootNotification"), 2);
+        rig.restore();
+    }
+}
+
+#[test]
+fn on_idle_survives_a_checkpoint_and_evse_reset_keeps_the_station_registered() {
+    for evse in [false, true] {
+        let mut rig = Rig::new(Version::V201);
+        rig.until(|o| o.wh > 10.);
+        let wh = rig.outlet().wh;
+        let mut request = json!({"type":"OnIdle"});
+        if evse {
+            request["evseId"] = json!(1);
+        }
+        assert_eq!(rig.ask("reset", "Reset", request)["status"], "Scheduled");
+        rig.restore();
+        rig.step();
+        assert!(rig.outlet().charging && rig.outlet().wh > wh);
+        assert_eq!(rig.count("BootNotification"), 1);
+        rig.until(|o| !o.charging && o.engaged.is_none());
+        assert_eq!(rig.final_reading().0, "Local");
+        assert_eq!(rig.count("BootNotification"), if evse { 1 } else { 2 });
+        assert_eq!(rig.station.registration(), Registration::Accepted);
+        if evse {
+            assert!(rig.outlet().isolated && rig.station.powered());
+            rig.restore();
+            rig.until(|o| !o.isolated);
+            assert_eq!(rig.count("BootNotification"), 1);
+        }
+    }
+}
+
+#[test]
+fn power_loss_during_boot_discards_the_stale_registration() {
+    for version in BOTH {
+        let mut rig = Rig::build(version, 0);
+        let old = rig.station.take_outbound().pop().unwrap();
+        rig.breaker(true);
+        rig.restore();
+        assert!(rig.station.in_flight().is_none());
+        rig.breaker(false);
+        assert_eq!(rig.station.registration(), Registration::Accepted);
+        assert_eq!(rig.count("BootNotification"), 1);
+        assert!(
+            rig.station
+                .receive(
+                    &json!([3, old.id(), {"status":"Accepted","interval":2,"currentTime":NOW}])
+                        .to_string()
+                )
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn unanswered_telemetry_does_not_block_a_physical_restart() {
+    for version in BOTH {
+        let mut rig = Rig::new(version);
+        rig.until(|o| o.wh > 10.);
+        let wh = rig.outlet().wh;
+        rig.send(
+            "read",
+            "TriggerMessage",
+            json!({"requestedMessage":"MeterValues"}),
+        );
+        let frames = rig.station.take_outbound();
+        let stale = rig.station.in_flight().unwrap();
+        assert!(matches!(stale, Frame::Call { action, .. } if action == "MeterValues"));
+        assert!(frames.contains(stale));
+        let id = stale.id().to_owned();
+        rig.breaker(true);
+        rig.restore();
+        assert!(rig.station.in_flight().is_none());
+        rig.step();
+        rig.breaker(false);
+        assert_eq!(rig.count("BootNotification"), 2);
+        assert_eq!(rig.final_reading(), ("PowerLoss", rig.expected_meter(wh)));
+        assert!(
+            rig.station
+                .receive(&json!([3, id, {}]).to_string())
+                .is_err()
+        );
+        assert_eq!(rig.outlet().receipts, 1);
+    }
+}
+
+#[test]
+fn dlm_stack_priority_is_independent_of_storage_and_survives_restart() {
+    for version in BOTH {
+        let mut rig = Rig::new(version);
+        rig.flush();
+        let modern = rig.modern();
+        let capabilities = if modern {
+            let variables = ["ProfileStackLevel", "MaxChargingProfilesInstalled"].map(
+                |name| json!({"component":{"name":"SmartChargingCtrlr"},"variable":{"name":name}}),
+            );
+            let result = rig.ask("get", "GetVariables", json!({"getVariableData":variables}));
+            let values = &result["getVariableResult"];
+            [
+                values[0]["attributeValue"].clone(),
+                values[1]["attributeValue"].clone(),
+            ]
+        } else {
+            let keys = ["ChargeProfileMaxStackLevel", "MaxChargingProfilesInstalled"];
+            let result = rig.ask("get", "GetConfiguration", json!({"key":keys}));
+            keys.map(|key| {
+                result["configurationKey"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|v| v["key"] == key && v["readonly"] == true)
+                    .unwrap()["value"]
+                    .clone()
+            })
+        };
+        assert_eq!(capabilities, [json!("200"), json!("64")]);
+
+        let base = rig.profile();
+        let profile = |level, watts| {
+            let mut request = base.clone();
+            let body = &mut request[if modern {
+                "chargingProfile"
+            } else {
+                "csChargingProfiles"
+            }];
+            body[if modern { "id" } else { "chargingProfileId" }] = json!(level + 1);
+            body["stackLevel"] = json!(level);
+            let schedule = if modern {
+                &mut body["chargingSchedule"][0]
+            } else {
+                &mut body["chargingSchedule"]
+            };
+            schedule["chargingSchedulePeriod"] = json!([{"startPeriod":0, "limit":watts}]);
+            request
+        };
+        let clear = |level| {
+            if modern {
+                json!({"chargingProfileCriteria":{"stackLevel":level}})
+            } else {
+                json!({"stackLevel":level})
+            }
+        };
+        for (level, watts) in [(100, 24000), (0, 12000), (200, 8000)] {
+            assert_eq!(
+                rig.ask(
+                    &format!("set-{level}"),
+                    "SetChargingProfile",
+                    profile(level, watts)
+                )["status"],
+                "Accepted"
+            );
+        }
+        assert_eq!(
+            rig.ask("over", "SetChargingProfile", profile(201, 0))["status"],
+            "Rejected"
+        );
+        rig.until(|o| o.kw > 0.);
+        assert_eq!(rig.outlet().limit, Some(8.));
+        assert!(rig.outlet().kw <= 8.001);
+        rig.restore();
+        let query = if modern {
+            json!({"evseId":1,"duration":3})
+        } else {
+            json!({"connectorId":1,"duration":3})
+        };
+        for (level, fallback) in [(200, 24.), (100, 12.)] {
+            assert_eq!(
+                rig.ask(
+                    &format!("clear-{level}"),
+                    "ClearChargingProfile",
+                    clear(level)
+                )["status"],
+                "Accepted"
+            );
+            assert_eq!(rig.outlet().constraints["ocpp"].kw, fallback);
+            let result = rig.ask(
+                &format!("view-{level}"),
+                "GetCompositeSchedule",
+                query.clone(),
+            );
+            let schedule = &result[if modern {
+                "schedule"
+            } else {
+                "chargingSchedule"
+            }];
+            assert_eq!(
+                schedule["chargingSchedulePeriod"][0]["limit"].as_f64(),
+                Some(f64::from(fallback) * 1000.)
+            );
+            rig.step();
+            assert!(rig.outlet().kw > 0. && rig.outlet().kw <= fallback + 0.001);
+        }
+        assert_eq!(
+            rig.ask("remove-last", "ClearChargingProfile", clear(0))["status"],
+            "Accepted"
+        );
+        assert!(rig.outlet().limit.is_none());
     }
 }
 

@@ -3,7 +3,7 @@ import {
   ActionKind, CommandStatus, configureScenario, createCompany, createCpo, createStation,
   executeGame, handleOcpi, Layout, OcpiMethod, OcpiModule, OcppVersion, operate, OperationKind,
   OcpiCommand, ocpiCommand, OcppAction, OcppMessageType, receiveOcpp, sendOcpp, takeOcpp,
-  PlayerInputKind, readClock, readEquipment, readReport, StrategyControl, TrafficProfile,
+  OCPP_MAX_STACK_LEVEL, PlayerInputKind, RESTART_TICKS, ResetMode, readClock, readEquipment, readReport, StrategyControl, TrafficProfile,
   type CommandOutcome, type GameCommand, type Intent, type SiteConfig,
 } from '@kwt/host'
 import { CampaignLocation, ControlRequest, LOCATION_INFO, type PollRequest } from '@kwt/host/contract'
@@ -42,6 +42,19 @@ const update: PollRequest = {
     { id: 1, intent: { command } }, { id: 2, intent: { control: ControlRequest.Release } },
   ] },
 }
+const maxStack: 200 = OCPP_MAX_STACK_LEVEL
+const restartTicks: number = RESTART_TICKS
+const powered: boolean = station.powered()
+operate(company, { kind: OperationKind.Breaker, charger, open: true })
+operate(company, { kind: OperationKind.MainBreaker, location: charger.location, open: false })
+operate(company, { kind: OperationKind.PowerCycle, charger, mode: ResetMode.Immediate })
+executeGame(company, { ...command, charger_id: charger, action: {
+  kind: ActionKind.Operate, input: { kind: PlayerInputKind.Breaker, outlet: 0, open: true },
+} })
+// @ts-expect-error a player cannot bypass the host to reset equipment
+executeGame(company, { ...command, action: { kind: ActionKind.Operate, input: { kind: 'power_cycle', outlet: 0, mode: ResetMode.Immediate } } })
+// @ts-expect-error circuit operations need an explicit target state
+operate(company, { kind: OperationKind.Breaker, charger })
 const paused = operate(company, { kind: OperationKind.Limit, charger, kw: 0 })
 const tick: number = readClock(company).tick
 const profit: number = readReport(company).operating_profit_cents

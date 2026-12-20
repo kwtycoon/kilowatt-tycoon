@@ -55,6 +55,19 @@ pub enum Operation {
         charger: ChargerId,
         enabled: bool,
     },
+    Breaker {
+        charger: ChargerId,
+        open: bool,
+    },
+    MainBreaker {
+        location: LocationId,
+        open: bool,
+    },
+    /// A controller restart is distinct from an operator holding a breaker open.
+    PowerCycle {
+        charger: ChargerId,
+        mode: ResetMode,
+    },
     Reset {
         charger: ChargerId,
     },
@@ -114,6 +127,11 @@ impl Operation {
                 kw,
                 until,
             },
+            Input::Breaker { outlet, open } => Self::Breaker {
+                charger: at(outlet)?.charger_id,
+                open,
+            },
+            Input::MainBreaker { open } => Self::MainBreaker { location, open },
             Input::Availability { outlet, enabled } => Self::Availability {
                 charger: at(outlet)?.charger_id,
                 enabled,
@@ -155,6 +173,7 @@ impl Operation {
                 until,
             },
             Input::Price { .. }
+            | Input::PowerCycle { .. }
             | Input::ZoneChange { .. }
             | Input::Fault { .. }
             | Input::Jam { .. } => return Err("operation unavailable to players"),
@@ -171,10 +190,13 @@ impl Operation {
             Limit { charger, .. }
             | Constraint { charger, .. }
             | Availability { charger, .. }
+            | Breaker { charger, .. }
+            | PowerCycle { charger, .. }
             | Reset { charger }
             | Reserve { charger, .. }
             | CancelReservation { charger, .. } => charger.location,
-            Import { location, .. }
+            MainBreaker { location, .. }
+            | Import { location, .. }
             | OperatorImport { location, .. }
             | SetTariff { location, .. } => location,
         }
@@ -305,6 +327,15 @@ impl Station {
                 self.set_ceiling(index, source, kw, until)?;
                 return Ok(CommandStatus::Applied);
             }
+            Breaker { charger, open } => Input::Breaker {
+                outlet: self.outlet_index(charger)?,
+                open,
+            },
+            MainBreaker { open, .. } => Input::MainBreaker { open },
+            PowerCycle { charger, mode } => Input::PowerCycle {
+                outlet: self.outlet_index(charger)?,
+                mode,
+            },
             Availability { charger, enabled } => Input::Availability {
                 outlet: self.outlet_index(charger)?,
                 enabled,
