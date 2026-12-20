@@ -5,15 +5,20 @@ on:
     branches: ["**"]
   pull_request:
 
+# Branches and pull requests have distinct refs. Each keeps its latest run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   validate-manifest:
     name: Validate Asset Manifest
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
@@ -24,8 +29,8 @@ jobs:
     name: Check browser analytics
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
       # Match the engine shipped with DuckDB-Wasm 1.32.0.
@@ -36,10 +41,10 @@ jobs:
     name: Check Asset Build is Valid
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7
         with:
           python-version: '3.11'
 
@@ -67,9 +72,11 @@ jobs:
   rust-checks:
     name: Rust Quality Checks
     runs-on: ubuntu-latest
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
     steps:
-      - uses: actions/checkout@v4
-      
+      - uses: actions/checkout@v7
+
       - name: Install Linux dependencies
         run: |
           sudo apt-get update
@@ -82,22 +89,22 @@ jobs:
             libxrandr-dev \
             libxi-dev \
             libwayland-dev
-      
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-      
+
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: native
           cache-targets: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
+
       - name: Check formatting
         run: cargo fmt --all -- --check
-      
+
       - name: Run clippy
         run: cargo clippy --locked --workspace --all-targets --all-features --no-deps -- -D warnings
 
@@ -127,20 +134,23 @@ jobs:
       - name: Run game, engine and server tests with shared Northstar systems
         run: cargo test --locked --workspace --all-features
 
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with:
           python-version: '3.12'
 
       - name: Build and run standalone Rust consumers outside the workspace
         run: python tools/network/test_rust_consumers.py
-        env:
-          CARGO_PROFILE_DEV_DEBUG: '0'
 
       - name: Test network recovery and loopback protocols
         run: |
           python -m pip install -r tools/network/requirements.txt
           cargo build --locked -p kwt-server
-          python -m unittest discover -s tools/network
+          set -o pipefail
+          log="$RUNNER_TEMP/network-tests.log"
+          if ! python -m unittest discover -s tools/network -v 2>&1 | tee "$log"; then
+            sed -nE 's/^(FAIL|ERROR): (test_[[:alnum:]_]+) .*/::error title=Network integration::\2 failed/p' "$log"
+            exit 1
+          fi
 
       - name: Check both OCPP action catalogues against independent schemas
         run: |
@@ -154,26 +164,26 @@ jobs:
     name: Wasm builds and network runtime
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      
+      - uses: actions/checkout@v7
+
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
         with:
           targets: wasm32-unknown-unknown
-      
+
       - name: Cache Rust dependencies
         uses: Swatinem/rust-cache@v2
         with:
           shared-key: wasm
           cache-targets: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
+
       - name: Check the shared simulation
         run: |
           cargo check --locked -p kwt-engine --target wasm32-unknown-unknown
           cargo check --locked -p kwt-company --target wasm32-unknown-unknown
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
 
@@ -211,7 +221,7 @@ jobs:
     name: WASM Browser Tests
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -223,7 +233,7 @@ jobs:
         with:
           shared-key: wasm
           cache-targets: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
 
       - name: Install the test runner matching Cargo.lock
         run: |
@@ -241,10 +251,10 @@ jobs:
     # The Chromium build in tests/e2e supports Ubuntu 24.04.
     runs-on: ubuntu-24.04
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Set up Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
@@ -274,18 +284,21 @@ jobs:
         with:
           shared-key: wasm
           cache-targets: true
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
 
       - name: Cache Trunk tools
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cache/trunk
           key: trunk-tools-${{ runner.os }}
 
-      - name: Install Trunk
-        uses: jetli/trunk-action@v0.5.1
-        with:
-          version: 'v0.21.14'
+      - name: Install Trunk 0.21.14
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl -fsSL --retry 3 -o trunk.tar.gz https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz
+          echo 'f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b  trunk.tar.gz' | sha256sum -c -
+          tar -xzf trunk.tar.gz -C "$HOME/.cargo/bin" trunk
+          trunk --version
 
       - name: Build and install the matching game and host
         run: |
@@ -315,7 +328,7 @@ jobs:
 
       - name: Upload Playwright test results
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: playwright-test-results
           path: target/browser-tests/
