@@ -300,8 +300,56 @@ fn valid_release(access: &str, status: &str, scope: &str) -> bool {
     }
 }
 
+// One entry per required control, including aliases grouped on the same
+// row. The suite still has to run. A source link only locates the check.
+fn evidence() -> BTreeSet<String> {
+    let mut controls = BTreeSet::new();
+    let table = rows("../HUD_EVIDENCE.md");
+    assert_eq!(
+        table[0],
+        [
+            "Catalog",
+            "Required controls",
+            "Checks and expected results"
+        ]
+    );
+    for row in &table[1..] {
+        let [catalog, titles, proof] = row.as_slice() else {
+            panic!("invalid evidence row {row:?}")
+        };
+        let file = catalog
+            .split_once("](controls/")
+            .and_then(|(_, path)| path.strip_suffix(')'))
+            .unwrap_or_else(|| panic!("expected a catalog link in {catalog}"));
+        let mut linked = false;
+        for destination in proof.split("](").skip(1) {
+            let (path, _) = destination.split_once(')').expect("unclosed evidence link");
+            let path = path
+                .strip_prefix("../")
+                .expect("link to a check in this repository");
+            assert!(
+                Path::new(path).is_file() && !path.contains("..") && !path.starts_with('/'),
+                "{file}: missing check {path}"
+            );
+            linked |= [".rs", ".mjs", ".spec.ts", ".sh"]
+                .iter()
+                .any(|suffix| path.ends_with(suffix));
+        }
+        assert!(linked, "{file}: link the checks for {titles}");
+        for title in titles.split(" · ") {
+            let location = format!("{file} / {title}");
+            assert!(
+                controls.insert(location.clone()),
+                "duplicate evidence for {location}"
+            );
+        }
+    }
+    controls
+}
+
 #[test]
 fn every_control_has_one_reviewed_object_and_access_rule() {
+    let mut proofs = evidence();
     let mut code = Code {
         families: families(),
         ..Default::default()
@@ -328,8 +376,7 @@ fn every_control_has_one_reviewed_object_and_access_rule() {
     let mut covered = BTreeSet::new();
     let mut counts = BTreeMap::new();
     let mut writes = BTreeMap::new();
-    let mut incomplete_writes = Vec::new();
-    let mut incomplete = BTreeMap::<_, Vec<_>>::new();
+    let mut incomplete = Vec::new();
     let mut scope_counts = BTreeMap::new();
     let index = fs::read_to_string(Path::new(ROOT).join("README.md")).unwrap();
     for entry in fs::read_dir(ROOT).unwrap() {
@@ -401,16 +448,14 @@ fn every_control_has_one_reviewed_object_and_access_rule() {
                 *writes
                     .entry((scope.to_owned(), status.to_owned()))
                     .or_insert(0usize) += 1;
-                if scope == "Required" && status != "Routed" {
-                    incomplete_writes.push(format!("{location} ({status}) — {rule}"));
+            }
+            if scope == "Required" {
+                assert!(proofs.remove(&location), "missing evidence for {location}");
+                if matches!(status.as_str(), "Partial" | "Gap" | "Local risk")
+                    || (access == "Write" && status != "Routed")
+                {
+                    incomplete.push(format!("{location} ({access} / {status}) — {rule}"));
                 }
-            } else if scope == "Required"
-                && matches!(status.as_str(), "Partial" | "Gap" | "Local risk")
-            {
-                incomplete
-                    .entry((access.clone(), status.clone()))
-                    .or_default()
-                    .push(location);
             }
         }
         assert!(!titles.is_empty(), "{file}: empty catalog");
@@ -431,15 +476,11 @@ fn every_control_has_one_reviewed_object_and_access_rule() {
         seen.len(),
         objects.len()
     );
-    incomplete_writes.sort();
-    for row in incomplete_writes {
-        println!("Required write · {row}");
-    }
-    for ((access, status), mut controls) in incomplete {
-        controls.sort();
-        println!("Required {access} · {status} · {}", controls.len());
-        for control in controls {
-            println!("  {control}");
-        }
-    }
+    assert!(proofs.is_empty(), "stale evidence entries: {proofs:?}");
+    incomplete.sort();
+    assert!(
+        incomplete.is_empty(),
+        "incomplete required controls:\n{}",
+        incomplete.join("\n")
+    );
 }

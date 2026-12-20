@@ -38,6 +38,9 @@ async function reloadCompany(page: Page, expected: BridgeState, day: number): Pr
     !!b && b.app_state === "Playing" && !b.elements["Button_Continue company"] &&
     b.num_owned_sites === expected.num_owned_sites && b.day_number === day &&
     b.cash === expected.cash && !b.tutorial_step);
+  // Continue restores the company before the camera attaches to the lot.
+  // Release the pointer first and wait for the view without a second click.
+  await expect.poll(async () => (await bridge(page))?.perspective).toBe(expected.perspective);
   const resumed = (await bridge(page))!;
   expect(resumed.game_time).toBe(0);
   expect(resumed.viewed_site_id).toBe(expected.viewed_site_id);
@@ -63,6 +66,13 @@ async function startClassicCompany(page: Page) {
 
 function chooseAction(page: Page, button: string, next: string) {
   return tapElementUntil(page, "Button_" + button, button, b => !!b?.elements["Button_" + next]?.width);
+}
+
+// A hybrid display can deliver a whole tap while the mouse stays on a
+// different control. Do not move the mouse to the target or retry the tap.
+async function touchOnce(page: Page, name: string) {
+  const box = await waitForElement(page, name);
+  await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
 }
 
 // The classic starter lot already has the Level 2 tool selected. A tool
@@ -142,6 +152,13 @@ test.describe("Full gameplay flow", () => {
     await page.evaluate(record => localStorage.setItem("kwtycoon.company.a", record), job);
     await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
     await waitForElement(page, "Button_Continue company", 120_000);
+    const before = await companyCopies(page);
+    await chooseAction(page, "New game", "Keep company");
+    const replace = await waitForElement(page, "Button_Start new game");
+    await page.mouse.move(replace.x + replace.width / 2, replace.y + replace.height / 2);
+    await touchOnce(page, "Button_Keep company");
+    await waitForElement(page, "Button_Continue company");
+    expect(await companyCopies(page)).toEqual(before);
     await tapElementUntil(page, "Button_Continue company", "Resume Ant at bay 02", b =>
       !!b && !b.elements["Button_Continue company"] && b.num_owned_sites === 1 && b.day_number === 2);
     const latest = async () => {
@@ -320,7 +337,7 @@ test.describe("Full gameplay flow", () => {
       await tapElement(page, review, b => !!b.elements["Button_Confirm rent"]?.width);
       expect((await bridge(page))!.cash).toBe(balance);
       await tapElement(page, "Button_Confirm rent", b =>
-        b.num_owned_sites === properties.size + 1 && b.viewed_site_id !== null &&
+        b.perspective && b.num_owned_sites === properties.size + 1 && b.viewed_site_id !== null &&
         ![...properties.values()].includes(b.viewed_site_id));
       balance -= price;
       const rented = (await bridge(page))!;
@@ -333,7 +350,7 @@ test.describe("Full gameplay flow", () => {
     for (const [name, id] of properties) {
       const visit = "Button_Visit " + name;
       await tapElement(page, "Button_Choose station", b => !!b.elements[visit]?.width);
-      await tapElement(page, visit, b => b.viewed_site_id === id);
+      await tapElement(page, visit, b => b.perspective && b.viewed_site_id === id);
       const station = (await bridge(page))!;
       expect(station.cash).toBe(balance);
       expect(station.num_owned_sites).toBe(properties.size);
@@ -860,7 +877,10 @@ test.describe("Full gameplay flow", () => {
     try {
       await tapElementUntil(page, "Button_Next operator", "Step once", chosen("Ant"));
       await expect.poll(() => [...requested]).toEqual(["doc", "ant"]);
-      await tapElementUntil(page, cards[1]!, "Choose Mallard", chosen("Mallard"));
+      const doc = await waitForElement(page, cards[2]!);
+      await page.mouse.move(doc.x + doc.width / 2, doc.y + doc.height / 2);
+      await touchOnce(page, cards[1]!);
+      await expect.poll(async () => chosen("Mallard")((await bridge(page))!)).toBe(true);
       await expect.poll(() => [...requested]).toEqual(["doc", "ant", "mallard"]);
       await page.keyboard.press("ArrowLeft");
       await expect.poll(async () => chosen("Ant")((await bridge(page))!)).toBe(true);

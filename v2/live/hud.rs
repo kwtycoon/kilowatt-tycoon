@@ -549,6 +549,10 @@ fn build_row(
             for (text, extra) in [(entry.benefit, false), (entry.specification, true)] {
                 let mut line = row.spawn((
                     Detail,
+                    Name::new(format!(
+                        "Reading/Build/{tool:?}/{}",
+                        if extra { "Spec" } else { "Benefit" }
+                    )),
                     Text::new(text),
                     TextLayout::default().with_no_wrap(),
                     TextColor(DIM),
@@ -577,6 +581,7 @@ fn build_row(
         let sticker = row
             .spawn((
                 Price,
+                Name::new(format!("Reading/Build/{tool:?}/Price")),
                 Text::new(price),
                 TextLayout::default().with_no_wrap(),
                 TextFont {

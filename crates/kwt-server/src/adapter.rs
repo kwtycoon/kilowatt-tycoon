@@ -108,9 +108,16 @@ pub struct CommandRequest {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Pending<T> {
+    #[serde(deserialize_with = "decode_operation")]
     operation: Operation,
     context: T,
     issued: bool,
+}
+
+// With arbitrary_precision enabled, serde's tagged enum buffer would hand
+// decimal kW to the operation as a map during checkpoint restoration.
+fn decode_operation<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Operation, D::Error> {
+    serde_json::from_value(serde_json::Value::deserialize(input)?).map_err(serde::de::Error::custom)
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -162,6 +169,10 @@ impl<T> Commands<T> {
     }
     pub fn contexts(&self) -> impl Iterator<Item = &T> {
         self.pending.values().map(|p| &p.context)
+    }
+    /// Record correlated station events without altering a handed-off operation.
+    pub fn contexts_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.pending.values_mut().map(|p| &mut p.context)
     }
     pub fn in_flight(&self) -> impl Iterator<Item = u64> + '_ {
         self.pending

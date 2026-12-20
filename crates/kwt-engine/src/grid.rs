@@ -990,6 +990,14 @@ impl SiteGrid {
             .unwrap_or(TileContent::Empty)
     }
 
+    /// Their staff keep an eye on the chargers.
+    pub fn restaurants(&self) -> usize {
+        self.amenities
+            .iter()
+            .filter(|a| a.2 == AmenityType::Restaurant)
+            .count()
+    }
+
     /// Count how many tiles have the given content type.
     pub fn count_content(&self, target: TileContent) -> u32 {
         self.tiles.values().filter(|t| t.content == target).count() as u32

@@ -3,14 +3,12 @@
 use crate::{
     charger::{Charger, FaultType},
     grid::{PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER, SiteGrid},
-    rf::RfEnvironment,
 };
 use rand::Rng;
 
 pub struct FaultConditions<'a> {
     pub maintenance_investment: f32,
     pub grid: &'a SiteGrid,
-    pub radio: &'a RfEnvironment,
 }
 
 pub fn failure_rate_multiplier(investment: f32) -> f32 {
@@ -26,15 +24,21 @@ pub fn charger_canopy_fault_multiplier<O>(charger: &Charger<O>, grid: &SiteGrid)
         .unwrap_or(1.)
 }
 
+pub fn staff_fault_multiplier(grid: &SiteGrid) -> f32 {
+    0.85_f32.powi(grid.restaurants() as i32)
+}
+
+/// `cable` weighs the communication share. Those faults strike between the
+/// charger and the car, so the site's radio has no say in them.
 pub fn stochastic_fault_probabilities(
     base: f32,
-    comm: f32,
+    cable: f32,
     staff: f32,
     failure: f32,
     canopy: f32,
 ) -> (f32, f32) {
     (
-        0.4 * base * comm * staff * failure * canopy,
+        0.4 * base * cable * staff * failure * canopy,
         0.6 * base * staff * failure * canopy,
     )
 }
@@ -64,17 +68,16 @@ impl<O> Charger<O> {
         self.operating_hours += hours;
         self.hours_since_last_fault += hours;
         let rng = rng?;
-        let (comm, staff, failure, canopy) = site.map_or((0.5, 1., 1., 1.), |s| {
+        let (staff, failure, canopy) = site.map_or((1., 1., 1.), |s| {
             (
-                s.radio.charger(self.grid_position).comm_fault_multiplier(),
-                s.radio.staff_fault_multiplier,
+                staff_fault_multiplier(s.grid),
                 failure_rate_multiplier(s.maintenance_investment),
                 charger_canopy_fault_multiplier(self, s.grid),
             )
         });
         let (link, hardware) = stochastic_fault_probabilities(
             self.fault_probability(hours),
-            comm,
+            self.cable_fault_multiplier(),
             staff,
             failure,
             canopy,

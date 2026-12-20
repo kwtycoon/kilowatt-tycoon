@@ -18,7 +18,7 @@ use kilowatt_tycoon::{
     },
     weekly::{Weekly, WeeklyChoice, WeeklyRecords, settle},
 };
-use rust_decimal::prelude::ToPrimitive;
+use rust_decimal::{Decimal, prelude::ToPrimitive};
 
 use super::deck::money;
 
@@ -226,7 +226,7 @@ impl<'a> Style<'a> {
         &self,
         p: &mut ChildSpawnerCommands,
         caption: impl Into<String>,
-        cash: f32,
+        cash: Decimal,
         icon: &str,
         color: Color,
         title: impl Into<String>,
@@ -262,7 +262,12 @@ impl<'a> Style<'a> {
             })
             .with_children(|p| {
                 self.text(p, "CASH ON HAND", 12., BODY);
-                self.text(p, money(cash), 23., if cash < 0. { CORAL } else { IVORY });
+                self.text(
+                    p,
+                    kilowatt_tycoon::ui::statement_dollars(cash),
+                    23.,
+                    if cash < Decimal::ZERO { CORAL } else { IVORY },
+                );
             });
         });
     }
@@ -445,7 +450,7 @@ fn day(
             ui.title(
                 p,
                 format!("{mode}   ·   Day {} of 3   ·   {}", r.day, event.week),
-                game.cash,
+                game.ledger.cash_balance(),
                 "trophy",
                 GOLD,
                 event.title,
@@ -455,7 +460,7 @@ fn day(
             ui.title(
                 p,
                 period(&clock),
-                game.cash,
+                game.ledger.cash_balance(),
                 "reports",
                 MINT,
                 format!("Day {} complete", r.day),
@@ -702,7 +707,7 @@ fn overview(
             }
             if r.pending_cable_thefts > 0 {
                 issues.push(format!(
-                    "Stolen cables   {}   ({} pending)",
+                    "Stolen cables   {}   ({} in parts)",
                     r.pending_cable_thefts,
                     amount(r.pending_cable_cost)
                 ));
@@ -818,7 +823,7 @@ fn operator_tip(r: &DayEndReport, character: Option<CharacterKind>) -> String {
     }
     if r.pending_cable_thefts > 0 {
         return format!(
-            "“We need {} for replacement cables. Open Operations to find the affected chargers.”",
+            "“Replacement cables cost {} before labour and warranty. Find the chargers in Operations.”",
             amount(r.pending_cable_cost)
         );
     }
@@ -1052,7 +1057,7 @@ fn operations(p: &mut ChildSpawnerCommands, ui: &Style, r: &DayEndReport) {
                     p,
                     "Cable repairs pending",
                     format!(
-                        "{}   ({})",
+                        "{}   ({} in parts)",
                         r.pending_cable_thefts,
                         amount(r.pending_cable_cost)
                     ),
@@ -1232,7 +1237,7 @@ fn game_over(
             || period(&clock),
             |event| format!("{}   ·   {}", event.title, event.week),
         );
-        ui.title(p, caption, game.cash, icon, color, title);
+        ui.title(p, caption, game.ledger.cash_balance(), icon, color, title);
         p.spawn(Node {
             padding: UiRect::new(px(28), px(28), px(4), px(25)),
             ..column(22.)

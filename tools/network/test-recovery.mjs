@@ -15,6 +15,44 @@ function reconcile(r, frame) {
 }
 
 for (const version of versions) {
+  test(version + ' meters a single OCPI-authorized visit after handoff and restore', t => {
+    const r = new Visit(t, version, { admission: 'ocpi' })
+    r.until(() => r.outlet.awaiting_admission)
+    const [site] = r.data('locations')
+    const token = { type: 'APP_USER', uid: 'PHONE', country_code: 'DE', party_id: 'ABC',
+      contract_id: 'DE-ABC-000000001', issuer: 'Test', valid: true, whitelist: 'NEVER',
+      last_updated: r.clock.utc }
+    const op = { method: 'POST', request_id: 'app-start', body: { response_url: callback,
+      token, location_id: site.id, evse_uid: site.evses[0].uid, authorization_reference: 'phone-1' } }
+    assert.equal(r.request('commands/START_SESSION', op).body.data.result, 'ACCEPTED')
+    const [pending] = r.group.take(r.cpo)
+    const result = r.group.execute(r.cpo, pending.id, true)
+    assert.notEqual(result.status, 'rejected')
+    r.restore()
+    assert.deepEqual(r.group.take(r.cpo)[0].outcome, result)
+    r.group.complete(r.cpo, pending.id)
+    r.until(() => r.outlet.wh > 0)
+    const [active] = r.data('sessions')
+    assert.equal(active.cdr_token.uid, token.uid)
+    assert.equal(active.auth_method, 'COMMAND')
+    assert.equal(active.authorization_reference, 'phone-1')
+    assert.equal(r.request('commands/START_SESSION', op).body.data.result, 'ACCEPTED')
+    assert.deepEqual(r.group.take(r.cpo), [])
+    assert.equal(r.request('commands/STOP_SESSION', stop(r)).body.data.result, 'ACCEPTED')
+    r.until(() => !r.outlet.contact)
+    assert.equal(r.messages.filter(f => f[2] === 'Authorize').length, 0)
+    assert.equal(r.messages.filter(starts).length, 1)
+    assert.equal(r.messages.filter(ends).length, 1)
+    const deliveries = JSON.parse(r.cpo.take_outbound())
+    assert.ok(!deliveries.some(m => m.path.startsWith('tokens/')))
+    assert.deepEqual(deliveries.filter(m => m.path === callback).map(m => m.body.result), ['ACCEPTED', 'ACCEPTED'])
+    const [bill] = r.data('cdrs')
+    assert.equal(bill.session_id, active.id)
+    assert.equal(bill.authorization_reference, 'phone-1')
+    assert.ok(Math.abs(bill.total_energy * 1000 - r.outlet.wh) < 0.001)
+    assert.equal(r.outlet.receipts, 1)
+  })
+
   for (const boundary of ['authorize', 'start']) {
     test(version + ' late ' + boundary + ' cannot energize a replacement driver', t => {
       const r = new Visit(t, version, { arrivals_until: 1800 })

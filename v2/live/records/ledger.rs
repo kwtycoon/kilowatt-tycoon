@@ -394,6 +394,45 @@ mod tests {
     }
 
     #[test]
+    fn every_income_and_expense_retains_its_own_line_and_sign_after_restore() {
+        let mut ledger = Ledger::with_opening_balance(500.);
+        let mut expected = Vec::new();
+        // Deliberately use different values. Summing two categories into
+        // one can preserve the cash balance while hiding an entire account.
+        for &account in Account::ALL_INCOME.iter().chain(Account::ALL_EXPENSES) {
+            let amount = 1 + expected.len() as i32;
+            let label = account.display_label();
+            if account == Account::WarrantyRecovery {
+                ledger.record_contra_expense(amount as f32, account, label);
+            } else if account.is_income() {
+                ledger.record_revenue(amount as f32, account, label);
+            } else {
+                ledger.record_expense(amount as f32, account, label);
+            }
+            let sign = if account.is_income() || account == Account::WarrantyRecovery {
+                1
+            } else {
+                -1
+            };
+            expected.push((account, Decimal::from(sign * amount)));
+        }
+        let saved = serde_json::to_string(&ledger).unwrap();
+        let restored: Ledger = serde_json::from_str(&saved).unwrap();
+        let totals = Totals::read(&restored);
+        let mut cash = Decimal::from(500);
+        for (account, value) in expected {
+            assert_eq!(
+                Account::from_beancount_name(account.beancount_name()),
+                Some(account)
+            );
+            assert_eq!(totals.display(account), value, "{account:?}");
+            cash += value;
+        }
+        assert_eq!(totals.display(Account::Cash), cash);
+        assert_eq!(totals.debits, totals.credits);
+    }
+
+    #[test]
     fn journal_and_balances_show_both_sides_of_every_sale_purchase_and_recovery() {
         let mut ledger = Ledger::with_opening_balance(1500.);
         ledger.record_capex(500., "Install");

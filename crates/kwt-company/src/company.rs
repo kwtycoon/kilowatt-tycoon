@@ -194,7 +194,7 @@ pub struct Company {
 impl Company {
     pub const CHECKPOINT_VERSION: u32 = 3;
     /// The browser and host must use compatible snapshots and game commands.
-    pub const INTERFACE_VERSION: u32 = 8;
+    pub const INTERFACE_VERSION: u32 = 9;
 
     /// The shared command and snapshot contract. Layout revisions identify the
     /// bundled plans, independently of the campaign and protocol save formats.
@@ -668,16 +668,8 @@ impl Company {
                 .iter()
                 .filter_map(|p| station.world().get::<Transformer>(p.entity?).cloned())
                 .collect();
-            let cabinets = (0..physical.pads.len())
-                .filter_map(|i| {
-                    station
-                        .world()
-                        .get::<Charger>(station.entity(i).ok()?)
-                        .cloned()
-                })
-                .collect();
             entry["property"] = json!(Property::<()> {
-                cabinets,
+                cabinets: station.cabinet_readings(),
                 prepaid_parts: (0..physical.pads.len())
                     .filter_map(|i| station.incident(i))
                     .filter(|&incident| hero::parts_paid(station, incident))

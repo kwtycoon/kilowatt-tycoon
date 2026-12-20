@@ -20,7 +20,7 @@ use crate::{
     period::{LocalSite, Periods},
     power::{PhaseLoads, ThermalStep, Transformer, VoltageState},
     pricing::DynamicPricingConfig,
-    rf::{RadioSources, RfEnvironment},
+    rf::{RadioConditions, RadioSources, RfEnvironment},
     schedule::{self, GameSystemSet},
     session::Progress,
     site::{BelongsToSite, SiteId},
@@ -449,10 +449,22 @@ fn enforce(mut units: ChargerOperations<()>, clock: Res<GameClock>, time: Res<Ti
     units.enforce(clock.total_game_time);
     units.cooldown(time.delta_secs());
 }
-fn scan(sources: RadioSources<()>, mut site: ResMut<StationSite>, clock: Res<GameClock>) {
+fn scan(
+    mut sources: RadioSources<()>,
+    mut site: ResMut<StationSite>,
+    clock: Res<GameClock>,
+    rolls: Res<FaultRolls>,
+) {
     let s = &mut *site;
-    let temperature_f = s.weather.temperature_for(s.layout.location());
-    sources.scan(s.id, &s.grid, &mut s.radio, temperature_f, clock.hour());
+    let location = s.layout.location();
+    let conditions = RadioConditions {
+        location,
+        temperature_f: s.weather.temperature_for(location),
+        hour: clock.hour(),
+        now: clock.total_game_time,
+        seed: rolls.0.as_ref().map(|r| r.get_seed()),
+    };
+    sources.scan(s.id, &s.grid, &mut s.radio, conditions);
 }
 
 fn wear(
@@ -471,7 +483,6 @@ fn wear(
             Some(FaultConditions {
                 maintenance_investment: s.maintenance,
                 grid: &s.grid,
-                radio: &s.radio,
             })
         },
         |_, _, _| {},
@@ -479,7 +490,7 @@ fn wear(
     units.detect(
         clock.total_game_time,
         |_| Monitoring {
-            staff: s.monitoring.staff || s.radio.staff_detection_bonus,
+            staff: s.monitoring.staff || s.grid.restaurants() > 0,
             ..s.monitoring
         },
         |_, e| {
@@ -619,9 +630,10 @@ fn charge(
                     return;
                 }
                 Progress::Delivered(step) if step.complete => {
-                    let jammed = rolls.0.as_mut().is_some_and(|rng| {
-                        c.check_connector_jam(clock.total_game_time, s.radio.jam_multiplier, rng)
-                    });
+                    let jammed = rolls
+                        .0
+                        .as_mut()
+                        .is_some_and(|rng| c.check_connector_jam(clock.total_game_time, rng));
                     let outcome = d.complete_visit(c, jammed);
                     if outcome == Completion::Unpaid {
                         outcome.release(&mut commands, u.driver_entity, d, 0., &mut left);

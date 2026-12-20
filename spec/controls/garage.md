@@ -8,7 +8,7 @@ This is the fictional game’s [Garage](../../v2/live/garage.rs), with its [work
 
 | Control | Object | Access | Today | Release | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| Open Garage, J | Service | Read | Partial | Required | Manage → Garage opens the station’s crew, service queue and charger list in a shared game. Select a unit for the usual inspector, hero and dispatch controls. J and the hands-on workshop remain solo. | Deck.Garage, Detail.Garage, Booking.Job, [Fn.control](../../v2/live/garage.rs), [Fn.paint](../../v2/live/garage/overlay.rs), Tab.Garage |
+| Open Garage, J | Service | Read | Routed | Required | Manage → Garage shows station crew, service queue and chargers to both players. Select a unit for inspection, hero orders and dispatch. J opens the hands-on workshop in solo only. | Deck.Garage, Detail.Garage, Booking.Job, [Fn.control](../../v2/live/garage.rs), [Fn.paint](../../v2/live/garage/overlay.rs), Tab.Garage |
 | Open a specific service call | Service | Read | Gap | NET-008 | Resolve the cabinet and optional lead from a notice or workshop. Check the target is still installed before showing the quote. | Job.Open, Booking.Cable |
 | Next job | Service | Local | Gap | NET-008 | Move from a receipt to the next eligible task. Re-evaluate its identity and availability without accepting it automatically. | Job.Next |
 | Later | Service | Local | Gap | NET-008 | Defer the local prompt. Do not dismiss the fault or clear another operator’s booking. | Job.Later |

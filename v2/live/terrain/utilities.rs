@@ -2,6 +2,7 @@
 //! Service access, guard rails and doors all stay inside purchased footprints.
 use super::*;
 use kilowatt_tycoon::resources::TileContent;
+use kwt_engine::grid::geometry::{transformer_blocks, transformer_size_m};
 
 fn apron(b: &mut Block, x: f32, z: f32) {
     b.stone.block([x, 0.068, z], [7.753, 0.153, 7.757], STONE);
@@ -36,7 +37,6 @@ fn markings(b: &mut Block, x: f32, z: f32) {
 mod burnout;
 mod power;
 pub(super) use burnout::wreck;
-pub(in super::super) use power::transformer_size;
 pub(super) use power::{laminate, solar, transformer};
 
 mod amenities;
@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn transformer_ratings_have_distinct_silhouettes_inside_two_tiles() {
-        let counts = [100., 500., 1000., 2500.].map(power::transformer_blocks);
+        let counts = [100., 500., 1000., 2500.].map(transformer_blocks);
         assert_eq!(counts, [1, 2, 3, 4]);
         for kva in [100., 500., 1000., 2500.] {
             let mut b = Block::default();

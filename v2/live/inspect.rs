@@ -19,6 +19,7 @@ use kilowatt_tycoon::{
 };
 
 use super::host::{Orders, Patrol, UnitOrder};
+use kwt_engine::rf::LinkState;
 mod network;
 
 pub(super) const INK: Color = Color::srgb_u8(13, 22, 34);
@@ -401,7 +402,7 @@ fn mount(
                             super::host::Order::Unit,
                             Name::new("Send hero"),
                         ))
-                        .with_child(label(font, "", 15., MINT));
+                        .with_child((label(font, "", 15., MINT), Name::new("Inspector/Hero")));
                     });
                     service.spawn(row()).with_children(|r| {
                         for action in [Action::Reboot, Action::Dispatch] {
@@ -531,6 +532,36 @@ fn reboot_name(c: &Charger) -> &'static str {
     }
 }
 
+// Cart instructions occupy the inspector's fault line. Keep the diagnosis
+// visible while the player collects parts and decides whether to pay.
+fn cart_guidance(fault: Option<FaultType>, offer: Option<UnitOrder>) -> Option<(String, Color)> {
+    let (instruction, color) = match offer? {
+        UnitOrder::Restock(part) => (part.missing(), GOLD),
+        UnitOrder::BringCart => (
+            "Drag the cart here or select Bring cart, then approve the repair.",
+            GOLD,
+        ),
+        UnitOrder::Repair(_) => ("Cart parked. Parts are billed on completion.", MINT),
+        _ => return None,
+    };
+    Some((format!("{}. {instruction}", fault?.display_name()), color))
+}
+
+#[cfg(test)]
+#[test]
+fn parts_instructions_keep_the_current_fault_visible() {
+    use kilowatt_tycoon::resources::Spare;
+
+    let bring = Some(UnitOrder::BringCart);
+    let (text, _) = cart_guidance(Some(FaultType::GroundFault), bring).unwrap();
+    assert!(text.starts_with("Ground Fault.") && text.contains("Bring cart"));
+    let empty = Some(UnitOrder::Restock(Spare::Cable));
+    let (text, _) = cart_guidance(Some(FaultType::CableDamage), empty).unwrap();
+    assert!(text.starts_with("Cable Damage.") && text.contains(Spare::Cable.missing()));
+    assert!(cart_guidance(None, bring).is_none());
+    assert!(cart_guidance(Some(FaultType::GroundFault), Some(UnitOrder::Guard)).is_none());
+}
+
 fn guidance(
     c: &Charger,
     queued: bool,
@@ -626,7 +657,9 @@ fn guidance(
         let action = c.reboot_action();
         let name = reboot_name(c);
         let remaining = c.cooldowns.get(&action).copied().unwrap_or_default();
-        let instruction = if remaining > 0. {
+        let instruction = if c.link == LinkState::Offline {
+            "No connection. Reboot when it returns or add an RF booster.".into()
+        } else if remaining > 0. {
             format!("{name} available in {:.0} s.", remaining.ceil())
         } else {
             format!("{name} to restore service.")
@@ -1006,16 +1039,7 @@ fn refresh(
             }
             Field::Tech if tech.is_available() => (tech.eta_string(), MINT),
             Field::Tech => ("Busy on another job".to_string(), DIM),
-            Field::Guidance if let Some(UnitOrder::Restock(part)) = offer => {
-                (part.missing().into(), GOLD)
-            }
-            Field::Guidance if matches!(offer, Some(UnitOrder::BringCart)) => (
-                "Drag the cart here or use Bring cart. Approve the repair once it arrives.".into(),
-                GOLD,
-            ),
-            Field::Guidance if matches!(offer, Some(UnitOrder::Repair(_))) => {
-                ("Cart parked. Parts are billed on completion.".into(), MINT)
-            }
+            Field::Guidance if let Some(note) = cart_guidance(c.current_fault, offer) => note,
             Field::Guidance if let Some(UnitOrder::Short { price, .. }) = offer => {
                 let fault = c.current_fault.unwrap().display_name();
                 let hint = if build.is_open {
@@ -1058,10 +1082,14 @@ fn refresh(
                 }
                 HeroActivity::Waiting => ("Waiting for access to the connector.".into(), GOLD),
                 HeroActivity::NeedsFunds => ("Insufficient funds for parts.".into(), WARNING),
-                _ if c.current_fault.is_none() => (
-                    "Your hero stops theft and hacking here and frees stuck plugs.".into(),
-                    MINT,
-                ),
+                _ if c.current_fault.is_none() => {
+                    let tip = if mode.connected {
+                        "On guard. Your hero will free stuck plugs."
+                    } else {
+                        "Your hero stops theft and hacking here and frees stuck plugs."
+                    };
+                    (tip.into(), MINT)
+                }
                 _ => guidance(c, queued, false, rate, !mode.connected),
             },
             Field::Guidance => guidance(
@@ -1097,6 +1125,7 @@ fn action_text(action: Action, c: &Charger, queued: bool, open: bool, garage: bo
         {
             "Cooling down".into()
         }
+        Action::Reboot if c.link == LinkState::Offline => "No connection".into(),
         Action::Reboot => reboot_name(c).into(),
         Action::Dispatch if queued && !open => "Booked".into(),
         Action::Dispatch if queued => "Dispatched".into(),

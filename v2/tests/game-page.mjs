@@ -62,7 +62,10 @@ async function gameContext(t, options, onFailure) {
   t.diagnostic(engine + ' ' + browser.version() + (mesa ? ' (Mesa software)' : ''))
   ctx = await browser.newContext(options)
   ctx.setDefaultTimeout(mesa ? 150_000 : 60_000)
-  if (dir) await ctx.tracing.start({ screenshots: true, sources: true })
+  // Firefox under Xvfb captures both windows at the compositor rate, even
+  // while WebGL is idle. A single failed handoff generated 2 GiB. Keep
+  // the actions, sources, final tab images and explicit HUD captures.
+  if (dir) await ctx.tracing.start({ screenshots: !(mesa && engine === 'firefox'), sources: true })
   return ctx
 }
 
@@ -73,6 +76,18 @@ const shown = (page, name, show = true) => page.waitForFunction(({ name, show })
   const box = window.__kwtycoon_bridge?.elements['Button_' + name]
   return (box?.width > 0) === show
 }, { name, show })
+
+// The snapshot and the labels which project it can land one frame apart.
+async function readings(page, values) {
+  await page.waitForFunction(expected => {
+    const actual = window.__kwtycoon_bridge?.readings
+    return actual && Object.entries(expected).every(([name, text]) => actual[name] === text)
+  }, values, { timeout: mesa ? 30_000 : 10_000 }).catch(async error => {
+    const actual = (await state(page)).readings
+    for (const [name, text] of Object.entries(values)) assert.equal(actual[name], text, name)
+    throw error
+  })
+}
 
 async function click(page, key, touch = false) {
   await page.bringToFront()
@@ -119,9 +134,25 @@ const feedback = (page, text) => page.waitForFunction(text =>
 async function embeddedTab(ctx, url, errors) {
   const p = await ctx.newPage()
   p.on('pageerror', e => errors.push(e.message))
+  // Only time the public endpoints. The request carries a private tab ID.
+  let last
+  p.on('request', request => {
+    if (request.method() !== 'POST') return
+    for (const path of ['/join', '/poll']) {
+      if (request.url() === url + path) last = { path, start: Date.now() }
+    }
+  })
   p.on('console', m => {
     if (/panicked|unreachable|Tried inserting the resource|Rejoining local network/.test(m.text())) {
-      errors.push(m.text())
+      const index = errors.push(m.text()) - 1
+      // Firefox prints a handle for DOMExceptions. Capture only the error
+      // class so a timeout is distinguishable from a refused request.
+      if (m.text().startsWith('Rejoining local network')) {
+        if (last) errors[index] += ' after ' + last.path + ' (' + (Date.now() - last.start) + ' ms)'
+        m.args()[1]?.evaluate(error => error?.name).then(name => {
+          if (name) errors[index] += ' (' + name + ')'
+        }).catch(() => {}) // A closing page can dispose the handle.
+      }
     }
   })
   await p.goto(url + '/?network&mute=1', { waitUntil: 'domcontentloaded' })
@@ -130,4 +161,4 @@ async function embeddedTab(ctx, url, errors) {
   return p
 }
 
-export { gameContext, embeddedTab, mesa, state, paint, button, tap, shown, click, key, feedback }
+export { gameContext, embeddedTab, mesa, state, readings, paint, button, tap, shown, click, key, feedback }

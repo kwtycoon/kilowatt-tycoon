@@ -192,6 +192,15 @@ impl OcpiCpo {
     pub fn meter(&self, session_id: &str) -> Result<String, String> {
         encode(&self.0.meter(session_id))
     }
+    pub fn import_tokens(
+        &mut self,
+        country: &str,
+        party: &str,
+        page: &str,
+    ) -> Result<usize, String> {
+        self.0
+            .import_tokens(country, party, &decode::<Vec<serde_json::Value>>(page)?)
+    }
     pub fn bind_token(&mut self, token: &str, visit: &str) -> Result<(), String> {
         self.0.bind_token(&decode(token)?, visit)
     }
@@ -210,6 +219,9 @@ impl OcpiCpo {
     }
     pub fn receive_response(&mut self, id: u64, body: &str) -> Result<(), String> {
         self.0.receive_response(id, &decode(body)?)
+    }
+    pub fn authorization_offline(&mut self, id: u64) -> Result<(), String> {
+        self.0.authorization_offline(id)
     }
     pub fn retry(&mut self, id: u64) -> Result<(), String> {
         self.0.retry(id)

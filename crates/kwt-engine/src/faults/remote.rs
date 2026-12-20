@@ -1,13 +1,20 @@
 //! Remote commands operate on the equipment. Hosts own authorization,
 //! messages, repair rewards and the contract's recovery multiplier.
-use crate::charger::{Charger, FaultType, RemoteAction};
+use crate::{
+    charger::{Charger, FaultType, RemoteAction},
+    rf::LinkState,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RemoteResult {
+    /// The command never arrived.
+    Offline,
     ServiceHold,
     Trapped,
     CoolingDown,
-    Failed { rate: f32 },
+    Failed {
+        rate: f32,
+    },
     NeedsTechnician(FaultType),
     Cleared,
     Healthy,
@@ -19,6 +26,10 @@ pub enum RemoteResult {
 impl<O> Charger<O> {
     pub fn remote_action(&mut self, action: RemoteAction, roll: f32) -> RemoteResult {
         use RemoteResult::*;
+        // Whoever repaired the cabinet switches it back on by hand.
+        if self.link == LinkState::Offline && action != RemoteAction::Enable {
+            return Offline;
+        }
         if self.isolated || self.connectors.service {
             return ServiceHold;
         }

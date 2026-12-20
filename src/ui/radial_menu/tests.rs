@@ -19,6 +19,20 @@ fn menu() -> (App, Entity) {
     (app, charger)
 }
 
+#[test]
+fn an_offline_charger_cannot_be_rebooted_from_the_menu() {
+    let mut charger = Charger {
+        current_fault: Some(crate::components::FaultType::PaymentError),
+        fault_is_detected: true,
+        ..default()
+    };
+    let (unit, techs) = (Entity::PLACEHOLDER, TechnicianState::default());
+    let enabled = |c: &Charger| is_action_enabled(RadialMenuAction::Reboot, c, unit, &techs, None);
+    assert!(enabled(&charger) && is_action_recommended(RadialMenuAction::Reboot, &charger));
+    charger.link = LinkState::Offline;
+    assert!(!enabled(&charger) && !is_action_recommended(RadialMenuAction::Reboot, &charger));
+}
+
 fn press(app: &mut App) {
     app.world_mut().spawn((
         Interaction::Pressed,

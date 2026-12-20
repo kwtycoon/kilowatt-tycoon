@@ -115,6 +115,22 @@ impl Periods {
         self.carry.valid_for(self.closed.len())
     }
 
+    /// Do any open visits include delivery from a previous local day?
+    pub fn has_carried_energy(&self) -> bool {
+        !self.carry.0.is_empty()
+    }
+
+    /// Energy from an open visit that is already on earlier local bills.
+    pub fn prior_delivery_kwh(&self, evcc_id: &str) -> f64 {
+        self.carry
+            .0
+            .get(evcc_id)
+            .into_iter()
+            .flatten()
+            .map(|(_, kwh)| kwh)
+            .sum()
+    }
+
     /// Project a committed boundary identically at creation, midnight,
     /// a timezone transition and restore. The last energy sample still
     /// belongs to the closing local day until the next interval opens.
@@ -186,31 +202,45 @@ impl Periods {
         site.reset_daily();
         self.carry.close(world, period);
         self.previous.clear();
-        if !self.carry.0.is_empty() {
-            for (id, c) in world.query::<(Entity, &Charger<S::Operator>)>().iter(world) {
-                if let Some(r) = &c.receipt {
-                    self.previous.insert(id, r.serial);
-                }
+        for (id, mut c) in world
+            .query::<(Entity, &mut Charger<S::Operator>)>()
+            .iter_mut(world)
+        {
+            c.energy_delivered_kwh_today = 0.;
+            if self.has_carried_energy()
+                && let Some(r) = &c.receipt
+            {
+                self.previous.insert(id, r.serial);
             }
         }
         rebase_starts::<S::Operator>(world, -DAY_LENGTH_SECONDS);
     }
 
     fn reconcile<S: LocalSite>(&mut self, world: &mut World) {
-        if self.carry.0.is_empty() {
+        if !self.has_carried_energy() {
             return;
         }
         let mut settled = 0.;
-        for (id, c) in world.query::<(Entity, &Charger<S::Operator>)>().iter(world) {
+        for (id, mut c) in world
+            .query::<(Entity, &mut Charger<S::Operator>)>()
+            .iter_mut(world)
+        {
             let Some(r) = &c.receipt else { continue };
             if self.previous.get(&id) == Some(&r.serial) {
                 continue;
             }
-            settled += self.carry.settle(&r.evcc_id, |index, kwh| {
+            let prior = self.carry.settle(&r.evcc_id, |index, kwh| {
                 let e = &mut self.closed[index].energy;
                 e.open = (e.open - kwh).max(0.);
                 e.settled += kwh;
             });
+            // close_meter posts the entire receipt once. Only the portion
+            // delivered after midnight belongs to this cabinet's new day.
+            if prior > 0. {
+                c.energy_delivered_kwh_today =
+                    (f64::from(c.energy_delivered_kwh_today) - prior).max(0.) as f32;
+                settled += prior;
+            }
         }
         let mut site = world.resource_mut::<S>();
         let e = &mut site.meter().energy;
@@ -354,6 +384,14 @@ mod tests {
             periods.advance::<Lot>(&mut app, &mut tick, 0);
             assert_eq!(periods[day as usize - 1].energy.open, kwh);
             assert_eq!(periods[0].energy.settled, 0.);
+            assert!(periods.has_carried_energy());
+            assert_eq!(
+                app.world()
+                    .get::<Charger>(unit)
+                    .unwrap()
+                    .energy_delivered_kwh_today,
+                0.
+            );
             d.charge_received_kwh += 3.;
         }
         let w = app.world_mut();
@@ -371,5 +409,9 @@ mod tests {
         assert_eq!(periods[0].energy.settled, 2.);
         assert_eq!(periods[1].energy.settled, 3.);
         assert_eq!(app.world().resource::<Lot>().meter.energy.settled, 3.);
+        assert!(!periods.has_carried_energy());
+        let c = app.world().get::<Charger>(unit).unwrap();
+        assert_eq!(c.energy_delivered_kwh_today, 3.);
+        assert_eq!(c.total_energy_delivered_kwh, 10.);
     }
 }

@@ -14,6 +14,12 @@ const game = resolve(root, process.env.KWT_GAME_DIST ?? 'target/kwt-game-web')
 test('installed page preserves a single interrupted sale across handoff and a lost breaker reply', {
   timeout: mesa ? 1_200_000 : 360_000,
 }, async t => {
+  // Node runs after hooks in registration order. Capture and close the
+  // tabs before the HTTP host goes away or teardown will fake a disconnect.
+  const errors = []
+  const ctx = await gameContext(t, {
+    viewport: { width: 1600, height: 900 }, hasTouch: true, reducedMotion: 'reduce',
+  }, () => errors.forEach(error => t.diagnostic(error)))
   const installed = installHost(t, root)
   const { Host, serve, Layout, TICK_HZ, PlayerInputKind, CommandStatus, configureScenario, readReport } =
     await import(pathToFileURL(join(installed, 'examples/node.mjs')))
@@ -24,7 +30,6 @@ test('installed page preserves a single interrupted sale across handoff and a lo
       utc_offset_seconds: 0, arrivals_until: 0,
     })),
   })
-  t.after(() => host.company.free())
   configureScenario(host.company, { arrivals: [{
     location: 23, tick: 2, visit: 'tour', energy_kwh: 2, patience: 'high', vehicle: 'sedan', inlet: 'Ccs1',
   }] })
@@ -44,11 +49,8 @@ test('installed page preserves a single interrupted sale across handoff and a lo
     poll: (token, now, request) => host.poll(token, now, request),
   } })
   t.after(() => server.close())
+  t.after(() => host.company.free())
   const url = 'http://127.0.0.1:' + server.address().port
-  const errors = []
-  const ctx = await gameContext(t, {
-    viewport: { width: 1600, height: 900 }, hasTouch: true, reducedMotion: 'reduce',
-  }, () => errors.forEach(error => t.diagnostic(error)))
   const attempts = []
   await ctx.route('**/*', async route => {
     const request = route.request()

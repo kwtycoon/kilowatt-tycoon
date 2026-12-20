@@ -21,6 +21,7 @@ use kilowatt_tycoon::{
     resources::{GameClock, MultiSiteManager, SiteGrid, StructureSize},
     systems::power::{EmergencyFiretruck, FiretruckPhase, PixelFire},
 };
+use kwt_engine::grid::geometry::transformer_size_m;
 use std::f32::consts::TAU;
 
 pub(super) fn install(app: &mut App) {
@@ -396,10 +397,10 @@ fn render(
             let p = scene.map(
                 site.world_offset() + SiteGrid::multi_tile_center(x, y, StructureSize::TwoByTwo),
             );
-            let (width, height) = terrain::transformer_size(transformer.rating_kva);
-            let base = p + Vec3::Y * height;
+            let size = transformer_size_m(transformer.rating_kva);
+            let base = p + Vec3::Y * size.y;
             if transformer.destroyed {
-                sprites.smoke(base, width, time, 0., time - last);
+                sprites.smoke(base, size.x, time, 0., time - last);
                 continue;
             }
             if !transformer.on_fire {
@@ -413,7 +414,7 @@ fn render(
                 });
             sprites.fire(
                 base,
-                width,
+                size.x,
                 time,
                 strength,
                 heat.iter().find(|f| f.transformer_entity == id),
@@ -436,8 +437,8 @@ fn render(
             if engine.phase == FiretruckPhase::Spraying
                 && let Ok((_, t)) = transformers.get(engine.transformer_entity)
             {
-                let target = scene.map(engine.target_world)
-                    + Vec3::Y * terrain::transformer_size(t.rating_kva).1;
+                let target =
+                    scene.map(engine.target_world) + Vec3::Y * transformer_size_m(t.rating_kva).y;
                 let pivot = pose.transform_point(FIRE_MONITOR);
                 let direction = ((target - pivot) * vec3(1., 0., 1.)).normalize_or_zero();
                 let outlet = pivot + Vec3::Y * FIRE_OUTLET.y - direction * FIRE_OUTLET.z;

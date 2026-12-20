@@ -7,8 +7,9 @@ use bevy::{
 };
 use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
-    resources::{BuildState, GameClock, MultiSiteManager},
+    resources::{BuildState, CharacterKind, GameClock, MultiSiteManager, PlayerProfile},
     states::AppState,
+    ui::meter_amount as amount,
 };
 
 mod layout;
@@ -241,6 +242,7 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
             block(p, rect(0., 52., 364., 1.), LINE, 0.);
             p.spawn((
                 Field::SupplyLabel,
+                Name::new("Reading/Energy/SupplyLabel"),
                 Text::new("Grid load"),
                 face(13.),
                 TextColor(PAPER),
@@ -354,6 +356,7 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
                         ));
                         c.spawn((
                             Field::Charger(i),
+                            Name::new(format!("Reading/Energy/Charger({i})")),
                             Text::new(""),
                             face(16.),
                             TextColor(tint),
@@ -402,7 +405,7 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
 
             block(p, rect(18., 469., 328., 1.), LINE, 0.);
             label(p, 18., 477., "Tariff", 16., PAPER);
-            value(p, Field::Tariff, 346., 478., 14., GOLD);
+            value(p, Field::Tariff, 346., 478., 13., GOLD);
             for (i, (name, rate, amount)) in [
                 ("Import", Field::ImportRate, Field::EnergyCost),
                 ("Export", Field::ExportRate, Field::ExportCredit),
@@ -442,14 +445,10 @@ fn rate(v: f32, unit: &str) -> String {
     }
 }
 
-fn amount(v: f32) -> String {
-    let sign = if v <= -0.005 { "−" } else { "" };
-    format!("{sign}${:.2}", v.abs())
-}
-
 #[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn refresh(
     energy: Res<EnergyView>,
+    profile: Res<PlayerProfile>,
     state: Res<State<AppState>>,
     clock: Res<GameClock>,
     build: Res<BuildState>,
@@ -488,7 +487,10 @@ fn refresh(
         }));
     }
 
-    let r = Readings::from_site(site, clock.game_time);
+    let multiplier = profile
+        .character
+        .map_or(1., CharacterKind::demand_charge_multiplier);
+    let r = Readings::from_site(site, clock.game_time, multiplier);
     let display = r.display_power();
     let density = root.1.density;
     let meter = &site.utility_meter;
@@ -629,16 +631,18 @@ fn refresh(
             Field::Tariff => {
                 let period = tariff.current_tou_period(clock.game_time).display_name();
                 if let Some(event) = site.grid_events.active_event {
-                    format!("{}   ·   {period}", event.name())
+                    let end = site
+                        .grid_events
+                        .event_end_time
+                        .min(tariff.day_length_game_seconds);
+                    format!("{} → {}  ·  {period}", event.name(), time_label(end))
                 } else {
                     period.to_owned()
                 }
             }
             Field::ImportRate => rate(r.buy_rate, "kWh"),
             Field::ExportRate => rate(r.sell_rate, "kWh"),
-            Field::DemandRate => r
-                .daily_demand_rate
-                .map_or_else(String::new, |v| rate(v, "kW")),
+            Field::DemandRate => rate(r.daily_demand_rate, "kW"),
             Field::EnergyCost => amount(meter.total_energy_cost),
             Field::ExportCredit => amount(-meter.total_export_revenue),
             Field::DemandCost => amount(meter.closing_demand_charge()),

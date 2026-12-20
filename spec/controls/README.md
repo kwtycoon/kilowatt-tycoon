@@ -62,20 +62,21 @@ Test the absence or explained restriction of deferred and solo actions in connec
 3. **Check again at execution.** Solo uses the game rule immediately. In connected play, bind to the displayed target and grant. The host checks the sender. The authoritative game rechecks ownership of the equipment, current mode, funds, actor, occupancy and expiry as applicable.
 4. **Show the confirmed result.** Open panels can react instantly to local input. Prices, cash, progress, power, inventory and settlements come from the owning simulation. A pending request is never a completed operation. Recompute or dismiss stale offers after handoff, site change or reconnect.
 
-This is the common design for closing gaps. Several existing handlers still implement only part of it. Keep the game UI in the game crate and `v2/live`. Leave renderer details, input bindings, preferences, locks and host routing out of `kwt-engine`.
+Keep the game UI in the game crate and `v2/live`. Leave renderer details, input bindings, preferences, locks and host routing out of `kwt-engine`.
 
 ## Maintaining the inventory
 
 1. Change the original control or typed action first. Prefer an existing handler. Add an enum family to [sources.md](sources.md) only when a new family appears. A prefix denotes one enum in one file.
 2. Update the relevant seven-column table. Assign each source binding once. Group entry points only if they share the same decision. Use a second row if reading and changing, or choosing and buying, require different access. Record release scope separately from implementation and cite a deferred task ID for deferred work.
 3. Record the actual guard and consequence, including unlock, alternative input, cancellation and stale state when applicable. Document unexposed branches as Internal. Add a scenario to [parity checks](../HUD_PARITY.md) or extend a linked test.
-4. Run the check from the repository root. It prints totals and lists each required write still missing a complete path, with its catalog and expected behavior. It groups the remaining required gaps by access and status so you can find the readings, local controls and automatic outcomes to check next. It also runs with the workspace tests in `make verify-release`.
+4. Link each required title once in the [evidence index](../HUD_EVIDENCE.md). Group titles with ` · ` when they share a check. Include the relevant roles, the result to verify and a link to the browser test, native test or harness.
+5. Run the inventory check from the repository root, then run the affected checks. The inventory also runs with the workspace tests in `make verify-release`.
 
 ```sh
 cargo test --locked --test control_inventory -- --nocapture
 ```
 
-The [check](../../tests/control_inventory.rs) reads the actual source files across build configurations. It checks registered enum variants, common new control-family names, button components, direct Rust input handlers, the web message dispatcher, protocol choices and static HTML buttons and form fields. It rejects duplicate assignments, stale direct links, missing bindings, invalid objects and incompatible access/status combinations.
+The [check](../../tests/control_inventory.rs) reads the actual source files across build configurations. It checks registered enum variants, common new control-family names, button components, direct Rust input handlers, the web message dispatcher, protocol choices and static HTML buttons and form fields. It rejects duplicate assignments, stale direct links, missing bindings, invalid objects and incompatible access/status combinations. Each required control must have an implementation and evidence entry. Removing a link, leaving a required control partial or orphaning an old title fails this check. The check verifies links and scope. Run the linked tests to verify the results.
 
 Give static buttons and form fields in `index.html` unique IDs and reference them as `Html.id`. Link each catalog from this page. Use the same seven-column header, unique control names within a file, one physical line per table row and commas between source bindings. The check also rejects an unlisted or empty catalog. Keep the inventory in these files. Any visual summary is a snapshot.
 

@@ -431,6 +431,10 @@ impl Network {
             }
         }
         self.tick += 1;
+        let now = self.utc_ticks();
+        if now.is_multiple_of(DAY) {
+            self.close_contract_day(now / DAY - 1);
+        }
     }
 
     /// Build a single consistent view with the transitions since this

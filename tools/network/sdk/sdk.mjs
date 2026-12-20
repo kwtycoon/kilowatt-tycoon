@@ -1,7 +1,7 @@
 // Filesystem-free object API shared by Node and worker hosts. The Wasm
 // bindings remain available for callers that already hold serialized JSON.
 import { GameCompany, OcpiCpo, OcppStation } from './kwt_host.js'
-import { OcpiCommand, OcpiMethod, OcpiModule } from './contract.mjs'
+import { OcpiCommand, OcpiMethod, OcpiModule, OcpiStatus } from './contract.mjs'
 import { encode } from './encode.mjs'
 
 // Report storage outcomes separately from the simulation and player grants.
@@ -78,4 +78,58 @@ export function ocpiCommand(action, requestId, body) {
 
 export function handleOcpi(cpo, request) {
   return JSON.parse(cpo.handle_request(encode(request)))
+}
+
+// Local reads for an embedding host. For a peer redirect HTTP through its
+// authenticated route and forward the complete response, including headers.
+export function readOcpiPage(cpo, module, query = {}) {
+  if (![OcpiModule.Locations, OcpiModule.Tariffs, OcpiModule.Sessions, OcpiModule.Cdrs].includes(module)) {
+    throw new TypeError('Expected an OCPI collection')
+  }
+  const { body, headers } = handleOcpi(cpo, { method: OcpiMethod.Get, path: module, query })
+  if (body.status_code !== OcpiStatus.Success) throw new Error(body.status_message)
+  const limit = Number(headers['X-Limit'])
+  return { items: body.data, total: Number(headers['X-Total-Count']), limit,
+    nextOffset: headers.Link ? (query.offset ?? 0) + limit : null }
+}
+
+function segment(id) {
+  if (typeof id !== 'string' || !id.trim() || id === '.' || id === '..') {
+    throw new TypeError('Expected an OCPI identifier')
+  }
+  return encodeURIComponent(id)
+}
+
+export function ocpiToken(method, token, patch) {
+  const path = [OcpiModule.Tokens, ...[token.country_code, token.party_id, token.uid].map(segment)].join('/')
+  const request = { method, path, query: { type: token.type } }
+  if (method === OcpiMethod.Put) return { ...request, body: token }
+  if (method === OcpiMethod.Get) return request
+  if (method === OcpiMethod.Patch && patch?.last_updated) return { ...request, body: patch }
+  throw new TypeError('Expected GET, PUT or a dated token PATCH')
+}
+
+export function ocpiChargingPreferences(requestId, sessionId, body) {
+  const path = [OcpiModule.Sessions, segment(sessionId), 'charging_preferences'].join('/')
+  return { method: OcpiMethod.Put, path, request_id: requestId, body }
+}
+
+export function ocpiChargingProfile(method, requestId, sessionId, params) {
+  const request = { method, path: OcpiModule.ChargingProfiles + '/' + segment(sessionId), request_id: requestId }
+  if (method === OcpiMethod.Put) return { ...request, body: params }
+  if ([OcpiMethod.Get, OcpiMethod.Delete].includes(method)) return { ...request, query: params }
+  throw new TypeError('Expected GET, PUT or DELETE for a charging profile')
+}
+
+export function importOcpiTokens(cpo, owner, page) {
+  return cpo.import_tokens(owner.country_code, owner.party_id, encode(page))
+}
+
+export function bindOcpiToken(cpo, token, visit) {
+  if (visit === null) return cpo.unbind_token(encode(token))
+  cpo.bind_token(encode(token), visit)
+}
+
+export function authorizeOcpi(cpo, attempt, token) {
+  cpo.authorize(encode(attempt), encode(token))
 }

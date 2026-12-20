@@ -28,9 +28,19 @@ export class Link {
       this.routes.receive(this.grant, this.name, message)
       if (message[0] !== 2) {
         const call = JSON.parse(waiting)
-        assert.equal(message[0], 3, JSON.stringify(message))
         assert.equal(call[1], message[1])
-        this.frames.push({ action: call[2], body: call[3], reply: message[2] })
+        // The pinned EVerest CSMS handles NotifyChargingLimit but has no
+        // handler for its companion clear notification. Deliver the actual
+        // CALLERROR to the station above and retain it separately from replies.
+        if (message[0] === 4) {
+          assert.ok(this.modern && call[2] === OcppAction.ClearedChargingLimit, JSON.stringify(message))
+          assert.equal(message[2], 'NotImplemented')
+          assert.deepEqual(call[3], { evseId: 1, chargingLimitSource: 'Other' })
+          this.frames.push({ action: call[2], body: call[3], error: message[2] })
+        } else {
+          assert.equal(message[0], 3, JSON.stringify(message))
+          this.frames.push({ action: call[2], body: call[3], reply: message[2] })
+        }
       }
       this.flush()
     }

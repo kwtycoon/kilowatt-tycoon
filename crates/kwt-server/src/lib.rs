@@ -77,7 +77,8 @@ pub struct Config {
     #[serde(default = "default_seed")]
     pub seed: u64,
     /// Scripted runs only receive explicit faults by default. Enable this
-    /// to sample wear and connector incidents on a separate seeded stream.
+    /// to sample wear, connector incidents and radio and internet outages
+    /// on separate seeded streams.
     #[serde(default)]
     pub random_faults: bool,
     #[serde(default)]

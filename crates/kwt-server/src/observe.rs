@@ -366,8 +366,14 @@ fn observe(
                 reported: false,
             });
         }
-        if !outlet.charging && outlet.paused_session.take().is_some() {
-            (control.ceiling_kw, binding.expires) = outlet.effective_limit();
+        if !outlet.charging {
+            let before = outlet.constraints.len();
+            outlet
+                .constraints
+                .retain(|name, _| !name.starts_with(SESSION_PREFIX));
+            if outlet.paused_session.take().is_some() || before != outlet.constraints.len() {
+                (control.ceiling_kw, binding.expires) = outlet.effective_limit();
+            }
         }
         outlet.hardware(c, &binding, &control, &mut pending.0);
     }

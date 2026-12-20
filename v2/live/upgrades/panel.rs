@@ -174,6 +174,7 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, page: &Page, site: &Site
                         bar.spawn((
                             Button,
                             Control::Back,
+                            Name::new("Back to upgrades"),
                             Style::Quiet,
                             Node {
                                 border_radius: BorderRadius::all(px(8)),
@@ -213,6 +214,7 @@ pub(super) fn spawn(commands: &mut Commands, art: &Art, page: &Page, site: &Site
                     bar.spawn((
                         Button,
                         Control::Close,
+                        Name::new("Close upgrades"),
                         Style::Normal,
                         Node {
                             border_radius: BorderRadius::all(px(9)),
@@ -431,7 +433,11 @@ fn detail(
             ..column(12.)
         })
         .with_children(|body| {
-            body.spawn((art.label(id.display_name(), 22., PAPER), fill()));
+            body.spawn((
+                Name::new("Reading/Upgrade/Title"),
+                art.label(id.display_name(), 22., PAPER),
+                fill(),
+            ));
             body.spawn((art.label(offer.detail, 16., PAPER), fill()));
             body.spawn((
                 Node {
@@ -452,7 +458,10 @@ fn detail(
                         })
                         .with_children(|line| {
                             line.spawn(art.label(key, 15., DIM));
-                            line.spawn(art.label(value, 16., PAPER));
+                            line.spawn((
+                                Name::new(format!("Reading/Upgrade/{key}")),
+                                art.label(value, 16., PAPER),
+                            ));
                         });
                 }
             });
@@ -564,18 +573,23 @@ fn action(
                     ui::UpgradeStation(site),
                     Name::new(format!("{verb} {}", id.display_name())),
                 ));
+            } else {
+                b.insert(Name::new(label.clone()));
             }
         }
-        b.with_child(art.label(
-            label,
-            17.5,
-            if primary {
-                NIGHT
-            } else if control.is_some() {
-                PAPER
-            } else {
-                DIM
-            },
+        b.with_child((
+            Name::new("Reading/Upgrade/Action"),
+            art.label(
+                label,
+                17.5,
+                if primary {
+                    NIGHT
+                } else if control.is_some() {
+                    PAPER
+                } else {
+                    DIM
+                },
+            ),
         ));
     }
     if live.is_some() || !text.is_empty() {
@@ -589,7 +603,10 @@ fn action(
                 if status == Status::Active {
                     line.spawn(art.icon("clock", 17., MINT));
                 }
-                let mut reading = line.spawn(art.label(text, 15., color));
+                let mut reading = line.spawn((
+                    Name::new("Reading/Upgrade/Balance"),
+                    art.label(text, 15., color),
+                ));
                 if let Some(live) = live {
                     reading.insert(live);
                 }

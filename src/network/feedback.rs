@@ -6,6 +6,50 @@ use crate::ui::feedback::{Phase, Response};
 use kwt_server::{AttemptId, ChargerId, CommandOutcome, CommandStatus, Input, SessionId};
 use std::collections::{BTreeMap, VecDeque};
 
+fn outlet(frame: &Snapshot, id: ChargerId) -> Option<&kwt_server::Outlet> {
+    frame
+        .sites
+        .iter()
+        .find(|s| s.id == id.location.0)?
+        .outlets
+        .iter()
+        .find(|o| o.charger_id == id)
+}
+
+// Both counters survive disconnection or repair. A delayed reply can still
+// confirm that work until a new visit or fault takes over the cabinet.
+#[derive(Clone, Copy)]
+enum Target {
+    Visit(ChargerId, u64),
+    Fault(ChargerId, u64),
+    // The host sends the new observation before the replies from that poll.
+    // A refusal can still explain the race to the player who issued it.
+    ReplacedAt(u64),
+}
+
+impl Target {
+    fn for_intent(intent: &Intent, frame: &Snapshot) -> Option<Self> {
+        let Intent::Command(c) = intent else {
+            return None;
+        };
+        let id = c.charger_id?;
+        match &c.action {
+            Action::Operate {
+                input:
+                    Input::Admission { attempt, .. }
+                    | Input::Stop { attempt, .. }
+                    | Input::SetSuspended { attempt, .. },
+            } => Some(Self::Visit(id, *attempt)),
+            Action::Reboot { fault_revision, .. } => Some(Self::Fault(id, *fault_revision)),
+            Action::Dispatch { .. }
+            | Action::Hero {
+                order: Order::Repair { .. },
+            } => Some(Self::Fault(id, outlet(frame, id)?.fault_revision)),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 enum Completion {
     Immediate,
@@ -66,15 +110,7 @@ impl Completion {
 
     fn reported(self, frame: &Snapshot) -> Option<Result<&'static str, &'static str>> {
         use kwt_server::operations::Status;
-        let outlet = |id: ChargerId| {
-            frame
-                .sites
-                .iter()
-                .find(|s| s.id == id.location.0)?
-                .outlets
-                .iter()
-                .find(|o| o.charger_id == id)
-        };
+        let outlet = |id| outlet(frame, id);
         match self {
             Self::Immediate => None,
             Self::Start(id) => {
@@ -95,15 +131,10 @@ impl Completion {
             // can be much later, once the existing lead has been released.
             Self::Withdraw(id) => outlet(id)?.disabled.then_some(Ok("Withdrawn from service")),
             Self::Repair(id, incident, attempt) => {
-                let site = frame.sites.iter().find(|s| s.id == id.location.0)?;
                 // Attempts advance on departure. A booked job can be
                 // cancelled or miss its window while still in the queue.
                 let job = frame.calendar.orders.values().find(|job| {
-                    job.site == id.location.0
-                        && site
-                            .outlets
-                            .get(job.outlet)
-                            .is_some_and(|o| o.charger_id == id)
+                    job.charger_id == id
                         && job.incident == incident
                         && (job.attempt == attempt
                             || (matches!(job.status, Status::Cancelled | Status::Reschedule)
@@ -165,6 +196,7 @@ pub(super) struct Request {
     site: Option<SiteId>,
     label: &'static str,
     subject: Completion,
+    target: Option<Target>,
     pending: Option<(u64, u64)>,
     observed: Option<Evidence>,
     quiet: bool,
@@ -223,7 +255,7 @@ impl Request {
                                 .calendar
                                 .orders
                                 .values()
-                                .find(|job| job.site == c.site && job.incident == *incident)
+                                .find(|job| job.charger_id == id && job.incident == *incident)
                                 .map_or(1, |o| o.attempt.saturating_add(1));
                             Completion::Repair(id, *incident, attempt)
                         })
@@ -238,6 +270,7 @@ impl Request {
             site,
             label,
             subject,
+            target: Target::for_intent(intent, frame),
             pending: None,
             observed: None,
             quiet,
@@ -312,6 +345,27 @@ impl Tracker {
     }
 
     pub fn frame(&mut self, frame: &Snapshot) {
+        // Never complete an old job against its replacement. Keep an
+        // unanswered request only for a rejection from this same update.
+        self.waiting.retain(|_, r| {
+            let current = match r.target {
+                None => return true,
+                Some(Target::ReplacedAt(_)) => return false,
+                Some(Target::Visit(id, n)) => outlet(frame, id).is_some_and(|o| o.attempt == n),
+                Some(Target::Fault(id, n)) => {
+                    outlet(frame, id).is_some_and(|o| o.fault_revision == n)
+                }
+            };
+            if !current {
+                r.target = Some(Target::ReplacedAt(frame.tick));
+            }
+            current || r.pending.is_none()
+        });
+        if let Some(batch) = &frame.transitions {
+            for e in &batch.events {
+                self.observe(e.sequence, &e.event);
+            }
+        }
         self.resolve(Observation::Frame(frame.tick), |subject| {
             subject.reported(frame)
         });
@@ -371,6 +425,11 @@ impl Session {
         let Some(mut request) = self.feedback.waiting.remove(&id) else {
             return false;
         };
+        if let Some(Target::ReplacedAt(tick)) = request.target
+            && (outcome.status != CommandStatus::Rejected || tick != outcome.tick)
+        {
+            return false;
+        }
         let response = match outcome.status {
             CommandStatus::Rejected => request.response(
                 Phase::Rejected,

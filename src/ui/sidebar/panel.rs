@@ -211,6 +211,7 @@ pub fn spawn_slider_control<M: Component>(
                                 },
                                 BackgroundColor(Color::NONE),
                                 InfoButton(control),
+                                Name::new(format!("Explain {control:?}")),
                             ))
                             .with_child((
                                 ImageNode::new(image_assets.icon_info.clone()),
@@ -283,6 +284,7 @@ pub fn spawn_slider_control<M: Component>(
                         ..default()
                     },
                     InfoHelpText(control),
+                    Name::new(format!("Reading/Help/{control:?}")),
                 ));
             }
         });

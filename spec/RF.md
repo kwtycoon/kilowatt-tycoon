@@ -1,105 +1,161 @@
-# Radio coverage and communication faults
+# Radio links and charger connectivity
 
-Open **Manage → Operations** to find the charger with the lowest signal-to-interference-plus-noise ratio (SINR) at the current station. In 3D, selecting the charger counts in the top bar also opens Operations. On an empty lot, Operations samples the centre at cabinet height. Doc's handheld follows his wrist, so it can give a different reading on the same 2.4 GHz network.
+Every charger is online, weak or offline. An offline charger keeps charging and selling. Until its link returns, it can't report a fault and you can't reboot it remotely.
+
+The [engine](../crates/kwt-engine/src/rf.rs) models three links separately:
+
+| Link | Carries | Breaks when | Code |
+| --- | --- | --- | --- |
+| Charger to site | Fault reports and remote commands, over the site's 2.4 GHz Wi-Fi | The signal no longer stands out from the noise | [`rf.rs`](../crates/kwt-engine/src/rf.rs), [`path.rs`](../crates/kwt-engine/src/rf/path.rs) |
+| Site to internet | The same traffic for every charger, over mobile data | The mobile connection of every mast is down at once | [`outage.rs`](../crates/kwt-engine/src/rf/outage.rs) |
+| Charger to car | The charging session, over the lead itself | Noise from the charger leaks into a worn lead | [`cable.rs`](../crates/kwt-engine/src/rf/cable.rs) |
+
+## What it changes in play
+
+| State | When | Effect |
+| --- | --- | --- |
+| Online | Signal more than 10 dB above the noise | Everything works |
+| Weak | 10 dB or less, still connected | Everything works, but the link can drop at any time |
+| Offline | The link has dropped, or the site has no internet | Charging and sales continue. Automatic fault detection, automatic repair and remote reboots stop. A charger repaired by hand can still be switched back on |
+
+- **Faults on an offline charger** are still noticed by restaurant staff and by the next driver. A software fault then waits for the link, because only a reboot clears it. A technician can repair a hardware fault as usual.
+- **Parked vehicles block the signal.** A bus or a semi beside a charger costs up to 20 dB. So do buildings and battery containers. Most transformers are lower and cost less.
+- **An RF booster** is a second Wi-Fi mast with its own mobile connection. It gets around obstacles, and it keeps the site online when the entrance mast loses the internet.
+- **Random outages** start after the first day in the solo game, so they can't interrupt the tutorial's reboot. A parked truck still can until it leaves. A headless `Station` has them only while `FaultRolls` is set. Without it, only a poor signal takes a charger offline.
+- **Stuck plugs** no longer depend on the radio. They come from heat and wear in the latch. Quiet sites see more of them than before, because good reception used to lower the odds.
+
+The OCPP connection doesn't follow these states yet. A CSMS stays connected to an offline charger, and a reset it sends is rejected. A reset it scheduled earlier, for after a visit, waits until the link returns.
 
 ## Reading the meter
 
-- The number is received signal power in **dBm**, with 0 dBm equal to 1 mW. A reading of −45 dBm is stronger than −65 dBm. See [Keysight's guide to decibels](https://helpfiles.keysight.com/csg/89600B/Webhelp/Subsystems/gettingstarted/content/concepts_decibels.htm).
-- The bars and colour show how far that signal rises above the combined interference and receiver noise. Operations reports both powers in dBm and their difference in **dB**. An interferer can turn the screen red while the digits hold steady.
-- Under **Build → Security & RF**, select the $25,000 booster and point at a legal tile. Compare the weakest SINR and the number of chargers above 20 dB before and after placement. The forecast holds current traffic and load fixed. It ranks every charger again because a different bay may become the weakest. The preview leaves live coverage unchanged.
-- In a solo portrait, press **C** twice to see the glass. Doc samples every 0.35 real seconds. The operator picker uses a quiet reference link 24 m horizontally from the entrance radio. The pause portrait mirrors the field meter when Doc is on site.
+Open **Manage → Operations** to find the charger with the weakest link at the current station. In 3D, selecting the charger counts in the top bar also opens Operations. On an empty lot, Operations samples the centre at cabinet height.
 
-| SINR | Bars | Backlight | Signal fault risk |
-| --- | ---: | --- | --- |
-| ≤ 0 dB | 0 | Red | High |
-| > 0 to 10 dB | 1 | Red | High |
-| > 10 to 20 dB | 2 | Amber | Moderate |
-| > 20 to 30 dB | 3 | Green | Low |
-| > 30 dB | 4 | Green | Low |
+- The number is received signal power in **dBm**. A reading of −45 dBm is stronger than −65 dBm.
+- The bars and colour show the signal-to-interference-plus-noise ratio (SINR): how far the signal rises above everything else, in **dB**.
+- Under **Build → Security & RF**, select the $25,000 booster and point at a legal tile. Compare the weakest SINR and the number of chargers above 20 dB before and after. The forecast uses the vehicles parked right now and leaves live coverage unchanged.
+- In a solo portrait, press **C** twice to see Doc's handheld. It follows his wrist, so it can differ from Operations.
 
-These are game thresholds. [Cisco Meraki's wireless design guidance](https://documentation.meraki.com/Wireless/Design_and_Configure/Architecture_and_Best_Practices/Signal-to-Noise_Ratio_%28SNR%29_and_Wireless_Signal_Strength) gives 20 dB as a useful target for data. A real radio's performance also depends on modulation, coding and traffic.
+| SINR | Bars | Backlight |
+| --- | ---: | --- |
+| ≤ 0 dB | 0 | Red |
+| > 0 to 10 dB | 1 | Red |
+| > 10 to 20 dB | 2 | Amber |
+| > 20 to 30 dB | 3 | Green |
+| > 30 dB | 4 | Green |
 
-## Link budget
+## Signal and noise
 
-[The RF model](../crates/kwt-engine/src/rf.rs) uses three-dimensional distance in metres. [SiteProjection](../crates/kwt-engine/src/grid/geometry.rs) converts one tile to 4 m. The entrance and boosters transmit from 5 m above the lot. Charger receivers sit at the centre of their pads at 1.3 m. The handheld uses its actual position and height. Distances below 1 m use the 1 m value to bound the point-source approximation.
-
-For a clear path and unity receiving gain, [ITU-R P.525](https://www.itu.int/rec/R-REC-P.525-5-202411-I/en) gives the free-space loss. The model treats boosters as coordinated access points with ideal backhaul. It assumes +12 dBm effective isotropic radiated power (EIRP) at the entrance and +16 dBm per booster.
+Distances are three-dimensional and in metres. One tile is 4 m. Masts stand 5 m above the lot and charger radios 1.3 m. Distances below 1 m count as 1 m. The charger uses its strongest mast.
 
 ```text
-λ = 299792458 m/s / 2.4 GHz
-loss_dB(d) = 20 log10(4πd / λ)
-signal_dBm = max over radios (EIRP_dBm − loss_dB(d) − roof_loss_dB)
+loss_dB(d)  = 20 log10(4πd / λ)                  λ = 299792458 m/s / 2.4 GHz
+signal_dBm  = max over masts (EIRP_dBm − loss_dB(d) − blocked_dB)
+
+T_receiver  = 290 K × (10^(7/10) − 1)            7 dB noise figure
+N_mW        = 1000 × k_B × (T_ambient + T_receiver) × 20 MHz
+noise_dBm   = 10 log10(N_mW + background_mW + Σ amenity_mW(1 m) × 10^(−blocked_dB/10) / d²)
+
+SINR_dB     = signal_dBm − noise_dBm
 ```
 
-The [obstruction model](../crates/kwt-engine/src/rf/path.rs) clips each path against the [same footprints and 4.255 m roof deck used in 3D](../crates/kwt-engine/src/grid/geometry.rs). Even the quiet rest lounge casts a radio shadow. Each roof crossing uses two edges, following the diffraction parameter and single-edge loss in [ITU-R P.526, equations 26 and 31 and the flat-roof discussion in §4.3](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.526-16-202511-I%21%21PDF-E.pdf#page=20).
+Charging power doesn't appear here. Converter noise is strong only up to about 10 MHz, far below the 2.4 GHz band. It disturbs the charging lead instead.
 
-For each edge, let h be its height above the straight ray, and a and b the horizontal distances in metres to the two ends of that path. The game floors those distances at 1 m.
+## Obstacles
+
+Each obstacle is a flat-topped box. Only paths that cross the whole box count.
+
+| Obstacle | Length | Width | Height |
+| --- | ---: | ---: | ---: |
+| Compact, sedan, crossover | 4.0 m | 1.9 m | 1.5 m |
+| SUV, pickup | 4.0 m | 2.0 m | 1.8 m |
+| Tractor | 4.0 m | 2.2 m | 2.6 m |
+| Camper van | 6.0 m | 2.2 m | 2.6 m |
+| Bus, fire engine | 7.7 m | 2.6 m | 3.2 m |
+| Semi | 9.3 m | 2.6 m | 4.0 m |
+| Quarry vehicles | 9.0 m | 3.5 m | 3.5 m |
+| Transformer, 100 to 2,500 kVA | 1.9 to 6.0 m | 3.4 m | 2.2 to 2.95 m |
+| Battery container | 6.0 m | 3.5 m | 2.9 m |
+| Amenity building | Its footprint | and roof overhang | 4.255 m |
+
+A vehicle at a charger faces it, as in the 3D game. Scooters, motorcycles, snowmobiles and boats sit below the radios. Moving vehicles don't count, because they cross a link for only a second or two.
+
+The loss over a box follows the two-edge method in [ITU-R P.526-16, §4.3](https://www.itu.int/dms_pubrec/itu-r/rec/p/R-REC-P.526-16-202511-I%21%21PDF-E.pdf#page=20). For an edge at height h above the straight line between the radios, with horizontal distances a and b to its ends:
 
 ```text
-v = h √((2/λ) × (1/a + 1/b))
-J(v) = 0 for v ≤ −0.78
-J(v) = 6.9 + 20 log10(√((v − 0.1)² + 1) + v − 0.1) otherwise
+v     = h √((2/λ) × (1/a + 1/b))
+J(v)  = 0                                             for v ≤ −0.78
+J(v)  = 6.9 + 20 log10(√((v − 0.1)² + 1) + v − 0.1)   otherwise
+loss  = J(higher edge) + J(other edge, seen from the higher one) − Tc
 ```
 
-The game selects the edge with greater v, then evaluates the other edge against the path to the selected edge. It adds those losses in dB and uses the largest single building loss on each path. That last step is a gameplay approximation for overlapping shadows. Only complete outdoor crossings count. Sources inside a building already include their own enclosure in their assumed emission level. Interference follows the same roof model as wanted signals. Operations reports the selected radio's roof loss separately when present.
+Tc is the part the two edges share (equations 41 to 43). An edge below the straight line adds nothing. Only the largest obstacle on each path counts, and no loss exceeds 20 dB, because reflections still reach a receiver behind a truck. Up to that limit, the result stays within 1.6 dB of the exact two-edge integral over 3,200 random paths across single vehicles, cabinets and buildings. It can be 2.1 dB off where the second edge only just touches the line.
 
-Receiver noise uses a 20 MHz bandwidth and a 7 dB noise figure referenced to 290 K. The antenna temperature follows site temperature, including the site's climate offset. The receiver's equivalent noise temperature stays fixed. See [Analog Devices on noise figure and thermal noise](https://www.analog.com/en/resources/technical-articles/noise-figure-measurement-methods-and-formulas--maxim-integrated.html).
+## Outages
+
+**One charger.** Its signal drifts around the calculated level with a standard deviation of 3 dB, moving smoothly from one hourly value to the next. The link drops while the SINR is below 2 dB.
+
+| Calculated SINR | 10 dB | 8 dB | 6 dB | 4 dB | 2 dB | 0 dB |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Time offline | 0.4% | 2.3% | 9% | 25% | 50% | 75% |
+
+**The whole site.** Each mast's mobile connection has one outage of 10 to 110 minutes on 15% of days. At Breakwater Marina, Dirtworks Depot and Frostpeak Resort it is 38%. Shorter drops are left out because the charger reconnects by itself.
+
+Every outage is read from a fixed place in a seeded random stream, addressed by site, tile and time. Scanning twice or restoring a `Station` checkpoint gives the same answer, and nothing extra is saved. The solo game draws a new seed each time it starts.
+
+## The charging lead
+
+CCS and NACS leads carry the charging session as a power-line signal on the pilot wire, beside conductors full of converter noise. The margin is what is left over:
 
 ```text
-T_receiver = 290 K × (10^(7/10) − 1)
-N_mW = 1000 × k_B × (T_ambient + T_receiver) × 20000000 Hz
-P_mW(x_dBm) = 10^(x_dBm/10)
-noise_dBm = 10 log10(N_mW + background_mW + Σ (interferer_mW_at_1m × 10^(−roof_loss_dB/10) / d²))
-SINR_dB = signal_dBm − noise_dBm
+margin_dB = isolation + 10 − 6 − 20        isolation = 22 − 10 × wear
 ```
 
-Independent contributions add as linear powers. Doubling their total adds 3.010 dB. Doubling the unobstructed path length costs 6.021 dB. The receiver alone produces −93.965 dBm at 290 K. Background activity raises the displayed value above that floor.
+A new lead has 6 dB to spare and a worn-out one is 4 dB short. Communication faults stay at one third of their full weight until the margin is used up at 60% wear. They then rise to full weight at −4 dB. AC leads have no such link. Megawatt leads use a twisted pair that resists the noise.
 
-## What is tuned for play
+## What is measured and what is tuned
 
-The following assumed in-band powers give the player local problems to solve. They represent time-averaged channel activity, including busy equipment and nearby radios. A charger drawing 150 kW does **not** imply a known level of radiated 2.4 GHz power.
+| Value | Used here | Basis |
+| --- | --- | --- |
+| Free-space loss | [ITU-R P.525](https://www.itu.int/rec/R-REC-P.525-5-202411-I/en) | Standard |
+| Signal drift | 3 dB, from hour to hour | Tuned. The same size as the spread between links in [3GPP TR 37.885](https://www.3gpp.org/ftp/Specs/archive/37_series/37.885/37885-f30.zip), which also models vehicle blockage separately |
+| Lowest usable SINR | 2 dB | [Planning chart](https://community.cisco.com/kxiwq67737/attachments/kxiwq67737/discussions-wireless/109359/1/revolution-wi-fi-mcs-to-snr-single-page.pdf) for the slowest 802.11n rate |
+| Largest obstacle loss | 20 dB | [Measured behind trucks](https://vbn.aau.dk/ws/files/407602953/PID6661939_accepted.pdf) from a 5 m mast at 3.5 GHz: 6.9, 14.9 and 20.7 dB at the 50th, 90th and 99th percentile |
+| Days with a long mobile outage | 15% and 38% | Tuned to a [Norwegian study](https://conferences.sigcomm.org/imc/2014/papers/p45.pdf) of fixed 2G and 3G connections from 2013 to 2014. There, 15% of connections on the best network and 38% on the worst were down for more than 10 minutes a day |
+| Lead isolation | 22 dB new, 12 dB worn out | Commonest and worst lead [measured on DC chargers](https://repo.uni-hannover.de/server/api/core/bitstreams/93f16deb-5659-47ba-8c27-57ecd3e4c53a/content), which also gives the 26 dB of isolation needed (20 dB plus 6 dB of lead loss) and the 4 dB from first errors to a lost link. That wear moves a lead from one to the other is assumed |
+| Converter noise band | Up to about 10 MHz | [Measured on DC chargers](https://repo.uni-hannover.de/server/api/core/bitstreams/51c762b4-2218-43c8-9540-6a82936a426c/content) |
+| Megawatt leads | No power-line noise faults | [About 40 dB more immune](https://www.ise.fraunhofer.de/content/dam/ise/de/documents/news/whitepaper_megawatt_charging_system.pdf) |
+| Chargers keep working offline | Yes | Required by [23 CFR 680.114(e)](https://www.law.cornell.edu/cfr/text/23/680.114) for federally funded US sites. Other operators choose |
+| Transmit power | +12 dBm at the entrance, +16 dBm per booster | Tuned. Within the 20 dBm European limit |
+| Background noise | −92 dBm at night, −89 dBm from 06:00 to 21:00, −86 dBm from 07:00 to 09:00 and 17:00 to 19:00 | Tuned |
+| Amenity noise at 1 m | Wi-Fi restrooms −61 dBm, snack lounge −59 dBm, restaurant −57 dBm | Tuned. Rest lounges are quiet |
+| Converter headroom | 10 dB below its noise limit | Tuned |
+| Communication share of a sound lead | One third | Tuned. It matches the earlier model's average over the eight campaign maps under load. Quiet sites used to sit below that and now see more of these faults |
 
-| Source | Assumption |
-| --- | --- |
-| Background at receiver | −92 dBm overnight, −89 dBm from 06:00 to 21:00, raised to −86 dBm from 07:00 to 09:00 and 17:00 to 19:00 |
-| Operating charger at 1 m | −69 dBm at 150 kW. Scale linear interference power by delivered kW / 150. Zero when idle, disabled, faulted or delivering no power. |
-| Vehicle at 1 m | −78 dBm at the vehicle's current map position and 1.3 m height. Exclude departures. |
-| Amenity at 1 m | Wi-Fi restrooms −61 dBm, snack lounge −59 dBm, restaurant −57 dBm. Use the footprint centre at 3 m height. Rest lounges are quiet. |
+Left out: reflections, antenna patterns, data rates, shared airtime, rain, trees, solar canopies and loss through walls. The model doesn't cover radio safety limits.
 
-An [Auckland parking study](https://www.mdpi.com/2079-9292/12/22/4672) measured signals from −45 to −92 dBm and found free-space propagation a good fit along one car-park-to-road route. Obstructed routes behaved differently. This game approximates the principal roof edges only. It omits wall penetration, reflections, diffraction around the sides, multipath, antenna patterns, channel contention and receiver sensitivity cutoffs. The field study provides a scale check only.
+## Where it runs
 
-[Published charger compatibility testing](https://www.mdpi.com/1996-1073/15/1/244) measured conducted disturbances from 150 kHz to 30 MHz. Those results cannot calibrate radiated interference at 2.4 GHz. The game simulates a station data link. It does not infer charging-cable signalling, safety limits or mechanical failures from an RF measurement.
+`RadioSources::scan` rebuilds everything before faults are detected, in both the [headless station](../crates/kwt-engine/src/headless/station.rs) and the [solo game](../src/systems/charger.rs). It stores each charger's state in `Charger::link`, which the [fault checks](../crates/kwt-engine/src/faults.rs) and [remote commands](../crates/kwt-engine/src/faults/remote.rs) read. [Operations](../src/ui/sidebar/operations_panel.rs) and [Doc's handheld](../v2/live/operators/meter.rs) use the same readings. Solo saves leave the scan out and rebuild it after loading.
 
-## Gameplay integration
+## Reference cases
 
-[The charger system](../src/systems/charger.rs) rebuilds the site snapshot after placement and grid synchronization, including before opening. It gathers all local sources before sampling any pad. Power and vehicle locations come from the latest completed simulation step. Newly placed equipment affects coverage immediately. Site offsets cancel in lot coordinates, and sources stay on their owning sites. Snapshots are transient and rebuilt after load.
+A 16 × 12 lot at 75 °F and midnight, with the entrance at (0, 6) and a receiver 48 m away at (12, 6). Noise is −89.9 dBm throughout.
 
-Each charger uses its own unrounded SINR for communication faults. The game scales the communication portion of its existing fault probability by `clamp(1 − SINR_dB / 30, 0, 1)`. The hardware portion stays independent of reception. The underlying 40% communication and 60% hardware weights, wear, maintenance, tier and canopy rules still apply. Each restaurant multiplies both probabilities by 0.85 and enables staff detection after 60 game seconds.
+| In the bay beside the charger | Loss | Signal | SINR | State |
+| --- | ---: | ---: | ---: | --- |
+| Nothing | 0 dB | −61.7 dBm | 28.2 dB | Online |
+| Sedan | 7.2 dB | −68.9 dBm | 21.0 dB | Online |
+| SUV | 15.3 dB | −77.0 dBm | 12.9 dB | Online |
+| Bus or semi | 20 dB | −81.7 dBm | 8.2 dB | Weak |
+| Bus, with a booster 4 m beyond the charger | 0 dB | −38.8 dBm | 51.1 dB | Online |
 
-The existing connector-jam event retains a site-wide balancing factor of 0.5 plus the mean of the bounded communication multipliers, between 0.5 and 1.5. This is a gameplay convention. The radio model predicts received power and SINR only.
+## Checks
 
-[Operations](../src/ui/sidebar/operations_panel.rs) shows the weakest pad's actual readings. [Doc's LCD](../v2/live/operators/meter.rs) uses the same sampler and quality bands. Only the displayed values are rounded.
+```sh
+cargo test --locked -p kwt-engine --features northstar rf::     # formulas, obstacles, outages, leads
+cargo test --locked -p kwt-engine --features northstar --test radio   # a station that goes offline and returns
+cargo v2-check radio_scan                                       # solo game, several lots
+cargo v2-check wrist_displays                                   # Doc's handheld
+```
 
-## Reproducible reference case
-
-Use a 16 × 12 lot at 75 °F and midnight, with the entrance at (0, 6), a receiver at (12, 6), and no other sources. This isolates the charger contribution without a vehicle. The horizontal distance is 48 m and the height difference is 3.7 m. The last row adds a booster at (11, 6), 4 m away horizontally.
-
-| Load | Booster | Signal | Noise + interference | SINR | Meter |
-| ---: | --- | ---: | ---: | ---: | --- |
-| 0 kW | None | −61.7 dBm | −89.9 dBm | 28.2 dB | Green, 3 bars |
-| 50 kW | None | −61.7 dBm | −73.7 dBm | 12.0 dB | Amber, 2 bars |
-| 150 kW | None | −61.7 dBm | −69.0 dBm | 7.3 dB | Red, 1 bar |
-| 150 kW | Adjacent | −38.8 dBm | −69.0 dBm | 30.2 dB | Green, 4 bars |
-
-A second test holds the load at 150 kW and walks a 1.3 m high receiver from the cabinet towards an existing booster 68 m west. The entrance is another 4 m beyond the mast. The first few metres mostly reduce interference. The largest signal gain comes near the mast.
-
-| Walk from cabinet | Signal | SINR | Meter |
-| ---: | ---: | ---: | --- |
-| 0 m | −60.7 dBm | 8.2 dB | Red, 1 bar |
-| 2 m | −60.5 dBm | 14.4 dB | Amber, 2 bars |
-| 4 m | −60.2 dBm | 20.3 dB | Green, 3 bars |
-| 68 m | −35.4 dBm | 54.3 dB | Green, 4 bars |
-
-A roof test places a quiet 3 × 3 rest lounge at (7, 5) between the entrance at (0, 6) and a receiver at (14, 6). The simulation predicts 22.3 dB of additional loss. Received power falls from −63.0 to −85.3 dBm with unchanged noise. A booster at (13, 6) restores a clear path. A separate two-charger test checks that the forecast matches the installed booster even when the weakest charger changes.
-
-Run `cargo test --locked -p kwt-engine -- rf::` for the numerical references, `cargo v2-check rf_sources` for charger and vehicle isolation, and `cargo v2-check wrist_displays` for the handheld. Use `v2/tools/verify-live.sh --quick management` to check the map, the 3D station shortcut, the Operations reading and the placement preview.
+`v2/tools/verify-live.sh --quick management` checks the Operations reading and the placement preview in the 3D game.

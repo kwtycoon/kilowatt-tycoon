@@ -3,7 +3,7 @@
 use super::{Fault, Target, UnitInspected};
 use crate::ui::input::Interaction;
 use crate::{
-    network::{Cabinet, Displayed, Session, Site, Snapshot},
+    network::{Cabinet, Displayed, Session, Site, Snapshot, StationLink},
     resources::{SelectedChargerEntity, SiteId},
 };
 use bevy::prelude::*;
@@ -109,6 +109,29 @@ pub(super) fn follow(
         {
             *pending = Some(*link);
             break;
+        }
+    }
+}
+
+/// Cards apply only to the station being viewed. Check both ends of the
+/// interpolation interval before opening a replacement projection.
+pub(super) fn follow_notice(
+    rows: Query<(&Interaction, &StationLink), Changed<Interaction>>,
+    session: Res<Session>,
+    displayed: Option<Res<Displayed>>,
+    cabinets: Query<(Entity, &Cabinet)>,
+    mut selected: ResMut<SelectedChargerEntity>,
+    mut inspected: MessageWriter<UnitInspected>,
+) {
+    for (interaction, link) in &rows {
+        if *interaction == Interaction::Pressed
+            && session.connected()
+            && session.latest().is_some_and(|frame| link.current(frame))
+            && let Some(index) = displayed.as_ref().and_then(|d| link.index(&d.0))
+            && let Some((entity, _)) = cabinets.iter().find(|(_, c)| c.0 == index)
+        {
+            selected.0 = Some(entity);
+            inspected.write(UnitInspected(entity));
         }
     }
 }

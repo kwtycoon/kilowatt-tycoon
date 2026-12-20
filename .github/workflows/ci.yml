@@ -201,6 +201,8 @@ jobs:
       digest: ${{ steps.game.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
+      - name: Check browser coverage and the six-job branch limit
+        run: python3 -m unittest discover -s tools/network -p test_check_game.py
       - id: plan
         run: |
           suite="$GITHUB_EVENT_NAME"
@@ -424,8 +426,8 @@ jobs:
           fi
           python3 tools/network/check_game.py --browser "$BROWSER" --group "$GROUP" "${args[@]}"
 
-      - name: Upload logs, traces and screenshots
-        if: failure()
+      - name: Upload diagnostics and both successful HUD reviews
+        if: failure() || (success() && matrix.group == 'hud-review')
         uses: actions/upload-artifact@v7
         with:
           name: playwright-${{ matrix.browser }}-${{ matrix.group }}

@@ -3,6 +3,14 @@
 //! whether it is physically possible at this boundary.
 use super::*;
 
+/// Session-specific limits occupy a separate namespace. They disappear
+/// when energy delivery ends, even if the host has lost the connection.
+pub(crate) const SESSION_PREFIX: &str = "session:";
+
+pub fn session_constraint_key(source: &str) -> String {
+    format!("{SESSION_PREFIX}{source}")
+}
+
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -51,6 +59,13 @@ pub enum Operation {
         kw: Option<f32>,
         until: Option<u64>,
     },
+    /// A delayed write or clear may only affect this open sale.
+    SessionConstraint {
+        session: SessionId,
+        source: String,
+        kw: Option<f32>,
+        until: Option<u64>,
+    },
     Availability {
         charger: ChargerId,
         enabled: bool,
@@ -77,6 +92,14 @@ pub enum Operation {
     Reserve {
         charger: ChargerId,
         reservation: Reservation,
+    },
+    /// Atomically update a live hold at the same site. An old request
+    /// cannot recreate a cancelled reservation or take a replacement pad.
+    ReplaceReservation {
+        charger: ChargerId,
+        target: ChargerId,
+        expected: Reservation,
+        until: u64,
     },
     CancelReservation {
         charger: ChargerId,
@@ -186,7 +209,9 @@ impl Operation {
             Authorize { attempt, .. } | Start { attempt, .. } | Unlock { attempt } => {
                 attempt.charger().location
             }
-            Stop { session } | SetSuspended { session, .. } => session.charger.location,
+            Stop { session } | SetSuspended { session, .. } | SessionConstraint { session, .. } => {
+                session.charger.location
+            }
             Limit { charger, .. }
             | Constraint { charger, .. }
             | Availability { charger, .. }
@@ -194,6 +219,7 @@ impl Operation {
             | PowerCycle { charger, .. }
             | Reset { charger }
             | Reserve { charger, .. }
+            | ReplaceReservation { charger, .. }
             | CancelReservation { charger, .. } => charger.location,
             MainBreaker { location, .. }
             | Import { location, .. }
@@ -320,11 +346,34 @@ impl Station {
                 kw,
                 until,
             } => {
-                if source.is_empty() || source == "operator" || source.len() > 64 {
+                if source.is_empty()
+                    || source == "operator"
+                    || source.starts_with(SESSION_PREFIX)
+                    || source.len() > 64
+                {
                     return Err("invalid constraint source");
                 }
                 let index = self.outlet_index(charger)?;
                 self.set_ceiling(index, source, kw, until)?;
+                return Ok(CommandStatus::Applied);
+            }
+            SessionConstraint {
+                session,
+                ref source,
+                kw,
+                until,
+            } => {
+                if source.is_empty() || source.len() + SESSION_PREFIX.len() > 64 {
+                    return Err("invalid session constraint source");
+                }
+                let index = self.outlet_index(session.charger)?;
+                let outlet = &self.observations().outlets[index];
+                if !outlet.charging
+                    || outlet.contact.as_ref().and_then(|c| c.session) != Some(session)
+                {
+                    return Err("stale session");
+                }
+                self.set_ceiling(index, &session_constraint_key(source), kw, until)?;
                 return Ok(CommandStatus::Applied);
             }
             Breaker { charger, open } => Input::Breaker {
@@ -353,7 +402,22 @@ impl Station {
                 ref reservation,
             } => {
                 let i = self.outlet_index(charger)?;
-                self.reserve(i, reservation)?;
+                self.reserve(i, reservation, None)?;
+                return Ok(CommandStatus::Applied);
+            }
+            ReplaceReservation {
+                charger,
+                target,
+                ref expected,
+                until,
+            } => {
+                let from = self.outlet_index(charger)?;
+                let to = self.outlet_index(target)?;
+                let order = Reservation {
+                    until,
+                    ..expected.clone()
+                };
+                self.reserve(to, &order, Some((from, expected)))?;
                 return Ok(CommandStatus::Applied);
             }
             CancelReservation { charger, ref id } => {

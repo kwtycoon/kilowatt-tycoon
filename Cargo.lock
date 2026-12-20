@@ -4186,8 +4186,10 @@ name = "kwt-ocpi"
 version = "2.0.0-alpha.0"
 dependencies = [
  "chrono",
+ "indexmap 2.15.0",
  "kwt-ocpp",
  "kwt-server",
+ "percent-encoding",
  "schemars 1.2.1",
  "serde",
  "serde_json",

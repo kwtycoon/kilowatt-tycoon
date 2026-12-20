@@ -1,6 +1,8 @@
 # Level 4: Scooter Alley
 
-![Concept](04_scooter_alley_concept.png)
+Original design brief. See the [campaign maps](levels.md#campaign-maps) for current dimensions, equipment limits and rents.
+
+![Overhead view of the original lot](level_04_scooter_alley.png)
 
 ## Site Info
 

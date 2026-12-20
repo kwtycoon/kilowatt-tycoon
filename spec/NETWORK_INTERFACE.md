@@ -64,10 +64,12 @@ The trusted Rust entry point is `network.execute(&command)` or `company.execute(
 | `breaker` | Set `open` on one installed `charger`. Opening cuts its supply immediately, including during a charge. |
 | `main_breaker` | Set `open` at a `location`. The main feeds every charger at that site, including new installations. Each branch keeps its own handle setting. |
 | `power_cycle` | Trusted host only. Request a reset by `charger` and `mode`. See [reset timing](PROTOCOL_INTEGRATION.md#power-loss-and-resets). |
-| `reset` | Reboot an idle charger subject to service holds, fault eligibility and cooldown. |
+| `reset` | Reboot an idle charger subject to its [link](RF.md), service holds, fault eligibility and cooldown. |
 | `unlock` | Release an unpowered seated attempt through the normal connector stroke. An energized, jammed or isolated lead cannot be forcibly freed. |
 | `reserve`, `cancel_reservation` | Hold an available charger for a named visit until contact, cancellation or expiry. A hold uses a host-supplied reservation ID and an exclusive tick. It affects actual bay selection and queue promotion. |
-| `constraint` | Apply or clear a named power ceiling. The effective limit is the lowest active ceiling across sources. Reserve `operator`, `ocpp` and `ocpi` for their respective writers. |
+| `replace_reservation` | Renew or move a hold within a site. Supply the original `charger`, the full `expected` reservation, the `target` charger and the new `until` tick. The original survives a stale request, an unavailable target or a conflicting bay assignment. |
+| `constraint` | Apply or clear a named outlet ceiling. The effective limit is the lowest active ceiling across sources. The `operator` name and `session:` prefix have dedicated operations. |
+| `session_constraint` | Apply or clear a ceiling for one active `session`. The server prefixes the source with `session:` and removes it at settlement. OCPI uses `ocpi` for profiles and `ocpi-preferences` for driver preferences. |
 | `set_tariff` | Validate and commit the site's full pricing configuration. Existing game pricing adjustments use this path too. |
 
 A player's command goes to `company.execute_game` or `company.execute_json` after the host verifies the authenticated connection and current control revision. The game binds the visible network ID, site, installation revision and equipment ID to its existing action. The company validates all targets again, applies game rules and routes shared operations to the network. Player input cannot issue scenario commands or arbitrary trusted operations. Preserve the envelope when forwarding it.

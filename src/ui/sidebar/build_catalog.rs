@@ -61,7 +61,7 @@ pub fn benefit(tool: BuildTool) -> Option<String> {
     let (w, h) = tool.footprint_size().dimensions();
     let footprint = |label: &str| format!("{label}  ·  {w}×{h}");
     let benefit = match tool {
-        RfBooster => "Fewer signal faults nearby".into(),
+        RfBooster => "Keeps nearby chargers online".into(),
         SecuritySystem => "Deters cable theft at every bay".into(),
         BatteryStorage => footprint("100 kW charge & discharge"),
         SolarCanopy => footprint("Daytime generation"),

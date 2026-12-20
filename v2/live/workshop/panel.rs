@@ -39,7 +39,7 @@ pub(super) enum Timeline {
 #[derive(Component)]
 pub(super) struct Frame;
 
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Debug)]
 pub(super) enum Field {
     Title,
     Callout(usize, bool),
@@ -101,13 +101,18 @@ pub(super) fn text(font: &Handle<Font>, value: &str, size: f32, color: Color) ->
 }
 
 fn field(font: &Handle<Font>, which: Field, size: f32) -> impl Bundle {
-    (which, text(font, "", size, PAPER))
+    (
+        which,
+        Name::new(format!("Reading/Bench/{which:?}")),
+        text(font, "", size, PAPER),
+    )
 }
 
 fn button(action: Action, width: f32, height: f32) -> impl Bundle {
     (
         Button,
         action,
+        Name::new(format!("Bench {action:?}")),
         Node {
             border_radius: BorderRadius::all(px(8.)),
             width: if width > 0. { px(width) } else { auto() },
@@ -139,6 +144,7 @@ fn contact(list: &mut ChildSpawnerCommands, font: &Handle<Font>, i: usize, w: &W
     list.spawn((
         Button,
         Action::Pin(i),
+        Name::new(format!("Bench Pin({i})")),
         Node {
             border_radius: BorderRadius::all(px(7.)),
             height: px(if w.cable() == Family::Mcs { 27. } else { 40. }),
@@ -208,6 +214,14 @@ fn slider(parent: &mut ChildSpawnerCommands, kind: impl Component, track: Timeli
     parent
         .spawn((
             kind,
+            #[cfg(target_arch = "wasm32")]
+            kilowatt_tycoon::systems::test_bridge::DragHandle(
+                if matches!(track, Timeline::Track) {
+                    "BenchTimeline"
+                } else {
+                    "BenchCycles"
+                },
+            ),
             RelativeCursorPosition::default(),
             Interaction::None,
             FocusPolicy::Block,
@@ -283,6 +297,8 @@ fn viewer(parent: &mut ChildSpawnerCommands, font: &Handle<Font>, w: &Workshop) 
         });
         v.spawn((
             Viewport,
+            #[cfg(target_arch = "wasm32")]
+            kilowatt_tycoon::systems::test_bridge::DragHandle("BenchViewport"),
             ImageNode::new(w.image.clone()),
             RelativeCursorPosition::default(),
             Interaction::None,

@@ -2,19 +2,22 @@
 # Optional live peer gate. Neither peer is a dependency of the SDK or game.
 set -eu
 case "$*" in
-  ""|"--browser chromium"|"--browser firefox") ;;
-  *) echo "usage: sh tools/network/interop/run.sh [--browser chromium|firefox]" >&2; exit 2 ;;
+  ""|"--emsp-only"|"--browser chromium"|"--browser firefox") ;;
+  *) echo "usage: sh tools/network/interop/run.sh [--emsp-only|--browser chromium|firefox]" >&2; exit 2 ;;
 esac
 cd "$(dirname "$0")/../../.."
 checks="$PWD/tools/network/interop"
 out=$(cd "${CARGO_TARGET_DIR:-target}" && pwd)
-node tools/network/release.mjs verify "$out"
+interop="${KWT_INTEROP_TARGET:-$out/interop}"
 archive="$out/kwt-host.tar.gz"
 work=$(mktemp -d "${TMPDIR:-/tmp}/kwt-interop.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
-# A failed rerun must not leave an earlier success as the current result.
-rm -f "$out/kwt-interop.json"
-cp "$out/kwt-web-release.json" "$work/input.json"
+# Only the combined peer gate can touch paired release evidence.
+if [ "${1:-}" != --emsp-only ]; then
+  node tools/network/release.mjs verify "$out"
+  rm -f "$out/kwt-interop.json"
+  cp "$out/kwt-web-release.json" "$work/input.json"
+fi
 browser=${2:-}
 # Carry a directory-specific Rust toolchain to the isolated test project.
 if command -v rustup >/dev/null; then
@@ -30,15 +33,7 @@ printf '%s\n' '{"private":true,"type":"module"}' > package.json
 npm install --offline --ignore-scripts --no-audit --no-fund --no-save "$archive"
 cp "$checks"/*.mjs "$checks"/csms.py "$checks"/emsp.rs "$checks"/Cargo.toml .
 
-csms=3f3240c505df906867833ba63fd0fb28fba9ade8
-git init -q everest
-git -C everest fetch -q --depth 1 https://github.com/EVerest/ocpp-csms.git "$csms"
-git -C everest checkout -q --detach "$csms"
-git -C everest submodule update -q --init --depth 1 Josev
-uv venv --quiet --python 3.12 ev
-uv pip install --quiet --python ev/bin/python -r everest/requirements.txt \
-  'websockets==13.1' 'marshmallow==3.26.2' 'environs==14.6.0'
-cargo build --quiet --target-dir "$out/interop" --bin emsp
+cargo build --quiet --target-dir "$interop" --bin emsp
 
 # Both HTTPS servers use ephemeral loopback-only test certificates.
 openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:prime256v1 -nodes \
@@ -56,11 +51,22 @@ openssl dgst -sha256 "$archive"
 kit=$(cargo tree --locked --prefix none --depth 1 -p kwt-interop-emsp | awk '$1 == "ocpi-kit" {sub(/^v/, "", $2); print $2}')
 test -n "$kit"
 echo "ocpi-kit $kit"
+node emsp-test.mjs "$interop/debug/emsp"
+if [ "${1:-}" = --emsp-only ]; then exit 0; fi
+
+csms=3f3240c505df906867833ba63fd0fb28fba9ade8
+git init -q everest
+git -C everest fetch -q --depth 1 https://github.com/EVerest/ocpp-csms.git "$csms"
+git -C everest checkout -q --detach "$csms"
+git -C everest submodule update -q --init --depth 1 Josev
+uv venv --quiet --python 3.12 ev
+uv pip install --quiet --python ev/bin/python -r everest/requirements.txt \
+  'websockets==13.1' 'marshmallow==3.26.2' 'environs==14.6.0'
 if [ "$#" -eq 0 ]; then
-  node test.mjs ev/bin/python everest "$out/interop/debug/emsp"
+  node test.mjs ev/bin/python everest "$interop/debug/emsp"
 else
   export KWT_BROWSER="$2"
-  set -- node test.mjs ev/bin/python everest "$out/interop/debug/emsp" \
+  set -- node test.mjs ev/bin/python everest "$interop/debug/emsp" \
     "$out/kwt-game-web" "$checks/../../../v2/tests/interop-3d.mjs"
   if [ "$(uname)" = Linux ] && [ -z "${DISPLAY:-}" ]; then
     export LIBGL_ALWAYS_SOFTWARE=1 LP_NUM_THREADS="${LP_NUM_THREADS:-3}"

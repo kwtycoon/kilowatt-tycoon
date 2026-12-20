@@ -286,20 +286,21 @@ mod tests {
         };
         app.update();
         expect(&app, -617, 3);
+        // A busy converter disturbs the charging lead, not the radio band.
         app.world_mut()
             .get_mut::<Charger>(unit)
             .unwrap()
             .current_power_kw = 150.;
-        app.update();
-        expect(&app, -617, 3); // hold between samples
         tick(&mut app);
-        expect(&app, -617, 1);
+        expect(&app, -617, 3);
         app.world_mut()
             .resource_mut::<MultiSiteManager>()
             .get_site_mut(SiteId(3))
             .unwrap()
             .grid
             .set_tile_content(11, 6, TileContent::BoosterPad);
+        app.update();
+        expect(&app, -617, 3); // hold between samples
         tick(&mut app);
         expect(&app, -388, 4);
         app.world_mut().entity_mut(wrist).insert(gate);

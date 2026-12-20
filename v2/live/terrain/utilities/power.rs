@@ -7,27 +7,12 @@ const ALUMINIUM: u32 = 0xb5c4ce;
 const COPPER: u32 = 0xcf793d;
 const AMBER: u32 = 0xffba25;
 
-pub(super) fn transformer_blocks(kva: f32) -> i32 {
-    if kva >= 2500. {
-        4
-    } else if kva >= 1000. {
-        3
-    } else if kva >= 500. {
-        2
-    } else {
-        1
-    }
-}
-
-pub(in crate::live) fn transformer_size(kva: f32) -> (f32, f32) {
-    let count = transformer_blocks(kva) as f32;
-    (1.39 * count + 0.48, 1.91 + count * 0.26)
-}
-
 pub(in crate::live::terrain) fn transformer(b: &mut Block, x: f32, z: f32, kva: f32) {
     apron(b, x, z);
     let count = transformer_blocks(kva);
-    let (width, top) = transformer_size(kva);
+    let Vec3 {
+        x: width, y: top, ..
+    } = transformer_size_m(kva);
     let enamel = [0x689387, 0x427d72, 0x326274, 0x365371][count as usize - 1];
     let name = format!("{kva:.0} kVA");
     let half_run = 0.695 * (count - 1) as f32;

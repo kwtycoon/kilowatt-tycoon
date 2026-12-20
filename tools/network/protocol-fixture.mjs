@@ -8,7 +8,7 @@ export const callback = 'https://partner.invalid/command'
 export const accepted = { status: 'Accepted' }
 
 export class Visit {
-  constructor(t, version, options = {}, epoch = '2027-12-31T23:59:10Z') {
+  constructor(t, version, { admission, ...options } = {}, epoch = '2027-12-31T23:59:10Z') {
     this.version = version
     this.modern = version === versions[1]
     this.messages = []
@@ -20,11 +20,15 @@ export class Visit {
     }
     const company = GameCompany.with_epoch('trial', epoch, JSON.stringify([config]))
     company.step(1)
-    const cabinet = JSON.parse(company.equipment())[0].id
-    const station = new OcppStation(company, JSON.stringify(cabinet), version)
-    this.group = new ProtocolGroup(company, [station], new OcpiCpo(company, '{}'))
+    if (admission) {
+      this.group = ProtocolGroup.attach(company, { ocpp: version, admission })
+    } else {
+      const cabinet = JSON.parse(company.equipment())[0].id
+      const station = new OcppStation(company, JSON.stringify(cabinet), version)
+      this.group = new ProtocolGroup(company, [station], new OcpiCpo(company, '{}'))
+    }
     t.after(() => this.group.free())
-    station.connected()
+    this.station.connected()
   }
 
   get company() { return this.group.company }

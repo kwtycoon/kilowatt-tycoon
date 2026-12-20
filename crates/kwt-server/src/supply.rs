@@ -1,7 +1,7 @@
 //! An open breaker is a persistent physical disconnect. Remote availability,
 //! session pauses and power ceilings have independent owners and lifetimes.
 use super::*;
-use kwt_engine::control::OutletControl;
+use kwt_engine::{control::OutletControl, rf::LinkState};
 
 /// One simulated second with no supply during a controller power cycle.
 pub const RESTART_TICKS: u64 = HZ;
@@ -186,6 +186,9 @@ impl Station {
                 .world()
                 .get::<Charger>(id)
                 .ok_or("installation missing")?;
+            if unit.link == LinkState::Offline {
+                return Err("charger offline");
+            }
             if unit.reserved_for_service()
                 || unit.current_fault.is_some_and(|f| f.requires_technician())
                 || unit.is_on_cooldown(unit.reboot_action())

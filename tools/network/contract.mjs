@@ -9,7 +9,7 @@ const require = createRequire(new URL('../../v2/package.json', import.meta.url))
 const { compile } = require('json-schema-to-typescript')
 
 function pascal(value) {
-  if (/^[A-Z]/.test(value) && !/^[A-Z_]+$/.test(value)) return value
+  if (/^[A-Z]/.test(value) && !/^[A-Z0-9_]+$/.test(value)) return value
   return value.toLowerCase().split('_').map(part => part[0].toUpperCase() + part.slice(1)).join('')
 }
 

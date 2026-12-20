@@ -140,7 +140,7 @@ function transaction(version, mode) {
       }
       for (const { id, command } of commands) {
         assert.equal(command.network_id, 'trial')
-        assert.ok(['authorize', 'constraint', 'stop'].includes(command.operation.kind))
+        assert.ok(['authorize', 'constraint', 'session_constraint', 'stop'].includes(command.operation.kind))
         const result = company.operate(JSON.stringify(command))
         assert.notEqual(JSON.parse(result).status, 'rejected')
         station.command_result(BigInt(id), result)

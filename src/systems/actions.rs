@@ -27,6 +27,7 @@ pub fn try_execute_action<O>(
     use kwt_engine::faults::RemoteResult::*;
     let result = charger.remote_action(action, success_roll);
     let message = match result {
+        Offline => "No connection to the charger. Try again when it is back online.".into(),
         ServiceHold => "On-site service hold. Only the lock owner can release this circuit.".into(),
         Trapped => "Connector stuck in vehicle. Send your hero or a technician.".into(),
         CoolingDown => {
@@ -50,7 +51,7 @@ pub fn try_execute_action<O>(
         Enabled => format!("Charger {} enabled", charger.id),
     };
     Ok(ActionExecutionResult {
-        success: !matches!(result, ServiceHold | Trapped | Failed { .. }),
+        success: !matches!(result, Offline | ServiceHold | Trapped | Failed { .. }),
         fault_resolved: result == Cleared,
         message,
     })

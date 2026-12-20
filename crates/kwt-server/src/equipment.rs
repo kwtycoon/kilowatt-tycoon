@@ -20,6 +20,43 @@ impl Network {
 }
 
 impl Station {
+    /// Cabinet history for presentation includes the open sale. Leave the
+    /// live units' settled totals alone so closing readings remain exact.
+    pub fn cabinet_readings(&self) -> Vec<Charger> {
+        let world = self.world();
+        let mut carry = std::collections::BTreeMap::new();
+        if self.engine.periods.has_carried_energy()
+            && let Some(mut drivers) = world.try_query::<&Driver>()
+        {
+            for driver in drivers.iter(world) {
+                let prior = self.engine.periods.prior_delivery_kwh(&driver.evcc_id);
+                if prior > 0. {
+                    carry.insert(driver.id.as_str(), prior);
+                }
+            }
+        }
+        self.observations()
+            .outlets
+            .iter()
+            .enumerate()
+            .filter_map(|(i, outlet)| {
+                let mut unit = world.get::<Charger>(self.entity(i).ok()?)?.clone();
+                unit.total_energy_delivered_kwh = (outlet.wh / 1000.) as f32;
+                if outlet.charging
+                    && let Some(contact) = &outlet.contact
+                {
+                    let prior = carry
+                        .get(contact.visit.as_str())
+                        .copied()
+                        .unwrap_or_default();
+                    let open = (outlet.wh - outlet.opening_wh) / 1000.;
+                    unit.energy_delivered_kwh_today += (open - prior).max(0.) as f32;
+                }
+                Some(unit)
+            })
+            .collect()
+    }
+
     pub(super) fn emit(&mut self, event: Transition) {
         self.world_mut()
             .resource_mut::<PendingEvents>()
@@ -46,6 +83,7 @@ impl Station {
         &mut self,
         i: usize,
         reservation: &Reservation,
+        replaces: Option<(usize, &Reservation)>,
     ) -> Result<(), &'static str> {
         let entity = self.entity(i)?;
         let obs = self.observations();
@@ -59,13 +97,21 @@ impl Station {
         {
             return Err("invalid or expired reservation");
         }
-        if outlet.reservation.as_ref() == Some(reservation) {
+        if let Some((from, expected)) = replaces {
+            if obs.outlets[from].reservation.as_ref() != Some(expected)
+                || expected.until <= self.tick()
+            {
+                return Err("stale reservation");
+            }
+        } else if outlet.reservation.as_ref() == Some(reservation) {
             return Ok(());
         }
         if obs
             .outlets
             .iter()
-            .filter_map(|o| o.reservation.as_ref())
+            .enumerate()
+            .filter(|(index, _)| replaces.is_none_or(|(from, _)| from != *index))
+            .filter_map(|(_, o)| o.reservation.as_ref())
             .any(|r| r.id == reservation.id || r.visit == reservation.visit)
         {
             return Err("conflicting reservation");
@@ -80,22 +126,44 @@ impl Station {
             .get_tile(outlet.pad.0, outlet.pad.1)
             .and_then(|tile| tile.linked_parking_bay)
             .ok_or("missing bay")?;
-        if outlet.status != ChargerStatus::Available
+        let renewing = replaces.is_some_and(|(from, _)| from == i);
+        if obs.active.get(&reservation.visit).is_some_and(|v| {
+            v.charger_id.is_some_and(|id| id != charger)
+                || v.bay.is_some_and(|assigned| assigned != bay)
+        }) {
+            return Err("driver already assigned to another bay");
+        }
+        if (!renewing && outlet.status != ChargerStatus::Available)
             || !unit.can_book()
             || self.technician().blocks_charger(entity)
-            || obs
-                .active
-                .values()
-                .any(|v| v.charger_id == Some(charger) || v.bay == Some(bay))
+            || obs.active.iter().any(|(id, v)| {
+                (!renewing || *id != reservation.visit)
+                    && (v.charger_id == Some(charger) || v.bay == Some(bay))
+            })
         {
             return Err("charger unavailable for reservation");
         }
+        // Check both installations before publishing either side of the move.
+        let previous = replaces
+            .filter(|(from, _)| *from != i)
+            .map(|(from, _)| self.entity(from).map(|unit| (from, unit)))
+            .transpose()?;
         self.world_mut().resource_mut::<Observations>().outlets[i].reservation =
             Some(reservation.clone());
         self.emit(Transition::ReservationCreated {
             charger,
             reservation: reservation.clone(),
         });
+        if let Some((from, unit)) = previous {
+            self.world_mut()
+                .resource_scope(|w, mut obs: Mut<Observations>| {
+                    obs.outlets[from].end_reservation(
+                        ReservationEnd::Cancelled,
+                        &mut w.resource_mut::<PendingEvents>().0,
+                    );
+                });
+            self.sync_outlet(from, unit);
+        }
         self.sync_outlet(i, entity);
         Ok(())
     }
@@ -160,6 +228,7 @@ impl Station {
         match unit.remote_action(action, 0.) {
             RemoteResult::Cleared => unit.finish_reboot(now, recovery),
             RemoteResult::Healthy => {}
+            RemoteResult::Offline => return Err("charger offline"),
             RemoteResult::CoolingDown => return Err("reset on cooldown"),
             _ => return Err("reset unavailable"),
         }

@@ -64,6 +64,10 @@ export async function embed(directory: string) {
   const first: PollRequest = {}
   const grant: number = host.poll(token, Date.now(), first).control.revision
   const group = ProtocolGroup.attach(host.company, { ocpp: OcppVersion.V16, ocpi: { network_code: 'E01' } })
+  const roamingOnly = (company: typeof host.company) => ProtocolGroup.attach(company,
+    { ocpi: { emsp: { country_code: 'DE', party_id: 'ABC' } } })
+  // @ts-expect-error CSMS admission needs an OCPP station
+  ProtocolGroup.attach(host.company, { ocpi: {}, admission: 'ocpp' })
   const { cpo } = group
   for (const { id, outcome } of group.take(cpo)) {
     const result: CommandOutcome = outcome ?? group.execute(cpo, id, false)

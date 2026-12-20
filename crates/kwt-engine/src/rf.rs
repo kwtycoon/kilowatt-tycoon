@@ -1,73 +1,130 @@
-//! One 2.4 GHz channel per lot. Positions are metres relative to the lot
-//! centre, +Y up and +Z south, as in SiteProjection. See spec/RF.md for
-//! the link budget, calibration assumptions and numerical checks.
+//! A site's data links. Each charger reaches the site's 2.4 GHz network,
+//! and masts carry that network to the internet over mobile connections. The
+//! charging lead has its own link to the car (see cable.rs). Positions are
+//! metres relative to the lot centre, +Y up and +Z south, as in
+//! SiteProjection. See spec/RF.md for the link budget, assumptions and checks.
 use crate::{
     charger::Charger,
-    driver::{Driver, DriverState},
+    driver::{Driver, DriverState, MovementPhase, VehicleMovement},
     grid::{
-        AmenityType, SiteGrid, TileContent,
-        geometry::{ROOF_OVERHANG_M, SiteProjection, wall_size_m},
+        AmenityType, SiteGrid, StructureSize, TileContent,
+        geometry::{
+            ROOF_HEIGHT_M, ROOF_OVERHANG_M, SiteProjection, transformer_size_m, wall_size_m,
+        },
     },
-    site::{BelongsToSite, SiteId},
+    site::{BelongsToSite, CampaignLocation, SiteId},
 };
 use bevy::ecs::system::SystemParam;
 use bevy::prelude::*;
 use std::collections::BTreeMap;
 
+mod cable;
+mod outage;
 mod path;
+use outage::Outages;
+use path::Obstacle;
 
-/// Build all interference sources before sampling any receivers. Positions
-/// are local to the site's root, even when several lots share one world.
+/// What the host knows about the site at this moment.
+pub struct RadioConditions {
+    pub location: CampaignLocation,
+    pub temperature_f: f32,
+    /// Local hour, for background noise.
+    pub hour: u32,
+    /// Seconds since the simulation began.
+    pub now: f32,
+    /// Turns on random outages. Without it, only a poor signal takes a
+    /// charger offline. Scripted stations rely on that.
+    pub seed: Option<[u8; 32]>,
+}
+
+/// Find every obstacle and noise source before sampling any receivers.
+/// Positions are local to the site's root, even when several lots share one
+/// world.
 #[derive(SystemParam)]
 pub struct RadioSources<'w, 's, O: Send + Sync + 'static> {
-    chargers: Query<'w, 's, (&'static Charger<O>, &'static BelongsToSite)>,
-    drivers: Query<'w, 's, (&'static Driver, &'static BelongsToSite, &'static Transform)>,
+    chargers: Query<'w, 's, (&'static mut Charger<O>, &'static BelongsToSite)>,
+    drivers: Query<
+        'w,
+        's,
+        (
+            &'static Driver,
+            Option<&'static VehicleMovement>,
+            &'static BelongsToSite,
+            &'static Transform,
+        ),
+    >,
 }
 
 impl<O: Send + Sync + 'static> RadioSources<'_, '_, O> {
     /// Returns the number of vehicles still on the lot.
     pub fn scan(
-        &self,
+        &mut self,
         site: SiteId,
         grid: &SiteGrid,
         rf: &mut RfEnvironment,
-        temperature_f: f32,
-        hour: u32,
+        conditions: RadioConditions,
     ) -> usize {
-        rf.begin(grid, temperature_f, hour);
-        let mut count = 0;
-        for (driver, owner, pose) in &self.drivers {
-            if owner.site_id == site
-                && !matches!(driver.state, DriverState::LeftAngry | DriverState::Leaving)
-            {
-                count += 1;
-                rf.vehicle(pose.translation.truncate());
-            }
-        }
-        for (unit, owner) in &self.chargers {
-            if owner.site_id == site && unit.is_operational() {
-                rf.charging(unit.grid_position, unit.current_power_kw);
-            }
-        }
-        // Entity iteration can change after restoring an installation. Fix
-        // the summation order before computing noise and the site jam risk.
-        rf.interference.sort_unstable_by(|a, b| {
-            a.position
-                .x
-                .total_cmp(&b.position.x)
-                .then(a.position.z.total_cmp(&b.position.z))
-                .then(a.position.y.total_cmp(&b.position.y))
-                .then(a.mw_at_one_metre.total_cmp(&b.mw_at_one_metre))
+        let outages = conditions.seed.map(|seed| Outages {
+            seed,
+            site,
+            columns: grid.width,
+            now: conditions.now,
         });
-        for (unit, owner) in &self.chargers {
+        rf.begin(grid, &conditions, outages.as_ref());
+        let mut count = 0;
+        for (driver, motion, owner, pose) in &self.drivers {
+            if owner.site_id != site
+                || matches!(driver.state, DriverState::LeftAngry | DriverState::Leaving)
+            {
+                continue;
+            }
+            count += 1;
+            // A moving vehicle only crosses a link for a second or two.
+            if motion.is_some_and(|m| m.phase == MovementPhase::Parked) {
+                let at = rf.projection.scene(pose.translation.truncate(), 0.).xz();
+                // At a charger it faces the charger, however it drove in.
+                // The 3D game draws it that way too.
+                let charger = driver.assigned_bay.and_then(|(x, y)| {
+                    let (px, py) = grid.get_tile(x, y)?.linked_charger_pad?;
+                    Some(vec2((px - x) as f32, (py - y) as f32).normalize())
+                });
+                let facing = charger
+                    .filter(|_| !driver.vehicle_type.pulls_through())
+                    .unwrap_or((pose.rotation * Vec3::Y).truncate());
+                let body = Obstacle::parked(driver.vehicle_type, at, vec2(facing.x, -facing.y));
+                rf.obstacles.extend(body);
+            }
+        }
+        // Entity iteration can change after restoring an installation. The
+        // saved snapshot must not.
+        rf.obstacles.sort_unstable_by(|a, b| {
+            (a.min.x.total_cmp(&b.min.x))
+                .then(a.min.y.total_cmp(&b.min.y))
+                .then(a.height.total_cmp(&b.height))
+        });
+        for (mut unit, owner) in &mut self.chargers {
             if owner.site_id == site
                 && let Some(pad) = unit.grid_position
             {
-                rf.measure(pad);
+                let link = rf.measure(pad, outages.as_ref());
+                if unit.link != link {
+                    unit.link = link;
+                }
             }
         }
-        rf.finish();
         count
+    }
+}
+
+impl CampaignLocation {
+    /// Share of days with a long mobile outage. Tuned to the spread of a
+    /// Norwegian study, in which 15 to 38% of connections, depending on the
+    /// operator, were down for more than ten minutes a day.
+    const fn mobile_outage_chance(self) -> f32 {
+        match self {
+            Self::BreakwaterMarina | Self::DirtworksDepot | Self::FrostpeakResort => 0.38,
+            _ => 0.15,
+        }
     }
 }
 
@@ -78,6 +135,11 @@ const RADIO_HEIGHT: f32 = 1.3;
 const MAST_HEIGHT: f32 = 5.;
 const GATEWAY_EIRP_DBM: f32 = 12.;
 const BOOSTER_EIRP_DBM: f32 = 16.;
+/// The slowest Wi-Fi rate still gets through at this level.
+const REQUIRED_SINR_DB: f32 = 2.;
+
+/// Width, height and depth of the container drawn on its 2 × 2 pad.
+const BATTERY_M: Vec3 = vec3(6., 2.9, 3.5);
 
 fn mw(dbm: f32) -> f32 {
     10_f32.powf(dbm / 10.)
@@ -99,17 +161,17 @@ pub struct RfReading {
     pub signal_dbm: f32,
     /// Receiver noise plus co-channel interference in the same bandwidth.
     pub noise_dbm: f32,
-    /// Additional diffraction loss on the selected radio path.
-    pub roof_loss_db: f32,
+    /// Loss behind the worst obstacle on the selected radio path.
+    pub blocked_db: f32,
 }
 
 impl RfReading {
-    fn with_radio(mut self, source: Source, at: Vec3, roofs: &[Rect]) -> Self {
-        let loss = path::loss_db(source.position, at, roofs);
+    fn with_radio(mut self, source: Source, at: Vec3, obstacles: &[Obstacle]) -> Self {
+        let loss = path::loss_db(source.position, at, obstacles);
         let signal_dbm = dbm(source.received(at)) - loss;
         if signal_dbm > self.signal_dbm {
             self.signal_dbm = signal_dbm;
-            self.roof_loss_db = loss;
+            self.blocked_db = loss;
         }
         self
     }
@@ -124,12 +186,33 @@ impl RfReading {
             .filter(|&db| self.sinr_db() > db)
             .count() as u8
     }
+}
 
-    // Keep the original clean / baseline / congested balance points. Only
-    // the game probabilities saturate. The physical reading can go negative.
-    pub fn comm_fault_multiplier(self) -> f32 {
-        (1. - self.sinr_db() / 30.).clamp(0., 1.)
+/// Whether a charger can reach its management system.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+pub enum LinkState {
+    #[default]
+    Online,
+    /// Connected at one bar or less. It can drop out at any time.
+    Weak,
+    /// Charging carries on. Fault reports and remote commands do not.
+    Offline,
+}
+
+impl LinkState {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Online => "Online",
+            Self::Weak => "Weak",
+            Self::Offline => "Offline",
+        }
     }
+}
+
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
+struct Link {
+    reading: RfReading,
+    dropped: bool,
 }
 
 #[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize)]
@@ -163,52 +246,32 @@ pub struct RfCoverage {
     pub total: usize,
 }
 
-/// Transient RF snapshot shared by both renderers and the simulation.
+/// One scan of the site, shared by both renderers and the simulation.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct RfEnvironment {
     projection: SiteProjection,
     gateway: Source,
     boosters: Vec<Source>,
     interference: Vec<Source>,
-    #[serde(with = "roof_bounds")]
-    roofs: Vec<Rect>,
+    obstacles: Vec<Obstacle>,
     background_mw: f32,
-    #[serde(with = "pad_readings")]
-    links: BTreeMap<(i32, i32), RfReading>,
-    pub jam_multiplier: f32,
-    pub staff_fault_multiplier: f32,
-    pub staff_detection_bonus: bool,
-}
-
-// The renderer-free host uses Bevy without its optional shape codecs.
-// Keep the same pair of opposite corners in native and Wasm snapshots.
-mod roof_bounds {
-    use bevy::prelude::{Rect, Vec2};
-    use serde::{Deserialize, Deserializer, Serializer};
-
-    pub(super) fn serialize<S: Serializer>(roofs: &[Rect], s: S) -> Result<S::Ok, S::Error> {
-        s.collect_seq(roofs.iter().map(|r| [r.min, r.max]))
-    }
-
-    pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<Rect>, D::Error> {
-        Ok(Vec::<[Vec2; 2]>::deserialize(d)?
-            .into_iter()
-            .map(|[min, max]| Rect { min, max })
-            .collect())
-    }
+    #[serde(with = "pad_links")]
+    links: BTreeMap<(i32, i32), Link>,
+    /// No mast has a working mobile connection.
+    pub internet_down: bool,
 }
 
 // JSON objects cannot use pad coordinates as keys. A stable order also
 // keeps two observations of the same RF scan byte-for-byte reproducible.
-mod pad_readings {
-    use super::{BTreeMap, RfReading};
+mod pad_links {
+    use super::{BTreeMap, Link};
     use serde::{Deserialize, Deserializer, Serializer};
-    type Links = BTreeMap<(i32, i32), RfReading>;
+    type Links = BTreeMap<(i32, i32), Link>;
     pub(super) fn serialize<S: Serializer>(links: &Links, s: S) -> Result<S::Ok, S::Error> {
         s.collect_seq(links.iter())
     }
     pub(super) fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Links, D::Error> {
-        let rows = Vec::<((i32, i32), RfReading)>::deserialize(d)?;
+        let rows = Vec::<((i32, i32), Link)>::deserialize(d)?;
         Ok(rows.into_iter().collect())
     }
 }
@@ -220,12 +283,10 @@ impl Default for RfEnvironment {
             gateway: Source::radio(Vec3::Y * MAST_HEIGHT, GATEWAY_EIRP_DBM),
             boosters: default(),
             interference: default(),
-            roofs: default(),
+            obstacles: default(),
             background_mw: receiver_noise_mw(290.) + mw(-92.),
             links: default(),
-            jam_multiplier: 0.5,
-            staff_fault_multiplier: 1.,
-            staff_detection_bonus: false,
+            internet_down: false,
         }
     }
 }
@@ -237,25 +298,23 @@ impl RfEnvironment {
             .interference
             .iter()
             .fold(self.background_mw, |sum, source| {
-                let loss = path::loss_db(source.position, at, &self.roofs);
+                let loss = path::loss_db(source.position, at, &self.obstacles);
                 sum + source.received(at) * if loss > 0. { mw(-loss) } else { 1. }
             });
         let base = RfReading {
             signal_dbm: f32::NEG_INFINITY,
             noise_dbm: dbm(noise),
-            roof_loss_db: 0.,
+            blocked_db: 0.,
         };
         self.boosters.iter().fold(
-            base.with_radio(self.gateway, at, &self.roofs),
-            |best, &source| best.with_radio(source, at, &self.roofs),
+            base.with_radio(self.gateway, at, &self.obstacles),
+            |best, &source| best.with_radio(source, at, &self.obstacles),
         )
     }
 
-    fn booster(&self, (x, y): (i32, i32)) -> Source {
-        let mast = self
-            .projection
-            .scene(SiteGrid::grid_to_world(x, y), MAST_HEIGHT);
-        Source::radio(mast, BOOSTER_EIRP_DBM)
+    fn mast(&self, (x, y): (i32, i32), eirp_dbm: f32) -> Source {
+        let ground = SiteGrid::grid_to_world(x, y);
+        Source::radio(self.projection.scene(ground, MAST_HEIGHT), eirp_dbm)
     }
 
     pub fn booster_count(&self) -> usize {
@@ -263,8 +322,24 @@ impl RfEnvironment {
     }
 
     pub fn charger(&self, pad: Option<(i32, i32)>) -> RfReading {
-        pad.and_then(|p| self.links.get(&p).copied())
+        pad.and_then(|p| self.links.get(&p).map(|link| link.reading))
             .unwrap_or_else(|| self.sample(self.receiver(pad)))
+    }
+
+    /// A charger without a pad has no radio path to model and stays online.
+    pub fn link(&self, pad: Option<(i32, i32)>) -> LinkState {
+        match pad.and_then(|p| self.links.get(&p)) {
+            Some(link) if link.dropped || self.internet_down => LinkState::Offline,
+            Some(link) if link.reading.bars() < 2 => LinkState::Weak,
+            _ => LinkState::Online,
+        }
+    }
+
+    /// Chargers that can reach their management system, weak links included.
+    pub fn online(&self) -> usize {
+        let pads = self.links.keys().copied();
+        pads.filter(|&p| self.link(Some(p)) != LinkState::Offline)
+            .count()
     }
 
     /// With no chargers, show a reference reading at the lot centre.
@@ -272,26 +347,26 @@ impl RfEnvironment {
         self.summarize(None)
     }
 
-    /// Reuse the current load and interference. Test the new radio at
-    /// every pad without changing the site or stacking transmit powers.
+    /// Reuse the parked vehicles and noise of the last scan. Test the new
+    /// radio at every pad without changing the site or stacking transmit powers.
     pub fn preview_booster(&self, position: (i32, i32)) -> RfCoverage {
-        self.summarize(Some(self.booster(position)))
+        self.summarize(Some(self.mast(position, BOOSTER_EIRP_DBM)))
     }
 
     fn summarize(&self, extra: Option<Source>) -> RfCoverage {
         let projected = |pad, reading: RfReading| {
             extra.map_or(reading, |mast| {
-                reading.with_radio(mast, self.receiver(pad), &self.roofs)
+                reading.with_radio(mast, self.receiver(pad), &self.obstacles)
             })
         };
         let mut above_target = 0;
         let worst = self
             .links
             .iter()
-            .map(|(&p, &r)| {
-                let link = projected(Some(p), r);
-                above_target += usize::from(link.bars() >= 3);
-                (p, link)
+            .map(|(&p, link)| {
+                let reading = projected(Some(p), link.reading);
+                above_target += usize::from(reading.bars() >= 3);
+                (p, reading)
             })
             .min_by(|(a, x), (b, y)| x.sinr_db().total_cmp(&y.sinr_db()).then(a.cmp(b)));
         let (pad, weakest) = worst.map_or_else(
@@ -313,47 +388,49 @@ impl RfEnvironment {
         })
     }
 
-    fn begin(&mut self, grid: &SiteGrid, temperature_f: f32, hour: u32) {
+    fn begin(&mut self, grid: &SiteGrid, conditions: &RadioConditions, outages: Option<&Outages>) {
         self.projection.center = SiteGrid::footprint_center(0, 0, grid.width, grid.height);
-        let (x, y) = grid.entry_pos;
-        let gate = self
-            .projection
-            .scene(SiteGrid::grid_to_world(x, y), MAST_HEIGHT);
-        self.gateway = Source::radio(gate, GATEWAY_EIRP_DBM);
+        self.gateway = self.mast(grid.entry_pos, GATEWAY_EIRP_DBM);
+        // Tiles come from a hash map, in no particular order.
+        let mut masts: Vec<_> = grid
+            .iter_tiles()
+            .filter(|(_, tile)| tile.content == TileContent::BoosterPad)
+            .map(|(at, _)| at)
+            .collect();
+        masts.sort_unstable();
+        self.boosters = (masts.iter())
+            .map(|&at| self.mast(at, BOOSTER_EIRP_DBM))
+            .collect();
+        // Every mast has its own mobile connection. The site loses the
+        // internet only while all of them are down.
+        masts.push(grid.entry_pos);
+        let chance = conditions.location.mobile_outage_chance();
+        self.internet_down = outages.is_some_and(|o| masts.iter().all(|&at| o.mobile(at, chance)));
         self.links.clear();
-        self.boosters.clear();
         self.interference.clear();
-        self.roofs.clear();
-        let ambient_k = (temperature_f - 32.) / 1.8 + 273.15;
-        let traffic_dbm = match hour {
+        self.obstacles.clear();
+        let ambient_k = (conditions.temperature_f - 32.) / 1.8 + 273.15;
+        let traffic_dbm = match conditions.hour {
             7..=8 | 17..=18 => -86.,
             6 | 9..=16 | 19..=20 => -89.,
             _ => -92.,
         };
         self.background_mw = receiver_noise_mw(ambient_k) + mw(traffic_dbm);
-        for ((x, y), tile) in grid.iter_tiles() {
-            if tile.content == TileContent::BoosterPad {
-                self.boosters.push(self.booster((x, y)));
-            }
-        }
 
         // Time-averaged, in-band interference levels at 1 m are gameplay
         // parameters. They are not measurements of any particular device.
-        self.staff_fault_multiplier = 1.;
         for &(x, y, kind) in &grid.amenities {
             let center = SiteGrid::multi_tile_center(x, y, kind.size());
             let position = self.projection.scene(center, 3.);
-            self.roofs.push(Rect::from_center_size(
+            self.obstacles.push(Obstacle::centered(
                 position.xz(),
                 wall_size_m(kind.size().dimensions()) + ROOF_OVERHANG_M,
+                ROOF_HEIGHT_M,
             ));
             let level = match kind {
                 AmenityType::WifiRestrooms => -61.,
                 AmenityType::LoungeSnacks => -59.,
-                AmenityType::Restaurant => {
-                    self.staff_fault_multiplier *= 0.85;
-                    -57.
-                }
+                AmenityType::Restaurant => -57.,
                 AmenityType::DriverRestLounge => continue,
             };
             self.interference.push(Source {
@@ -361,44 +438,63 @@ impl RfEnvironment {
                 mw_at_one_metre: mw(level),
             });
         }
-        self.staff_detection_bonus = self.staff_fault_multiplier < 1.;
-    }
-
-    fn vehicle(&mut self, position: Vec2) {
-        self.interference.push(Source {
-            position: self.projection.scene(position, RADIO_HEIGHT),
-            mw_at_one_metre: mw(-78.),
-        });
-    }
-
-    fn charging(&mut self, pad: Option<(i32, i32)>, power_kw: f32) {
-        if power_kw > 0. && pad.is_some() {
-            self.interference.push(Source {
-                position: self.receiver(pad),
-                mw_at_one_metre: mw(-69.) * (power_kw / 150.),
-            });
+        let transformers = (grid.transformers.iter()).map(|t| (t.pos, transformer_size_m(t.kva)));
+        let batteries = grid.battery_positions.iter().map(|&p| (p, BATTERY_M));
+        for ((x, y), size) in transformers.chain(batteries) {
+            let center = SiteGrid::multi_tile_center(x, y, StructureSize::TwoByTwo);
+            let at = self.projection.scene(center, 0.).xz();
+            self.obstacles
+                .push(Obstacle::centered(at, size.xz(), size.y));
         }
     }
 
-    fn measure(&mut self, pad: (i32, i32)) {
+    fn measure(&mut self, pad: (i32, i32), outages: Option<&Outages>) -> LinkState {
         let reading = self.sample(self.receiver(Some(pad)));
-        self.links.insert(pad, reading);
-    }
-
-    fn finish(&mut self) {
-        // The existing connector event is a site-wide game mechanic.
-        // Average the bounded risk, so one weak bay cannot penalise every lead.
-        let total: f32 = self.links.values().map(|r| r.comm_fault_multiplier()).sum();
-        self.jam_multiplier = 0.5 + total / self.links.len().max(1) as f32;
+        let swing = outages.map_or(0., |o| o.swing_db(pad));
+        let dropped = reading.sinr_db() + swing < REQUIRED_SINR_DB;
+        self.links.insert(pad, Link { reading, dropped });
+        self.link(Some(pad))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{driver::VehicleType, grid::ChargerPadType};
+    use bevy::ecs::system::RunSystemOnce;
+
+    const PAD: (i32, i32) = (12, 6);
 
     fn near(actual: f32, reference: f32) {
         assert!((actual - reference).abs() < 0.01, "{actual} vs {reference}");
+    }
+
+    fn at(hour: u32) -> RadioConditions {
+        RadioConditions {
+            location: CampaignLocation::FirstStreetStation,
+            temperature_f: 75.,
+            hour,
+            now: 0.,
+            seed: None,
+        }
+    }
+
+    /// The entrance is 48 m west of the pad. A vehicle in the bay between
+    /// them faces the charger.
+    fn reference(kind: Option<VehicleType>, grid: &SiteGrid) -> RfEnvironment {
+        let mut rf = RfEnvironment::default();
+        rf.begin(grid, &at(0), None);
+        let bay = rf.projection.scene(SiteGrid::grid_to_world(11, 6), 0.).xz();
+        rf.obstacles
+            .extend(kind.and_then(|k| Obstacle::parked(k, bay, Vec2::X)));
+        rf.measure(PAD, None);
+        rf
+    }
+
+    fn lot() -> SiteGrid {
+        let mut grid = SiteGrid::new(16, 12);
+        grid.entry_pos = (0, 6);
+        grid
     }
 
     #[test]
@@ -429,82 +525,63 @@ mod tests {
     }
 
     #[test]
-    fn signed_sinr_drives_warning_bands_and_bounded_game_risk() {
-        for (sinr, bars, risk) in [
-            (-5., 0, 1.),
-            (0., 0, 1.),
-            (10., 1, 2. / 3.),
-            (15., 2, 0.5),
-            (20., 2, 1. / 3.),
-            (30., 3, 0.),
-            (35., 4, 0.),
+    fn signed_sinr_sets_the_bars_and_the_link_state() {
+        use LinkState::*;
+        let mut rf = reference(None, &lot());
+        for (sinr, bars, state) in [
+            (-5., 0, Offline),
+            (1.9, 1, Offline),
+            (2., 1, Weak),
+            (10., 1, Weak),
+            (15., 2, Online),
+            (20., 2, Online),
+            (30., 3, Online),
+            (35., 4, Online),
         ] {
-            let r = RfReading {
-                signal_dbm: -75.,
-                noise_dbm: -75. - sinr,
-                roof_loss_db: 0.,
-            };
-            near(r.sinr_db(), sinr);
-            assert_eq!(r.bars(), bars);
-            near(r.comm_fault_multiplier(), risk);
+            let mut link = rf.links[&PAD];
+            link.reading.noise_dbm = link.reading.signal_dbm - sinr;
+            near(link.reading.sinr_db(), sinr);
+            link.dropped = link.reading.sinr_db() < REQUIRED_SINR_DB;
+            rf.links.insert(PAD, link);
+            assert_eq!(link.reading.bars(), bars);
+            assert_eq!(rf.link(Some(PAD)), state);
+            assert_eq!(rf.online(), usize::from(state != Offline));
         }
+        // Losing the internet takes the whole site offline at once.
+        rf.internet_down = true;
+        assert_eq!((rf.link(Some(PAD)), rf.online()), (Offline, 0));
+        assert_eq!(rf.link(None), Online);
     }
 
     #[test]
-    fn reference_bay_at_48_metres_changes_colour_under_load_and_recovers_with_booster() {
-        let mut grid = SiteGrid::new(16, 12);
-        grid.entry_pos = (0, 6);
-        let pad = (12, 6);
-        let mut rf = RfEnvironment::default();
-        for (kw, boosted, signal, noise, sinr, bars) in [
-            (0., false, -61.703, -89.854, 28.151, 3),
-            (50., false, -61.703, -73.665, 11.963, 2),
-            (150., false, -61.703, -68.964, 7.262, 1),
-            (150., true, -38.778, -68.964, 30.186, 4),
+    fn a_parked_truck_shadows_the_charger_and_a_booster_gets_round_it() {
+        use LinkState::*;
+        let mut grid = lot();
+        for (kind, blocked, sinr, state) in [
+            (None, 0., 28.151, Online),
+            (Some(VehicleType::Motorcycle), 0., 28.151, Online),
+            (Some(VehicleType::Sedan), 7.182, 20.969, Online),
+            (Some(VehicleType::Suv), 15.266, 12.885, Online),
+            (Some(VehicleType::Bus), 20., 8.151, Weak),
+            (Some(VehicleType::Semi), 20., 8.151, Weak),
         ] {
-            if boosted {
-                grid.set_tile_content(11, 6, TileContent::BoosterPad);
-            }
-            rf.begin(&grid, 75., 0);
-            rf.charging(Some(pad), kw);
-            rf.measure(pad);
-            rf.finish();
-            let r = rf.charger(Some(pad));
-            near(r.signal_dbm, signal);
-            near(r.noise_dbm, noise);
+            let rf = reference(kind, &grid);
+            let r = rf.charger(Some(PAD));
+            near(r.blocked_db, blocked);
+            near(r.signal_dbm, -61.703 - blocked);
+            near(r.noise_dbm, -89.854);
             near(r.sinr_db(), sinr);
-            assert_eq!(r.bars(), bars);
-            near(rf.jam_multiplier, 0.5 + r.comm_fault_multiplier());
+            assert_eq!(rf.link(Some(PAD)), state, "{kind:?}");
         }
-    }
-
-    #[test]
-    fn walk_from_a_busy_cabinet_to_an_existing_booster() {
-        let mut grid = SiteGrid::new(24, 12);
-        grid.entry_pos = (0, 6);
-        grid.set_tile_content(1, 6, TileContent::BoosterPad);
-        let mut rf = RfEnvironment::default();
-        rf.begin(&grid, 75., 0);
-        rf.charging(Some((18, 6)), 150.);
-        // Hold load, time and antenna height fixed. Move west along the lane.
-        let start = rf.receiver(Some((18, 6)));
-        for (metres, signal, sinr, bars) in [
-            (0., -60.715, 8.249, 1),
-            (2., -60.457, 14.424, 2),
-            (4., -60.190, 20.315, 3),
-            (68., -35.416, 54.325, 4),
-        ] {
-            let at = start - Vec3::X * metres;
-            let r = rf.sample(at);
-            near(r.signal_dbm, signal);
-            near(r.sinr_db(), sinr);
-            assert_eq!(r.bars(), bars);
-        }
-        // Selling the booster restores the entrance link on the next sync.
-        grid.set_tile_content(1, 6, TileContent::Lot);
-        rf.begin(&grid, 75., 0);
-        assert_eq!(rf.booster_count(), 0);
-        assert!(rf.sample(start).signal_dbm < -65.);
+        grid.set_tile_content(13, 6, TileContent::BoosterPad);
+        let rf = reference(Some(VehicleType::Bus), &grid);
+        let r = rf.charger(Some(PAD));
+        near(r.signal_dbm, -38.778);
+        assert_eq!((r.blocked_db, r.bars()), (0., 4));
+        // Selling it puts the charger back behind the bus.
+        grid.set_tile_content(13, 6, TileContent::Lot);
+        let rf = reference(Some(VehicleType::Bus), &grid);
+        assert_eq!((rf.booster_count(), rf.link(Some(PAD))), (0, Weak));
     }
 
     #[test]
@@ -513,20 +590,19 @@ mod tests {
         grid.entry_pos = (0, 6);
         let mut rf = RfEnvironment::default();
         let pad = (14, 6);
-        rf.begin(&grid, 75., 0);
+        let sync = |rf: &mut RfEnvironment, grid: &SiteGrid| {
+            rf.begin(grid, &at(0), None);
+            rf.measure(pad, None);
+        };
+        sync(&mut rf, &grid);
         let clear = rf.charger(Some(pad));
         grid.amenities.push((7, 5, AmenityType::DriverRestLounge));
-        rf.begin(&grid, 75., 0);
-        rf.measure(pad);
-        rf.finish();
+        sync(&mut rf, &grid);
         let shaded = rf.coverage();
         near(clear.noise_dbm, shaded.weakest.noise_dbm);
-        near(shaded.weakest.roof_loss_db, 22.285);
-        near(shaded.weakest.signal_dbm, -85.320);
-        near(
-            clear.signal_dbm - shaded.weakest.signal_dbm,
-            shaded.weakest.roof_loss_db,
-        );
+        near(clear.signal_dbm, -63.035);
+        near(shaded.weakest.blocked_db, 20.);
+        near(shaded.weakest.signal_dbm, -83.035);
         assert_eq!(shaded.above_target, 0);
         // A closer mast across the building can lose to a clear path.
         let blocked = rf.preview_booster((6, 6));
@@ -536,79 +612,238 @@ mod tests {
         assert_eq!(rf.coverage(), shaded);
         assert_eq!(rf.booster_count(), 0);
         assert_eq!(preview.above_target, 1);
-        near(preview.weakest.roof_loss_db, 0.);
+        near(preview.weakest.blocked_db, 0.);
         grid.set_tile_content(13, 6, TileContent::BoosterPad);
-        rf.begin(&grid, 75., 0);
-        rf.measure(pad);
-        rf.finish();
+        sync(&mut rf, &grid);
         assert_eq!(preview, rf.coverage());
     }
 
     #[test]
     fn a_booster_can_move_the_weakest_link_to_another_pad() {
-        let mut grid = SiteGrid::new(18, 14);
-        grid.entry_pos = (0, 6);
-        let mut rf = RfEnvironment::default();
-        let pads = [(12, 6), (1, 13)];
-        let sync = |rf: &mut RfEnvironment, grid: &SiteGrid| {
-            rf.begin(grid, 75., 0);
-            for p in pads {
-                rf.charging(Some(p), 150.);
-            }
-            for p in pads {
-                rf.measure(p);
-            }
-            rf.finish();
+        let mut grid = lot();
+        let other = (1, 11);
+        let sync = |grid: &SiteGrid| {
+            let mut rf = reference(Some(VehicleType::Bus), grid);
+            rf.measure(other, None);
+            rf
         };
-        sync(&mut rf, &grid);
-        let before = rf.coverage();
-        assert_eq!(before.pad, Some(pads[0]));
-        let proposal = rf.preview_booster((13, 6));
-        assert_eq!(proposal.pad, Some(pads[1]));
-        assert_eq!(proposal.above_target, 1);
-        assert_eq!(rf.coverage(), before);
+        let before = sync(&grid);
+        assert_eq!(before.coverage().pad, Some(PAD));
+        let proposal = before.preview_booster((13, 6));
+        assert_eq!(proposal.pad, Some(other));
+        assert_eq!(
+            (before.coverage().above_target, proposal.above_target),
+            (1, 2)
+        );
         grid.set_tile_content(13, 6, TileContent::BoosterPad);
-        sync(&mut rf, &grid);
-        assert_eq!(proposal, rf.coverage());
-        assert_eq!(rf.preview_booster((13, 6)), rf.coverage());
+        let after = sync(&grid);
+        assert_eq!(proposal, after.coverage());
+        assert_eq!(after.preview_booster((13, 6)), after.coverage());
     }
 
     #[test]
-    fn rush_hour_and_amenities_raise_noise_and_staff_benefits_reset() {
+    fn rush_hour_and_amenities_raise_the_noise() {
         let mut grid = SiteGrid::new(16, 12);
         let mut rf = RfEnvironment::default();
-        rf.begin(&grid, 75., 0);
-        let night = rf.charger(None);
-        rf.begin(&grid, 75., 8);
-        let rush = rf.charger(None);
-        assert!(rush.noise_dbm > night.noise_dbm);
+        let mut read = |grid: &SiteGrid, hour| {
+            rf.begin(grid, &at(hour), None);
+            rf.charger(None)
+        };
+        let rush = read(&grid, 8);
+        for (hour, noise) in [(0, -89.854), (12, -87.793), (8, -85.353)] {
+            near(read(&grid, hour).noise_dbm, noise);
+        }
         grid.amenities.push((6, 0, AmenityType::DriverRestLounge));
-        rf.begin(&grid, 75., 8);
-        assert_eq!(rf.charger(None), rush);
+        assert_eq!(read(&grid, 8), rush);
         for (x, amenity) in [
             (1, AmenityType::WifiRestrooms),
             (4, AmenityType::LoungeSnacks),
             (6, AmenityType::Restaurant),
-            (10, AmenityType::Restaurant),
         ] {
             // Isolate each emitter. Additional roofs can also screen
             // earlier sources, so aggregate interference need not increase.
-            grid.amenities.clear();
-            grid.amenities.push((x, 0, amenity));
-            rf.begin(&grid, 75., 8);
-            let after = rf.charger(None);
+            grid.amenities = vec![(x, 0, amenity)];
+            let after = read(&grid, 8);
             assert_eq!(after.signal_dbm, rush.signal_dbm);
             assert!(after.noise_dbm > rush.noise_dbm);
         }
-        grid.amenities.push((1, 0, AmenityType::Restaurant));
-        rf.begin(&grid, 75., 8);
-        assert!(rf.staff_detection_bonus);
-        near(rf.staff_fault_multiplier, 0.85 * 0.85);
         grid.amenities.clear();
-        rf.begin(&grid, 75., 8);
-        assert_eq!(rf.coverage().weakest, rush);
+        assert_eq!(read(&grid, 8), rush);
         assert_eq!(rf.coverage().pad, None);
-        assert!(!rf.staff_detection_bonus);
-        near(rf.staff_fault_multiplier, 1.);
+    }
+
+    #[test]
+    fn battery_containers_and_transformers_cast_shadows() {
+        let mut grid = lot();
+        let read = |grid: &SiteGrid| {
+            let mut rf = RfEnvironment::default();
+            rf.begin(grid, &at(0), None);
+            rf.charger(Some((12, 5)))
+        };
+        let clear = read(&grid);
+        assert_eq!(clear.blocked_db, 0.);
+        grid.battery_positions.push((8, 5));
+        let battery = read(&grid);
+        assert!(battery.blocked_db > 10.);
+        near(battery.signal_dbm, clear.signal_dbm - battery.blocked_db);
+        // The same container beside the path blocks nothing.
+        grid.battery_positions = vec![(8, 0)];
+        assert_eq!(read(&grid), clear);
+        // A transformer is lower, so it costs less in the same place.
+        grid.battery_positions.clear();
+        grid.place_transformer(8, 5, 500.).unwrap();
+        assert!((1.0..battery.blocked_db).contains(&read(&grid).blocked_db));
+    }
+
+    fn eastbound_bus(
+        site: SiteId,
+        at: (i32, i32),
+        assigned_bay: Option<(i32, i32)>,
+    ) -> impl Bundle {
+        (
+            Driver {
+                vehicle_type: VehicleType::Bus,
+                state: DriverState::Charging,
+                assigned_bay,
+                ..default()
+            },
+            VehicleMovement {
+                phase: MovementPhase::Parked,
+                ..default()
+            },
+            BelongsToSite::new(site),
+            Transform::from_translation(SiteGrid::grid_to_world(at.0, at.1).extend(0.))
+                .with_rotation(Quat::from_rotation_arc(Vec3::Y, Vec3::X)),
+        )
+    }
+
+    // First Street's bays are entered from the side.
+    #[test]
+    fn a_vehicle_at_a_charger_faces_it_however_it_drove_in() {
+        let bay = (5, 5);
+        let outline = |assigned_bay| {
+            let mut grid = lot();
+            grid.set_tile_content(bay.0, bay.1, TileContent::ParkingBaySouth);
+            grid.set_tile_content(bay.0, bay.1 + 1, TileContent::Lot);
+            grid.place_charger(bay.0, bay.1, ChargerPadType::DCFC150)
+                .unwrap();
+            let mut world = World::new();
+            world.spawn(eastbound_bus(SiteId(1), bay, assigned_bay));
+            let scan = move |mut sources: RadioSources<()>| {
+                let mut rf = RfEnvironment::default();
+                sources.scan(SiteId(1), &grid, &mut rf, at(0));
+                let center = rf.projection.scene(SiteGrid::grid_to_world(5, 5), 0.).xz();
+                let bus = rf.obstacles[0];
+                (bus.min - center, bus.max - center)
+            };
+            world.run_system_once(scan).unwrap()
+        };
+        let near = |(min, max): (Vec2, Vec2), a, b| {
+            assert!(
+                min.distance(a) < 1e-4 && max.distance(b) < 1e-4,
+                "{min} {max}"
+            );
+        };
+        // The charger is to the north, which is −Z in the scene.
+        near(outline(Some(bay)), vec2(-1.3, -2.), vec2(1.3, 5.7));
+        near(outline(None), vec2(-5.7, -1.3), vec2(2., 1.3));
+    }
+
+    // Whole scans, because that is where the outages meet the signal.
+    #[test]
+    fn swings_drop_a_weak_link_and_a_booster_backs_up_the_internet() {
+        const HOURS: u32 = 4000;
+        let site = SiteId(1);
+        let mut world = World::new();
+        world.spawn((
+            Charger::<()> {
+                grid_position: Some(PAD),
+                ..default()
+            },
+            BelongsToSite::new(site),
+        ));
+        // The bus of the reference case.
+        world.spawn(eastbound_bus(site, (11, 6), None));
+        // Share of time the charger is offline, and the site without internet.
+        let mut shares = |grid: SiteGrid, seed| {
+            let scans = move |mut sources: RadioSources<()>| {
+                let mut rf = RfEnvironment::default();
+                let (mut offline, mut down) = (0, 0);
+                for hour in 0..HOURS {
+                    let now = hour as f32 * 3600.;
+                    let conditions = RadioConditions { now, seed, ..at(0) };
+                    sources.scan(site, &grid, &mut rf, conditions);
+                    offline += u32::from(rf.link(Some(PAD)) == LinkState::Offline);
+                    down += u32::from(rf.internet_down);
+                }
+                (offline as f32 / HOURS as f32, down as f32 / HOURS as f32)
+            };
+            world.run_system_once(scans).unwrap()
+        };
+        assert_eq!(shares(lot(), None), (0., 0.));
+        // An hour on 15% of days, and Q((8.15 − 2) / 3) of the time.
+        let (offline, down) = shares(lot(), Some([7; 32]));
+        assert!((down - 0.0063).abs() < 0.003, "{down}");
+        assert!((offline - down - 0.0202).abs() < 0.006, "{offline}, {down}");
+        let mut grid = lot();
+        grid.set_tile_content(13, 6, TileContent::BoosterPad);
+        assert_eq!(shares(grid, Some([7; 32])), (0., 0.));
+    }
+
+    // Vehicles and masts come from unordered storage. A restored site has to
+    // produce the same snapshot, down to the last byte.
+    #[test]
+    fn scans_count_every_vehicle_but_only_parked_ones_on_this_site_block() {
+        #[derive(Resource)]
+        struct Lot(SiteGrid, RfEnvironment, usize);
+        let site = SiteId(1);
+        let scan = |order: &[usize]| {
+            let mut world = World::new();
+            let mut grid = lot();
+            for i in order {
+                let at = [(2, 1), (9, 9), (14, 3), (5, 11)][*i];
+                grid.set_tile_content(at.0, at.1, TileContent::BoosterPad);
+            }
+            world.insert_resource(Lot(grid, default(), 0));
+            for i in order {
+                let (owner, state, phase) = [
+                    (site, DriverState::Charging, MovementPhase::Parked),
+                    (site, DriverState::Arriving, MovementPhase::Arriving),
+                    (site, DriverState::Leaving, MovementPhase::DepartingHappy),
+                    (SiteId(2), DriverState::Charging, MovementPhase::Parked),
+                ][*i];
+                let bay = SiteGrid::grid_to_world(3 + 2 * *i as i32, 8);
+                world.spawn((
+                    Driver { state, ..default() },
+                    VehicleMovement { phase, ..default() },
+                    BelongsToSite::new(owner),
+                    Transform::from_translation(bay.extend(0.)),
+                ));
+                let pad = Some((3 + 2 * *i as i32, 9));
+                world.spawn((
+                    Charger::<()> {
+                        grid_position: pad,
+                        ..default()
+                    },
+                    BelongsToSite::new(owner),
+                ));
+            }
+            world
+                .run_system_once(move |mut sources: RadioSources<()>, mut lot: ResMut<Lot>| {
+                    let Lot(grid, rf, count) = &mut *lot;
+                    let seed = Some([7; 32]);
+                    *count = sources.scan(site, grid, rf, RadioConditions { seed, ..at(8) });
+                })
+                .unwrap();
+            let Lot(_, rf, count) = world.remove_resource::<Lot>().unwrap();
+            assert_eq!((count, rf.obstacles.len(), rf.links.len()), (2, 1, 3));
+            assert_eq!(rf.booster_count(), 4);
+            serde_json::to_string(&rf).unwrap()
+        };
+        let first = scan(&[0, 1, 2, 3]);
+        assert_eq!(first, scan(&[3, 1, 0, 2]));
+        assert_eq!(first, scan(&[2, 3, 1, 0]));
+        let rf: RfEnvironment = serde_json::from_str(&first).unwrap();
+        assert_eq!(first, serde_json::to_string(&rf).unwrap());
     }
 }

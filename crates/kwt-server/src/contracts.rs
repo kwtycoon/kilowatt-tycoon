@@ -87,34 +87,34 @@ impl Network {
         Ok(())
     }
 
+    /// Settle after the last visits in this interval and before a host
+    /// closes its ledger or takes a midnight checkpoint.
+    pub(super) fn close_contract_day(&mut self, day: u64) {
+        for c in &mut self.agreements.active {
+            for (kind, amount) in [
+                ("retainer", c.retainer_earned()),
+                ("penalty", -c.penalties_today()),
+            ] {
+                if amount != 0. {
+                    self.accounts
+                        .post(
+                            format!("contract/{}/{day}/{kind}", c.def.id),
+                            (amount * 100.).round() as i64,
+                        )
+                        .unwrap();
+                }
+            }
+            c.reset_daily();
+        }
+    }
+
     pub(super) fn contracts(&mut self) {
-        if !self.tick.is_multiple_of(HZ) {
+        if self.draining || !self.tick.is_multiple_of(HZ) {
             return;
         }
         let now = self.utc_ticks();
         let day = now / DAY;
         let active = &mut self.agreements.active;
-        if self.tick > 0 && now.is_multiple_of(DAY) {
-            for c in active.iter_mut() {
-                for (kind, amount) in [
-                    ("retainer", c.retainer_earned()),
-                    ("penalty", -c.penalties_today()),
-                ] {
-                    if amount != 0. {
-                        self.accounts
-                            .post(
-                                format!("contract/{}/{}/{kind}", c.def.id, day - 1),
-                                (amount * 100.).round() as i64,
-                            )
-                            .unwrap();
-                    }
-                }
-                c.reset_daily();
-            }
-        }
-        if self.draining {
-            return;
-        }
         let seconds = (now % DAY / HZ) as f32;
         for c in active.iter_mut().filter(|c| !c.terminated) {
             let (site, kwh) = self.agreements.terms[&c.def.id];

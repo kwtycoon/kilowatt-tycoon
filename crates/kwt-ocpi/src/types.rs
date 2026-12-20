@@ -24,6 +24,8 @@ pub const EMSP_ISSUER: &str = "EVConnect";
 
 // ─── Location / EVSE / Connector ─────────────────────
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiLocation"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Location {
     pub country_code: String,
@@ -41,15 +43,34 @@ pub struct Location {
     pub last_updated: String,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiEvse"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Evse {
     pub uid: String,
     pub evse_id: String,
     pub status: EvseStatus,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub capabilities: Vec<Capability>,
     pub connectors: Vec<Connector>,
     pub last_updated: String,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiCapability"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum Capability {
+    ChargingPreferencesCapable,
+    ChargingProfileCapable,
+    RemoteStartStopCapable,
+    Reservable,
+    RfidReader,
+    UnlockCapable,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiConnector"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Connector {
     pub id: String,
@@ -82,7 +103,7 @@ pub enum EvseStatus {
     Blocked,
     Charging,
     Inoperative,
-    #[serde(rename = "OUTOFORDER", alias = "OUT_OF_ORDER")]
+    #[serde(rename = "OUTOFORDER")]
     OutOfOrder,
     Reserved,
     Unknown,
@@ -103,6 +124,8 @@ pub struct EvseStatusUpdate {
 
 // ─── Connector enums ─────────────────────────────────
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiConnectorType"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ConnectorType {
@@ -117,6 +140,8 @@ pub enum ConnectorType {
     Mcs,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiConnectorFormat"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ConnectorFormat {
@@ -124,6 +149,8 @@ pub enum ConnectorFormat {
     Cable,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiPowerType"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum PowerType {
@@ -136,6 +163,8 @@ pub enum PowerType {
 
 // ─── Session ─────────────────────────────────────────
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiSession"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Session {
     pub country_code: String,
@@ -186,6 +215,8 @@ pub enum SessionStatus {
 
 // ─── CDR (Charge Detail Record) ──────────────────────
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiCdr"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Cdr {
     pub country_code: String,
@@ -216,6 +247,8 @@ pub struct Cdr {
 
 // ─── CdrLocation (frozen snapshot) ───────────────────
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiCdrLocation"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CdrLocation {
     pub id: String,
@@ -237,6 +270,8 @@ pub struct CdrLocation {
 
 // ─── CdrToken ────────────────────────────────────────
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiCdrToken"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CdrToken {
     pub country_code: String,
@@ -254,12 +289,15 @@ pub struct CdrToken {
 pub enum TokenType {
     AdHocUser,
     AppUser,
+    Emaid,
     Other,
     Rfid,
 }
 
 // ─── AuthMethod ──────────────────────────────────────
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiAuthMethod"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum AuthMethod {
@@ -270,6 +308,8 @@ pub enum AuthMethod {
 
 // ─── ChargingPeriod / CdrDimension ──────────────────
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiChargingPeriod"))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ChargingPeriod {
     pub start_date_time: String,
@@ -278,6 +318,8 @@ pub struct ChargingPeriod {
     pub tariff_id: Option<String>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiCdrDimension"))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CdrDimension {
     #[serde(rename = "type")]
@@ -285,6 +327,8 @@ pub struct CdrDimension {
     pub volume: f64,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiCdrDimensionType"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum CdrDimensionType {
@@ -305,6 +349,8 @@ pub enum CdrDimensionType {
 
 // ─── Price (v2.3.0) ─────────────────────────────────
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiPrice"))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Price {
     pub before_taxes: f64,
@@ -312,6 +358,8 @@ pub struct Price {
     pub taxes: Option<Vec<Tax>>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiTax"))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Tax {
     pub name: String,
@@ -320,6 +368,8 @@ pub struct Tax {
 
 // ─── Tariff (v2.3.0) ─────────────────────────────────
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiTariff"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tariff {
     pub country_code: String,
@@ -333,6 +383,8 @@ pub struct Tariff {
     pub last_updated: String,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiTariffElement"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TariffElement {
     pub price_components: Vec<PriceComponent>,
@@ -340,6 +392,8 @@ pub struct TariffElement {
     pub restrictions: Option<TariffRestrictions>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiPriceComponent"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PriceComponent {
     #[serde(rename = "type")]
@@ -348,6 +402,8 @@ pub struct PriceComponent {
     pub step_size: i32,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiTariffDimensionType"))]
 #[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum TariffDimensionType {
@@ -358,6 +414,8 @@ pub enum TariffDimensionType {
     Time,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiTariffRestrictions"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TariffRestrictions {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -366,14 +424,117 @@ pub struct TariffRestrictions {
     pub end_time: Option<String>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiDisplayText"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct DisplayText {
     pub language: String,
     pub text: String,
 }
 
-// ─── Commands module (eMSP → CPO) ───────────────────
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiProfileType"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ProfileType {
+    Cheap,
+    Fast,
+    Green,
+    Regular,
+}
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiChargingPreferences"))]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChargingPreferences {
+    pub profile_type: ProfileType,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub departure_time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub energy_need: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub discharge_allowed: Option<bool>,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(
+    feature = "schema",
+    schemars(rename = "OcpiChargingPreferencesResponse")
+)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum ChargingPreferencesResponse {
+    Accepted,
+    DepartureRequired,
+    EnergyNeedRequired,
+    NotPossible,
+    ProfileTypeNotSupported,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiChargingRateUnit"))]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChargingRateUnit {
+    W,
+    A,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiChargingProfilePeriod"))]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct ChargingProfilePeriod {
+    pub start_period: u32,
+    pub limit: f64,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiChargingProfile"))]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ChargingProfile {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub start_date_time: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration: Option<u32>,
+    pub charging_rate_unit: ChargingRateUnit,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub min_charging_rate: Option<f64>,
+    pub charging_profile_period: Vec<ChargingProfilePeriod>,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiActiveChargingProfile"))]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ActiveChargingProfile {
+    pub start_date_time: String,
+    pub charging_profile: ChargingProfile,
+}
+
+/// The reader may only have a UID, a type and the identity of its routed
+/// eMSP. Pin the contract as well when the host already knows it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiTokenIdentity"))]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TokenIdentity {
+    pub country_code: String,
+    pub party_id: String,
+    pub uid: String,
+    #[serde(rename = "type")]
+    pub token_type: TokenType,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contract_id: Option<String>,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiEnergyContract"))]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct EnergyContract {
+    pub supplier_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub contract_id: Option<String>,
+}
+
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiToken"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Token {
     pub country_code: String,
@@ -382,12 +543,24 @@ pub struct Token {
     #[serde(rename = "type")]
     pub token_type: TokenType,
     pub contract_id: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub visual_number: Option<String>,
     pub issuer: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub group_id: Option<String>,
     pub valid: bool,
     pub whitelist: WhitelistType,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub language: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub default_profile_type: Option<ProfileType>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub energy_contract: Option<EnergyContract>,
     pub last_updated: String,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiWhitelistType"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum WhitelistType {
@@ -397,6 +570,8 @@ pub enum WhitelistType {
     Never,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiStartSession"))]
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct StartSessionCommand {
     pub response_url: String,
@@ -458,6 +633,8 @@ pub fn serialize_ocpi(value: &impl Serialize) -> String {
     serde_json::to_string(value).unwrap_or_default()
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiTaxIncluded"))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum TaxIncluded {

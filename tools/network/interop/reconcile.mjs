@@ -99,6 +99,22 @@ export async function reconcile({ group, roaming, links, events, frame, epoch })
   const schedule = stored.results[1].body.profile.charging_profile
   assert.equal(schedule.charging_rate_unit, 'W')
   assert.deepEqual(schedule.charging_profile_period, [{ start_period: 0, limit: 3500 }])
+  const controlled = sessionRows.find(s => s.evse_uid === 'E01-2-1')
+  assert.deepEqual(stored.updates.map(({ id, body }) => [
+    id, body.charging_profile.charging_rate_unit, body.charging_profile.charging_profile_period[0].limit,
+  ]), [[controlled.id, 'W', 3500], [controlled.id, 'W', 11500]])
+  const ac = links[2]
+  const notices = ac.frames.filter(m => ['NotifyChargingLimit', 'ClearedChargingLimit'].includes(m.action))
+  if (ac.modern) {
+    assert.deepEqual(notices.map(m => m.action), ['NotifyChargingLimit', 'ClearedChargingLimit'])
+    const [set, clear] = notices
+    assert.equal(set.body.chargingLimit.chargingLimitSource, 'Other')
+    assert.equal(set.body.chargingSchedule[0].chargingSchedulePeriod[0].limit, 3500)
+    assert.equal(set.error, undefined)
+    assert.equal(clear.error, 'NotImplemented')
+    assert.ok(ac.frames.slice(ac.frames.indexOf(clear) + 1).some(m => m.action === 'TransactionEvent' &&
+      m.body.eventType === 'Ended' && m.reply))
+  } else assert.deepEqual(notices, [])
   const { descriptions, entries } = frame.company.game.ledger.journal
   const income = entries.filter(([, i]) => descriptions[i][2] === 'Income:Charging')
     .map(([, i, amount]) => [descriptions[i][0], Math.round(Number(amount) * 100)])
@@ -161,7 +177,10 @@ export async function reconcile({ group, roaming, links, events, frame, epoch })
     near(record.kwh * 1000, reading.energy_wh)
     assert.deepEqual(record.total_cost, { before_taxes: cents[i] / 100 })
     assert.deepEqual(record.total_cost, bill.total_cost)
-    assert.deepEqual(record.charging_periods, bill.charging_periods)
+    assert.deepEqual(bill.charging_periods, record.charging_periods.map(period => {
+      assert.deepEqual(period.dimensions.map(d => d.type), ['ENERGY', 'POWER'])
+      return { ...period, dimensions: [period.dimensions[0]] }
+    }))
     const audit = report.locations[location - 1].chargers.find(a => same(a.charger))
     assert.equal(audit.charging_revenue_cents, cents[i])
     near(audit.energy_wh, reading.energy_wh)

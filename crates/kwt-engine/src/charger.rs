@@ -1,5 +1,6 @@
 //! Charger component and related types
 
+use crate::rf::LinkState;
 use bevy::prelude::*;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -277,6 +278,9 @@ pub struct Charger<O = ()> {
     /// the held circuit, independently of remote availability settings.
     #[serde(skip)]
     pub isolated: bool,
+    /// Set by the site's radio scan. Saves leave it out and derive it again.
+    #[serde(skip)]
+    pub link: LinkState,
     pub current_fault: Option<FaultType>,
     /// Whether the current fault has been discovered (by a driver or O&M system)
     pub fault_discovered: bool,
@@ -378,6 +382,7 @@ impl<O> Default for Charger<O> {
             current_power_kw: 0.0,
             is_disabled: false,
             isolated: false,
+            link: default(),
             current_fault: None,
             fault_discovered: false,
             cooldowns: HashMap::new(),

@@ -18,6 +18,12 @@ if (process.env.KWT_NATIVE_HOST) {
 }
 
 async function exercise(t, executable) {
+  // Node runs after hooks in registration order. Capture and close the
+  // tabs before the HTTP host goes away or teardown will fake a disconnect.
+  const errors = []
+  const ctx = await gameContext(t, {
+    viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce',
+  }, () => errors.forEach(error => t.diagnostic(error)))
   const host = installHost(t, root)
   const load = name => import(pathToFileURL(join(host, 'examples', name + '.mjs')))
   const server = executable
@@ -25,10 +31,6 @@ async function exercise(t, executable) {
     : await (await load('serve')).serve(game)
   t.after(() => server.close())
   const url = 'http://127.0.0.1:' + server.address().port
-  const errors = []
-  const ctx = await gameContext(t, {
-    viewport: { width: 1280, height: 720 }, reducedMotion: 'reduce',
-  }, () => errors.forEach(error => t.diagnostic(error)))
   // One router for the lifetime of both tabs. Replacing a page route
   // with a context route during a poll can handle the same request twice.
   const writes = []

@@ -1,6 +1,8 @@
 # Level 1: First Street Station
 
-![Concept](01_first_street_concept.png)
+Original design brief. See the [campaign maps](levels.md#campaign-maps) for current dimensions, equipment limits and rents.
+
+![Overhead view of the original lot](level_01_first_street.png)
 
 ## Site Info
 

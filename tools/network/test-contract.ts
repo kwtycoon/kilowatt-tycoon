@@ -3,6 +3,9 @@ import {
   ActionKind, CommandStatus, configureScenario, createCompany, createCpo, createStation,
   executeGame, handleOcpi, Layout, OcpiMethod, OcpiModule, OcppVersion, operate, OperationKind,
   OcpiCommand, ocpiCommand, OcppAction, OcppMessageType, receiveOcpp, sendOcpp, takeOcpp,
+  authorizeOcpi, bindOcpiToken, importOcpiTokens, ocpiChargingPreferences, ocpiChargingProfile,
+  ocpiToken, readOcpiPage, OcpiChargingRateUnit, OcpiProfileType, OcpiTokenType, OcpiWhitelistType,
+  type OcpiToken, type AttemptId,
   OCPP_MAX_STACK_LEVEL, PlayerInputKind, RESTART_TICKS, ResetMode, readClock, readEquipment, readReport, StrategyControl, TrafficProfile,
   HostSaveState, type HostSaveReport, type CommandOutcome, type GameCommand, type Intent, type SiteConfig,
 } from '@kwt/host'
@@ -29,6 +32,45 @@ for (const frame of takeOcpp(station)) {
   }
 }
 const stop = ocpiCommand(OcpiCommand.StopSession, 'req', { session_id: 'session', response_url: 'https://example.invalid/result' })
+const { items, nextOffset } = readOcpiPage(cpo, OcpiModule.Locations, { limit: 1 })
+const evse = items[0].evses[0]
+const owner = { country_code: 'DE', party_id: 'ABC' }
+const card: OcpiToken = { ...owner, uid: 'TAG', type: OcpiTokenType.Rfid, issuer: 'Test', valid: true,
+  contract_id: 'DE-ABC-01', whitelist: OcpiWhitelistType.AllowedOffline, last_updated: '2027-01-01T00:00:00Z' }
+const callback = { response_url: 'https://example.invalid/result' }
+const actor = { ...callback, location_id: items[0].id, evse_uid: evse.uid, token: card }
+const connector = evse.connectors[0]
+ocpiCommand(OcpiCommand.StartSession, 'start', { ...actor, connector_id: connector.id })
+ocpiCommand(OcpiCommand.ReserveNow, 'book', { ...actor, expiry_date: '2027-01-02T00:00:00Z', reservation_id: '123' })
+ocpiCommand(OcpiCommand.CancelReservation, 'cancel', { ...callback, reservation_id: '123' })
+ocpiCommand(OcpiCommand.UnlockConnector, 'unlock', { ...callback, location_id: items[0].id, evse_uid: evse.uid, connector_id: connector.id })
+const kwh: number = readOcpiPage(cpo, OcpiModule.Cdrs).items[0].total_energy
+const imported: number = importOcpiTokens(cpo, owner, [card])
+bindOcpiToken(cpo, card, 'visit')
+declare const attempt: AttemptId
+authorizeOcpi(cpo, attempt, { ...owner, uid: 'TEST', type: OcpiTokenType.Emaid })
+ocpiToken(OcpiMethod.Put, card)
+ocpiToken(OcpiMethod.Patch, card, { last_updated: card.last_updated, valid: false })
+ocpiChargingPreferences('preferences', '1', { profile_type: OcpiProfileType.Fast })
+ocpiChargingProfile(OcpiMethod.Put, 'set', '1', { ...callback, charging_profile: {
+  charging_rate_unit: OcpiChargingRateUnit.W, charging_profile_period: [{ start_period: 0, limit: 22000 }],
+} })
+ocpiChargingProfile(OcpiMethod.Get, 'read', '1', { ...callback, duration: 300 })
+ocpiChargingProfile(OcpiMethod.Delete, 'clear', '1', callback)
+// @ts-expect-error a stop needs a session ID
+ocpiCommand(OcpiCommand.StopSession, 'stop', callback)
+// @ts-expect-error a reservation needs an expiry
+ocpiCommand(OcpiCommand.ReserveNow, 'reserve', { ...actor, reservation_id: '123' })
+// @ts-expect-error an unlock needs an explicit physical connector
+ocpiCommand(OcpiCommand.UnlockConnector, 'unlock', actor)
+// @ts-expect-error token patches need a timestamp
+ocpiToken(OcpiMethod.Patch, card, { valid: false })
+// @ts-expect-error GET needs a duration
+ocpiChargingProfile(OcpiMethod.Get, 'read', '1', callback)
+// @ts-expect-error unknown driver profile
+ocpiChargingPreferences('pref', '1', { profile_type: 'QUICK' })
+// @ts-expect-error token lists belong at the eMSP
+readOcpiPage(cpo, OcpiModule.Tokens)
 const response = handleOcpi(cpo, { method: OcpiMethod.Get, path: OcpiModule.Locations })
 const ocpiCode: number = response.body.status_code
 const timestamp: string = response.body.timestamp

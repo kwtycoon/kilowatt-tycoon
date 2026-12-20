@@ -1,6 +1,6 @@
 //! Read-only projections of site dispatch and billing. Keep kVA infrastructure
 //! loads separate from the real power that passes through the utility meter.
-use kilowatt_tycoon::resources::{PowerHistory, SiteState};
+use kilowatt_tycoon::resources::{DAYS_PER_BILLING_PERIOD, PowerHistory, SiteState};
 
 pub(super) struct Readings {
     pub supply: [f32; 3],
@@ -12,12 +12,12 @@ pub(super) struct Readings {
     pub loading: Option<f32>,
     pub buy_rate: f32,
     pub sell_rate: f32,
-    pub daily_demand_rate: Option<f32>,
+    pub daily_demand_rate: f32,
     pub net_cost: f32,
 }
 
 impl Readings {
-    pub fn from_site(site: &SiteState, time: f32) -> Self {
+    pub fn from_site(site: &SiteState, time: f32, demand_multiplier: f32) -> Self {
         let g = &site.grid_import;
         let tariff = &site.site_energy_config;
         let meter = &site.utility_meter;
@@ -37,9 +37,13 @@ impl Readings {
             buy_rate: tariff.current_rate(time) * site.grid_events.current_import_multiplier(),
             sell_rate: tariff.current_export_rate(time)
                 * site.grid_events.current_export_multiplier(),
-            // The meter already amortizes the demand charge and includes perks.
-            daily_demand_rate: (meter.closing_demand_kw() > 0.)
-                .then(|| meter.closing_demand_charge() / meter.closing_demand_kw()),
+            // Quote the daily rate before the first draw. Once metered,
+            // use the same effective charge (including perks) as the bill.
+            daily_demand_rate: if meter.closing_demand_kw() > 0. {
+                meter.closing_demand_charge() / meter.closing_demand_kw()
+            } else {
+                tariff.demand_rate_per_kw * demand_multiplier / DAYS_PER_BILLING_PERIOD
+            },
             net_cost: meter.net_bill(),
         }
     }
@@ -153,16 +157,16 @@ mod tests {
         s.grid_import.solar_kw = 50.;
         s.grid_import.bess_kw = -10.;
         s.grid_import.calculate();
-        let export = Readings::from_site(&s, 0.);
+        let export = Readings::from_site(&s, 0., 1.);
         assert_eq!(export.supply, [0., 50., 0.]);
         assert_eq!(export.chargers, [19., 0., 1.]);
         assert_eq!(export.uses, [20., 20., 10., 0.]);
         s.grid_import.export_kw = 0.;
-        assert_eq!(Readings::from_site(&s, 0.).uses, [20., 0., 10., 20.]);
+        assert_eq!(Readings::from_site(&s, 0., 1.).uses, [20., 0., 10., 20.]);
         s.grid_import.solar_kw = 0.;
         s.grid_import.bess_kw = 12.;
         s.grid_import.calculate();
-        let discharge = Readings::from_site(&s, 0.);
+        let discharge = Readings::from_site(&s, 0., 1.);
         assert_eq!(discharge.supply, [8., 0., 12.]);
         assert_eq!(discharge.uses, [20., 0., 0., 0.]);
     }
@@ -178,7 +182,7 @@ mod tests {
         g.bess_kw = -11.;
         g.calculate();
         g.export_kw = 7.;
-        let r = Readings::from_site(&s, 0.);
+        let r = Readings::from_site(&s, 0., 1.);
         assert_eq!(r.supply, [0., 150., 0.]);
         assert_eq!(r.uses, [104., 7., 11., 28.]);
         assert_eq!(r.chargers, [80., 16., 8.]);
@@ -188,7 +192,7 @@ mod tests {
         s.grid_import.solar_kw = 0.;
         s.grid_import.bess_kw = 0.;
         s.grid_import.calculate();
-        let only_test = Readings::from_site(&s, 0.);
+        let only_test = Readings::from_site(&s, 0., 1.);
         assert_eq!(only_test.supply, [17., 0., 0.]);
         assert_eq!(only_test.chargers, [0., 16., 1.]);
     }
@@ -207,7 +211,7 @@ mod tests {
                     g.bess_kw = battery;
                     g.calculate();
                     let expected_import = tenths(g.current_kw);
-                    let d = Readings::from_site(&s, 0.).display_power();
+                    let d = Readings::from_site(&s, 0., 1.).display_power();
                     assert_eq!(d.supply[0], expected_import);
                     assert_eq!(d.supply.iter().sum::<i32>(), d.total);
                     assert_eq!(d.uses.iter().sum::<i32>(), d.total);
@@ -217,6 +221,15 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn quote_the_daily_demand_rate_before_the_first_charge() {
+        let mut s = site();
+        s.site_energy_config.demand_rate_per_kw = 15.;
+        let r = Readings::from_site(&s, 0., 0.85);
+        assert_eq!(r.daily_demand_rate, 0.425);
+        assert_eq!(r.net_cost, 0.);
     }
 
     #[test]
@@ -230,14 +243,14 @@ mod tests {
             .update_demand_charge(s.site_energy_config.demand_rate_per_kw, 0.75);
         s.utility_meter.total_energy_cost = 10.;
         s.utility_meter.add_export(20., 0.05);
-        let r = Readings::from_site(&s, 12. * 3600.);
+        let r = Readings::from_site(&s, 12. * 3600., 1.);
         assert!((r.buy_rate - 0.875).abs() < 0.001);
         assert!((r.sell_rate - 0.64).abs() < 0.001);
         assert_eq!(r.loading, Some(0.5));
-        assert_eq!(r.daily_demand_rate, Some(0.625));
+        assert_eq!(r.daily_demand_rate, 0.625);
         assert_eq!(r.net_cost, 84.); // 10 energy + 75 daily demand - 1 export
         s.grid_capacity_kva = 0.;
-        assert_eq!(Readings::from_site(&s, 0.).loading, None);
+        assert_eq!(Readings::from_site(&s, 0., 1.).loading, None);
     }
 
     #[test]

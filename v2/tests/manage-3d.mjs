@@ -2,13 +2,10 @@
 // has one AC cabinet. The installed First Street starter has three.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { button, feedback, key, mesa, shown, state, tap } from './game-page.mjs'
+import { button, feedback, key, mesa, readings, shown, state, tap } from './game-page.mjs'
 import { installedCompany } from './installed-company.mjs'
 
-const reading = async (page, name, value) => {
-  await page.waitForFunction(({ name, value }) =>
-    window.__kwtycoon_bridge.readings[name] === value, { name, value }, { timeout: 15_000 })
-}
+const reading = (page, name, value) => readings(page, { [name]: value })
 const strategy = (page, control, value) => reading(page, 'Strategy/' + control, value)
 
 async function exercise(t, app, owner, observer) {
@@ -17,18 +14,22 @@ async function exercise(t, app, owner, observer) {
   const count = observer ? 3 : 1
   const edits = new Set()
   const before = app.frame.sites[1].property
+  const select = (page, name) => (page === observer ? tap : button)(page, name)
   const open = async name => all(async page => {
-    const select = page === observer ? tap : button
     await select(page, 'Manage station')
     await select(page, name)
     await shown(page, 'Close station panel')
   })
-  const close = () => all(page => button(page, 'Close station panel'))
+  const close = () => all(page => select(page, 'Close station panel'))
 
   async function press(label, expected) {
     if (!observer) return button(owner, label)
     const n = app.writes.length
-    const { command } = await app.command(owner, label)
+    // A change already waits for its HTTP receipt and both tabs' readings.
+    // Tap through the repeated steps without a separate mouse hover and
+    // held press for each value. Keep mouse purchases and menu navigation.
+    const { command } = await app.command(owner, expected.kind === 'strategy'
+      ? () => tap(owner, label) : label)
     assert.deepEqual(command.action, expected)
     const next = await app.advance()
     assert.equal(app.writes.length, n + 1, label)
@@ -57,9 +58,16 @@ async function exercise(t, app, owner, observer) {
     const cash = (await state(owner)).cash
     await all(async page => {
       await key(page, 'u')
-      if (group) await button(page, group)
-      await button(page, name)
+      if (group) await select(page, group)
+      await select(page, name)
       await shown(page, label, page === owner)
+      const offer = id === 'DynamicPricing'
+        ? { 'Upgrade/Current mode': 'Flat', 'Upgrade/With upgrade': '4 pricing modes' }
+        : { 'Upgrade/Power density': '50–200%', 'Upgrade/Battery controls': '5 modes' }
+      await readings(page, {
+        ...offer, 'Upgrade/Title': name,
+        'Upgrade/Balance': '$' + (cash - cost).toLocaleString('en-US') + ' after purchase',
+      })
     })
     await press(label, { kind: 'upgrade', id })
     await all(async page => {
@@ -106,6 +114,15 @@ async function exercise(t, app, owner, observer) {
   await install('Advanced Power Management', 'AdvancedPowerManagement', 25_000, 'Power')
   await open('Power controls')
   if (observer) await refused(observer, 'Increase BessMode', 'View only')
+  const n = app.writes.length
+  await all(async page => {
+    await select(page, 'Explain PowerDensity')
+    await reading(page, 'Help/PowerDensity', 'Higher power speeds up charging but increases heat and demand charges.')
+    await select(page, 'Explain PowerDensity')
+    await page.waitForFunction(() => !window.__kwtycoon_bridge.readings['Help/PowerDensity'])
+    await strategy(page, 'PowerDensity', '100%')
+  })
+  assert.equal(app.writes.length, n)
   await adjust('PowerDensity', '105%')
   await adjust('PeakShaveThreshold', '70%')
   for (const mode of ['TOU Arbitrage', 'Grid Export', 'Backup', 'Manual', 'Peak Shaving']) {
@@ -161,23 +178,20 @@ async function closeDay(app) {
   app.restart()
   const again = await app.advance(TICK_HZ)
   assert.deepEqual(again.company.game.ledger, closed.company.game.ledger)
-  for (const page of app.tabs) {
-    await button(page, 'Manage station')
-    await button(page, 'Running costs')
+  for (const [i, page] of app.tabs.entries()) {
+    const select = i === 0 ? button : tap
+    await select(page, 'Manage station')
+    await select(page, 'Running costs')
     await reading(page, 'Company operating expenses to date', '$1.29')
-    await button(page, 'Back to Manage')
-    await button(page, 'Reports')
-    await reading(page, 'Reports/Cash', '$959,998.71')
-    await reading(page, 'Reports/Revenue', '-$40,001.29')
-    await reading(page, 'Reports/Income', '$0.00')
-    await reading(page, 'Reports/Visits', '0')
-    await reading(page, 'Reports/Missed', '0')
-    await reading(page, 'Reports/Energy', '0.0 kWh')
-    await reading(page, 'Reports/Day', 'DAY 2')
-    await reading(page, 'Reports/Stations', '2')
-    await reading(page, 'Reports/Tick(0)', 'D1')
-    await reading(page, 'Reports/Latest', 'Day 1   -$40,000.00')
-    await button(page, 'Close station panel')
+    await select(page, 'Back to Manage')
+    await select(page, 'Reports')
+    await readings(page, {
+      'Reports/Cash': '$959,998.71', 'Reports/Revenue': '-$40,001.29', 'Reports/Income': '$0.00',
+      'Reports/Visits': '0', 'Reports/Missed': '0', 'Reports/Energy': '0.0 kWh',
+      'Reports/Day': 'DAY 2', 'Reports/Stations': '2', 'Reports/Tick(0)': 'D1',
+      'Reports/Latest': 'Day 1   -$40,000.00',
+    })
+    await select(page, 'Close station panel')
     await key(page, 'l')
     await shown(page, 'Ledger Balances')
     const { ledger } = await state(page)
@@ -214,6 +228,7 @@ for (const connected of [false, true]) {
     if (connected) {
       const a = await app.join()
       const b = await app.join()
+      await b.setViewportSize({ width: 844, height: 450 })
       await exercise(t, app, a, b)
       app.restart()
       const { sites, cash_cents } = await app.advance()

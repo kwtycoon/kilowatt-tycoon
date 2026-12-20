@@ -152,6 +152,7 @@ fn read_outlet(c: &mut Charger, s: &Site, index: usize) {
     c.profile_kw = o.limit;
     c.total_revenue = o.revenue;
     let p = &s.property;
+    c.link = p.radio.link(Some(o.pad));
     c.last_hero_service = p
         .hero
         .has_serviced(o.charger_id.serial)

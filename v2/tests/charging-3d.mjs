@@ -58,6 +58,13 @@ test('decline, pause, resume and stop only the selected visit', {
       if (o.paused_session) assert.equal(panel.Status, 'Suspended')
     }
   }
+  async function activity(detail) {
+    for (const p of tabs) {
+      await p.waitForFunction(detail => window.__kwtycoon_bridge.activity.some(e => e.detail === detail),
+        detail, { timeout: 20_000 })
+      assert.equal((await state(p)).activity.filter(e => e.detail === detail).length, 1)
+    }
+  }
   async function inspect(index) {
     site = index
     for (const p of tabs) {
@@ -125,7 +132,7 @@ test('decline, pause, resume and stop only the selected visit', {
   const stop = await control('Stop charging', { kind: 'stop' }, 'pending', true)
   assert.equal(execute(stop.command).status, 'rejected')
   await publish(step())
-  stop.deliver()
+  await stop.deliver()
   await feedback(a, 'Charging stopped')
   await reply(a, stop.id, stop.outcome, false)
   assert.equal(selected().receipts, 1)
@@ -153,6 +160,9 @@ test('decline, pause, resume and stop only the selected visit', {
   assert.notDeepEqual(selected().contact.session, active.contact.session)
   await meter()
   const last = selected()
+  assert.equal(last.opening_wh, paid)
+  await activity('Session ' + last.contact.session.serial + ' started   ·   Attempt ' +
+    last.attempt + '   ·   Meter ' + paid.toFixed(1) + ' Wh')
   for (const open of [true, false]) {
     await shown(b, 'Toggle charger breaker', false)
     const { command } = await app.command(a, () => tap(a, 'Toggle charger breaker'))
@@ -175,6 +185,17 @@ test('decline, pause, resume and stop only the selected visit', {
       app.restart()
     }
   }
+  const closed = JSON.parse(app.company.events_since(0n)).events
+    .map(e => e.event.charging_stopped).filter(Boolean)
+  assert.equal(closed.length, 2)
+  const { reading, interrupted, revenue } = closed[1]
+  assert.ok(interrupted)
+  assert.deepEqual(reading.session, last.contact.session)
+  assert.ok(Math.abs(reading.energy_wh - (last.wh - paid)) < 0.001)
+  assert.ok(Math.abs(reading.meter_wh - last.wh) < 0.001)
+  await activity('Interrupted   ·   Session ' + reading.session.serial + '   ·   ' +
+    reading.energy_wh.toFixed(1) + ' Wh   ·   $' + revenue.toFixed(2) +
+    '   ·   Meter ' + last.wh.toFixed(1) + ' Wh')
   assert.equal(app.writes.length, 8)
   app.check()
 })

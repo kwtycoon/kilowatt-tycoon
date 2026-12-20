@@ -57,6 +57,12 @@ impl Config {
         self.scope(evse_uid(charger))
     }
 
+    // No physical sale number exists at reservation time. The dot keeps
+    // these IDs disjoint from all unreserved sessions, even after a move.
+    pub(super) fn reservation_id(&self, serial: u64) -> String {
+        self.scope(format!("R.{}", digits(serial)))
+    }
+
     /// A Session and its normal CDR both allow 36 characters. Fixed widths
     /// preserve all 32 + 64 + 64 bits. Legacy IDs always contain hyphens.
     pub fn session_id(&self, session: SessionId) -> String {

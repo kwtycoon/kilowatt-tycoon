@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { readFileSync } from 'node:fs'
 import { createServer, request } from 'node:https'
-import { CommandStatus, OcpiMethod } from '@kwt/host/contract'
+import { CommandStatus, importOcpiTokens, OcpiMethod } from '@kwt/host/node'
 import { Peer } from './peer.mjs'
 
 const auth = token => 'Token ' + Buffer.from(token).toString('base64')
@@ -28,6 +28,7 @@ export class Roaming {
     this.server = createServer({ key: readFileSync('key.pem'), cert: readFileSync('cert.pem') },
       (req, res) => this.handle(req, res))
     this.pages = []
+    this.authorizations = []
   }
 
   async start() {
@@ -42,13 +43,17 @@ export class Roaming {
   }
 
   async register(group, routes) {
-    this.group = group
     this.routes = routes
-    this.grant = routes.open('interop', 'kit', endpoint, group.cpo)
+    this.attach(group)
     const { endpoints, version } = await this.peer.call(this.port)
     assert.equal(version, '2.3.0')
     assert.equal(endpoints.length, 8)
     assert.ok(this.outbound)
+  }
+
+  attach(group) {
+    this.group = group
+    this.grant = this.routes.open('interop', 'kit', endpoint, group.cpo)
   }
 
   async handle(req, res) {
@@ -61,25 +66,34 @@ export class Roaming {
     const request_id = headers['x-request-id']
     const correlation = headers['x-correlation-id']
     assert.ok(request_id && correlation)
-    assert.equal(headers.authorization, auth(this.outbound ? 'test-token-b' : 'test-token-a'))
+    assert.ok(headers.authorization === auth(this.inbound ?? 'test-token-a'), 'Wrong credential')
     const body = await readJSON(req)
     const message = { method, request_id, path, query, body }
     let response
     if (path === '2.3.0/credentials') {
-      assert.equal(method, 'POST')
-      assert.equal(body.url, this.base + '/versions')
-      assert.equal(body.roles[0].role, 'EMSP')
-      response = JSON.parse(this.group.cpo.credentials(JSON.stringify(message), !!this.outbound, 'test-token-b'))
+      const token = method === 'PUT' ? 'test-token-rotated' : (this.inbound ?? 'test-token-b')
+      response = JSON.parse(this.group.cpo.credentials(JSON.stringify(message), !!this.outbound, token))
       assert.equal(response.body.status_code, 1000)
-      this.outbound = body.token
-      const versions = await this.send(body.url)
-      const details = await this.send(versions.data.find(v => v.version === '2.3.0').url)
-      this.modules = new Map(details.data.endpoints.filter(e => e.role === 'RECEIVER')
-        .map(e => [e.identifier, e.url]))
+      if (method === 'POST' || method === 'PUT') {
+        assert.equal(body.url, this.base + '/versions')
+        assert.equal(body.roles[0].role, 'EMSP')
+        this.outbound = body.token
+        const versions = await this.send(body.url)
+        const details = await this.send(versions.data.find(v => v.version === '2.3.0').url)
+        this.modules = new Map(details.data.endpoints.map(e => [e.role + '/' + e.identifier, e.url]))
+        this.inbound = token
+      } else if (method === 'DELETE') {
+        this.routes.close(this.grant)
+        this.modules.clear()
+        this.outbound = this.inbound = undefined
+      }
     } else {
       if (path !== 'versions' && path !== '2.3.0') {
         assert.ok(this.outbound)
+        assert.equal(headers['ocpi-from-country-code'], 'DE')
         assert.equal(headers['ocpi-from-party-id'], 'ABC')
+        assert.equal(headers['ocpi-to-country-code'], 'NL')
+        assert.equal(headers['ocpi-to-party-id'], 'TNM')
         if (query.limit) this.pages.push([path, query.offset ?? 0])
       }
       response = this.routes.receive(this.grant, endpoint, message)
@@ -90,7 +104,7 @@ export class Roaming {
     res.end(JSON.stringify(response.body))
   }
 
-  async send(url, delivery) {
+  async send(url, delivery, responseHeaders) {
     assert.equal(new URL(url).origin, this.base)
     const id = randomUUID()
     const correlation = randomUUID()
@@ -104,10 +118,34 @@ export class Roaming {
     req.end(JSON.stringify(delivery?.body))
     const [res] = await waiting
     const result = await readJSON(res)
-    assert.ok(res.statusCode >= 200 && res.statusCode < 300 && result?.status_code === 1000,
+    const token = delivery?.path.startsWith('tokens/')
+    if (token) this.authorizations.push({ path: delivery.path, status: result?.status_code })
+    assert.ok(res.statusCode >= 200 && res.statusCode < 300 &&
+      (result?.status_code === 1000 || (token && result?.status_code === 2004)),
       JSON.stringify([res.statusCode, url, result]))
     assert.equal(res.headers['x-correlation-id'], correlation)
+    responseHeaders?.(res.headers)
     return result
+  }
+
+  async pullTokens() {
+    let url = new URL(this.modules.get('SENDER/tokens'))
+    url.searchParams.set('limit', 1)
+    let updated = 0
+    const seen = new Set()
+    while (url) {
+      assert.ok(!seen.has(url.href))
+      seen.add(url.href)
+      let next
+      const result = await this.send(url, { path: 'tokens', method: OcpiMethod.Get }, headers => {
+        const link = headers.link?.match(/<([^>]+)>;\s*rel="?next"?/)
+        if (link) next = new URL(link[1])
+      })
+      assert.ok(result.data.length <= 1)
+      updated += importOcpiTokens(this.group.cpo, { country_code: 'DE', party_id: 'ABC' }, result.data)
+      url = next
+    }
+    return updated
   }
 
   async flush() {
@@ -118,17 +156,20 @@ export class Roaming {
       assert.notEqual(outcome.status, CommandStatus.Rejected)
       this.group.complete(cpo, id)
     }
+    cpo.sync(company)
     for (const delivery of this.routes.deliveries(this.grant)) {
       const { message } = delivery
       const [module, ...rest] = message.path.split('/')
-      const url = message.path.startsWith('https://') ? message.path : [this.modules.get(module), ...rest].join('/')
+      const role = ['tokens', 'chargingprofiles'].includes(module) ? 'SENDER' : 'RECEIVER'
+      const url = message.path.startsWith('https://') ? message.path :
+        [this.modules.get(role + '/' + module), ...rest].join('/')
       const result = await this.send(url, message)
       this.routes.acknowledge(this.grant, delivery, result)
     }
   }
 
-  call(op, session) {
-    return this.peer.call({ op, session })
+  call(op, session, params) {
+    return this.peer.call({ op, session, ...params })
   }
 
   async close() {

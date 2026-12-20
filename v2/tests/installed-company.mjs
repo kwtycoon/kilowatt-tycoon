@@ -16,6 +16,20 @@ export async function installedCompany(t, {
   networkId, layout = 'FirstStreet', nowMs = Date.parse('2027-05-02T00:00:00Z'),
   sites, viewport = { width: 1280, height: 720 }, supervised = true,
 }) {
+  // Node runs after hooks in registration order. Capture and close the
+  // tabs before the HTTP host goes away or teardown will fake a disconnect.
+  const errors = []
+  const ctx = await gameContext(t, { viewport, hasTouch: true, reducedMotion: 'reduce' }, async ctx => {
+    for (const error of errors) t.diagnostic(error)
+    for (const page of ctx.pages()) {
+      const last = await state(page).catch(() => null)
+      if (!last) continue
+      const visible = Object.keys(last.elements).filter(k => last.elements[k].width > 0)
+      t.diagnostic(JSON.stringify({ site: last.viewed_site_id, state: last.app_state,
+        feedback: last.feedback, unread: last.unread, notices: last.notices,
+        readings: last.readings, inspector: last.inspector, ledger: last.ledger, visible }))
+    }
+  })
   const installed = installHost(t, root)
   const sdk = await import(pathToFileURL(join(installed, 'examples/node.mjs')))
   const { Host, serve } = sdk
@@ -26,13 +40,12 @@ export async function installedCompany(t, {
       random_faults: false, arrivals_until: 0,
     })),
   })
-  t.after(() => host.company.free())
   const writes = []
   let saveStatus
   let beforeCommand
-  // Hold one real receipt while later polls still carry observations. Never
-  // route it to a replacement tab or to an observer sharing the same site.
-  let delayed
+  // Hold real receipts while later polls still carry observations. An
+  // acknowledgement may itself trigger the next command in a placement drag.
+  const delayed = []
   // Keep a stable endpoint across host restarts. Never put a connection
   // token or checkpoint into the trace or the assertion messages.
   const server = await serve(game, { host: {
@@ -53,31 +66,23 @@ export async function installedCompany(t, {
           writes.push({ id, command: intent.command, outcome })
         }
       }
-      if (delayed && !delayed.token && response.replies.length) {
-        delayed.token = token
-        delayed.replies = response.replies
+      const hold = delayed.find(r => !r.token)
+      if (hold && incoming && response.replies.length) {
+        hold.token = token
+        hold.replies = response.replies
         response.replies = []
-      } else if (delayed?.ready && delayed.token === token) {
-        response.replies.unshift(...delayed.replies)
-        delayed = undefined
+      }
+      const index = delayed.findIndex(r => r.ready && r.token === token)
+      if (index >= 0) {
+        const [receipt] = delayed.splice(index, 1)
+        response.replies.unshift(...receipt.replies)
       }
       return saveStatus ? { ...response, save_status: saveStatus } : response
     },
   } })
   t.after(() => server.close())
+  t.after(() => host.company.free())
   const origin = 'http://127.0.0.1:' + server.address().port
-  const errors = []
-  const ctx = await gameContext(t, { viewport, hasTouch: true, reducedMotion: 'reduce' }, async ctx => {
-    for (const error of errors) t.diagnostic(error)
-    for (const page of ctx.pages()) {
-      const last = await state(page).catch(() => null)
-      if (!last) continue
-      const visible = Object.keys(last.elements).filter(k => last.elements[k].width > 0)
-      t.diagnostic(JSON.stringify({ site: last.viewed_site_id, state: last.app_state,
-        feedback: last.feedback, unread: last.unread, notices: last.notices,
-        readings: last.readings, inspector: last.inspector, ledger: last.ledger, visible }))
-    }
-  })
   await ctx.route('**/*', route => new URL(route.request().url()).origin === origin
     ? route.continue() : route.abort())
   const tabs = []
@@ -148,9 +153,11 @@ export async function installedCompany(t, {
       const page = await ctx.newPage()
       page.on('pageerror', e => errors.push(e.message))
       const save = readFileSync(join(root, 'src/save/tests/fixtures/first-street.kwt'), 'utf8').trim()
-      await page.goto(origin + '/?mute=1', { waitUntil: 'domcontentloaded' })
-      await page.evaluate(s => localStorage.setItem('kwtycoon.company.a', s), save)
+      // Seed just the first navigation. Leaving a throwaway welcome page
+      // while its protocol feed was importing raised a page error in Firefox.
+      const seed = await page.addInitScript(s => localStorage.setItem('kwtycoon.company.a', s), save)
       await page.goto(origin + '/?view=3d&mute=1#play', { waitUntil: 'domcontentloaded' })
+      await seed.dispose()
       await button(page, 'Continue company')
       await page.waitForFunction(() => {
         const b = window.__kwtycoon_bridge
@@ -178,17 +185,15 @@ export async function installedCompany(t, {
     async command(page, trigger, status = sdk.CommandStatus.Applied, { defer = false, before } = {}) {
       const site = (await state(page)).viewed_site_id
       beforeCommand = before
-      if (defer) {
-        assert.ok(!delayed)
-        delayed = { ready: false }
-      }
+      const hold = { ready: false }
+      if (defer) delayed.push(hold)
       const received = page.waitForResponse(response => response.url() === origin + '/poll' &&
         response.request().postDataJSON().batch?.requests.some(r => r.intent.command))
       const [response] = await Promise.all([received,
         typeof trigger === 'string' ? button(page, trigger) : trigger()])
       const { requests } = response.request().postDataJSON().batch
       const delivered = (await response.json()).replies
-      const replies = defer ? delayed.replies : delivered
+      const replies = defer ? hold.replies : delivered
       if (defer) assert.deepEqual(delivered, [])
       assert.equal(requests.length, 1)
       const [{ id, intent: { command } }] = requests
@@ -197,11 +202,18 @@ export async function installedCompany(t, {
       assert.equal(replies[0].request, id)
       const { outcome } = replies[0]
       assert.equal(outcome.status, status, outcome.reason ?? command.action.kind)
-      return { command, outcome, id, deliver: () => {
-        assert.ok(defer && delayed && !delayed.ready)
-        delayed.ready = true
+      return { command, outcome, id, async deliver() {
+        assert.ok(defer && !hold.ready)
+        const late = page.waitForResponse(async r => r.url() === origin + '/poll' &&
+          (await r.json()).replies.some(x => x.request === id))
+        hold.ready = true
+        await late
+        await paint(page)
       } }
     },
-    check() { assert.deepEqual(errors, []) },
+    check() {
+      assert.equal(delayed.length, 0, 'undelivered command receipt')
+      assert.deepEqual(errors, [])
+    },
   }
 }

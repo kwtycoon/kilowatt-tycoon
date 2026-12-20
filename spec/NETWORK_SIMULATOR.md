@@ -172,7 +172,7 @@ The [network clock](../crates/kwt-server/src/clock.rs) derives UTC from a whole-
 
 ### Traffic and transport
 
-The [native station configuration](../crates/kwt-server/src/lib.rs) defaults to scripted incidents. Wear, cooldowns, detection and downtime still advance. Use the `Fault` and `Jam` inputs to reproduce a specific outage or trapped lead. Setting `random_faults` to `true` enables spontaneous failures and jam rolls using a separate stream seeded by the station's `seed`. Leave this off for the scripted benchmark.
+The [native station configuration](../crates/kwt-server/src/lib.rs) defaults to scripted incidents. Wear, cooldowns, detection and downtime still advance. Use the `Fault` and `Jam` inputs to reproduce a specific outage or trapped lead. Setting `random_faults` to `true` enables spontaneous failures, jam rolls and [radio and internet outages](RF.md#outages) using separate streams seeded by the station's `seed`. Leave this off for the scripted benchmark.
 
 The [traffic generator](../crates/kwt-engine/src/headless/demand.rs) samples realistic requests on the local clock. Arrival probability follows the local hour. Random draws depend on seed, site and elapsed second so a repeated local hour receives fresh arrivals. Use [custom demand or accelerated waves](PROTOCOL_INTEGRATION.md#configure-demand) for experiments. Explicit scenarios and fleet bookings retain their own timing.
 
@@ -229,7 +229,7 @@ Choose one publisher for a given inventory and partner. If an external charge po
 
 [`ocpi_location_system`](../src/ocpi/message_gen.rs) currently emits a Location containing a single EVSE per charger. Replaying each as a full Location replacement could erase its siblings. Maintain one complete Location per site in the pilot. Merge by EVSE UID and Connector ID and update parent timestamps on child changes. Retain removal history. A temporary outage changes operational status while the hardware's connector rating stays fixed.
 
-The [read-only pilot](../tools/network/inventory.py) implements discovery, static test credentials, complete Locations, pagination and incremental pulls. [Roaming projections](../tools/network/roaming.py) expose Tariffs, Sessions and CDRs. Dynamic credential exchange, push updates, asynchronous commands and partner interoperability remain separate gates.
+The [read-only pilot](../tools/network/inventory.py) implements discovery, static test credentials, complete Locations, pagination and incremental pulls. [Roaming projections](../tools/network/roaming.py) expose Tariffs, Sessions and CDRs. The [connected Company CPO](PROTOCOL_INTEGRATION.md#connect-an-emsp) handles credential exchange, token authorization, pushes, asynchronous commands, charging preferences and schedules. Its [independent eMSP tests](../tools/network/interop/README.md#emsp-regressions) exercise an installed package over HTTPS.
 
 ### Import a partner network
 

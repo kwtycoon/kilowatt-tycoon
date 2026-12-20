@@ -14,8 +14,8 @@ The game’s [catalog](../../src/ui/sidebar/mod.rs) has six charger models and 1
 | Back from a rental offer | View | Local | Gap | NET-008 | Dismiss the quote without committing it. Preserve the existing company. | Sites.Back |
 | Confirm rent | Sites | Write | Gap | NET-008 | Require a valid unowned listing, allowed time and available funds. Charge once, initialize the lot and hero, and refresh available sites for every tab. | Sites.Confirm, [Ui.RentSiteButton](../../src/ui/sidebar/rent_panel.rs), [Fn.handle_rent_button](../../src/ui/sidebar/rent_panel.rs) |
 | Sell a whole site | Internal | Internal | Internal | Required | A handler and tests exist. No ordinary spawn of this button was found. Selling equipment is a separate live tool. | [Ui.SellSiteButton](../../src/ui/site_tabs.rs), [Fn.handle_sell_site_clicks](../../src/ui/site_tabs.rs) |
-| QuickCharge Express | Sites | Read | Partial | Required | Express and Edison use this map. The Explore card expands to eight cabinets. The two-cabinet test fixture has different state and framing. | Map.GasStation |
-| First Street Station | Sites | Read | Partial | Required | First Street and Eight Bay use this map. Explore also supports generated Canal Street. Preserve the saved lot geometry and installed equipment. | Map.ParkingLot |
+| QuickCharge Express | Sites | Read | Routed | Required | Read Express or Edison from the station’s installed lot. Preserve layout, edits and physical serials on rejoin. Explore starts with its own expanded eight-cabinet variant. | Map.GasStation |
+| First Street Station | Sites | Read | Routed | Required | First Street and Eight Bay share the map. Use the saved or host-provided lot, including edits, transformer and cabinet placements. Explore also offers Canal Street. | Map.ParkingLot |
 | Central Fleet Plaza | Sites | Read | Gap | NET-008 | Depot layout, fleet demand, bus access and obligations are outside the current four network fixtures. | Map.FleetDepot |
 | Scooter Alley | Sites | Read | Gap | NET-008 | Retain the scooter layout, compatible charging, vehicle scale and traffic. | Map.ScooterHub |
 | Breakwater Marina | Sites | Read | Gap | NET-008 | Retain dock positions, water access, boats and moorings. | Map.Marina |
@@ -27,7 +27,7 @@ The game’s [catalog](../../src/ui/sidebar/mod.rs) has six charger models and 1
 
 | Control | Object | Access | Today | Release | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| Build or follow a setup hint | View | Local | Partial | Required | Open the appropriate catalog and placement guidance. Connected stations open in operation and skip the initial guided setup. | Drawer.Build, Deck.Guide |
+| Build or follow a setup hint | View | Local | View | Required | Open Build and preview placement locally. A hosted company is already in operation. Its players skip the initial solo setup lesson. | Drawer.Build, Deck.Guide |
 | Compare charger models | Lot | Local | View | Required | Choose a model to inspect size, compatibility, rating, price, kit and valid locations. A tap on a model is a draft. | Tab.BuildChargers, [Ui.BuildToolButton](../../src/ui/sidebar/build_panels.rs), [Fn.handle_build_tool_buttons](../../src/ui/sidebar/build_panels.rs) |
 | Preview placement and resale | Lot | Local | View | Required | Highlight valid anchors and the item under the pointer. Clear stale highlights when site, installation, selected kit or modal changes. | [Ui.PlacementGuide](../../src/ui/sidebar/build_panels/placement.rs), [Fn.update_placement_cursor](../../src/systems/build_input.rs), [Fn.update_sell_cursor](../../src/systems/build_input.rs) |
 | Cancel or select | Lot | Local | View | Required | Escape clears the current tool before closing a drawer. Number keys choose tools. Selection and drag progress stay local. | Tool.Select, [Fn.build_keyboard_shortcuts](../../src/systems/build_input.rs), [Fn.build_key](../../v2/live/drawer.rs) |
@@ -65,7 +65,7 @@ The game’s [catalog](../../src/ui/sidebar/mod.rs) has six charger models and 1
 | Restaurant | Lot | Write | Routed | Required | $150,000 plus $35/hour. Reduce each waiting driver’s patience loss by 50%. Apply only while installed. | Tool.AmenityRestaurant |
 | Security and radio catalog | View | Local | View | Required | Keep the RF booster available. Connected catalogs omit the site security system and the digital security upgrade group. | Tab.BuildSecurity |
 | Site security system | Lot | Write | Guarded | NET-010 | $80,000 in solo. Omit the connected offer and reject direct build commands before placement or debit. | Tool.SecuritySystem |
-| RF booster | Lot | Write | Routed | Required | $25,000. Recompute coverage after installation or sale. Check the actual weakest receiver against the preview. The fault system uses each cabinet’s signal quality. | Tool.RfBooster |
+| RF booster | Lot | Write | Routed | Required | $25,000. Recompute coverage after installation or sale. Check the actual weakest receiver against the preview. An [offline cabinet](../RF.md) keeps charging but can’t report faults or be rebooted. | Tool.RfBooster |
 
 ## Upgrades
 

@@ -5,9 +5,10 @@ use kwt_engine::{
     driver::{Driver, DriverState},
     faults::{
         ChargerOperations, FaultConditions, FaultDepartures, Inspection, Monitoring, StationFaults,
+        stochastic_fault_probabilities,
     },
-    grid::SiteGrid,
-    rf::RfEnvironment,
+    grid::{ChargerPadType, SiteGrid},
+    rf::LinkState,
     site::{BelongsToSite, SiteId},
 };
 
@@ -173,17 +174,48 @@ fn staff_detects_once_and_legacy_reconciliation_stays_silent() {
 }
 
 #[test]
+fn offline_chargers_wait_for_staff_or_for_the_link_to_return() {
+    let contract = Monitoring {
+        delay_secs: Some(10.),
+        remote_recovery: Some(1.5),
+        ..default()
+    };
+    let staffed = Monitoring {
+        staff: true,
+        ..contract
+    };
+    let id = Entity::PLACEHOLDER;
+    let mut c = active();
+    c.inject_fault(FaultType::FirmwareFault, 0.);
+    c.link = LinkState::Offline;
+    for check in [Inspection::Tick, Inspection::Upgrade] {
+        assert!(c.inspect_fault(id, 3600., contract, check).is_none());
+        assert!(c.current_fault.is_some() && !c.fault_is_detected);
+    }
+    // Staff see the dead screen. They cannot repair the software.
+    let event = c.inspect_fault(id, 3601., staffed, Inspection::Tick);
+    assert!(!event.unwrap().auto_remediated);
+    assert!(c.current_fault.is_some());
+    // The repair goes through as soon as the charger is back.
+    for link in [LinkState::Weak, LinkState::Online] {
+        c.inject_fault(FaultType::FirmwareFault, 4000.);
+        c.link = link;
+        let event = c.inspect_fault(id, 4010., contract, Inspection::Tick);
+        assert!(event.unwrap().auto_remediated);
+        assert!(c.current_fault.is_none());
+    }
+}
+
+#[test]
 fn maintenance_continues_during_service_and_wear_uses_separate_link_and_hardware_rolls() {
     let mut c = active();
     c.operating_hours = 10.;
     c.reliability = 0.5;
     c.connectors.service = true;
     let grid = SiteGrid::default();
-    let radio = RfEnvironment::default();
     let conditions = FaultConditions {
         maintenance_investment: 30.,
         grid: &grid,
-        radio: &radio,
     };
     let mut rng = Rolls(vec![0].into_iter());
     assert_eq!(
@@ -208,12 +240,27 @@ fn maintenance_continues_during_service_and_wear_uses_separate_link_and_hardware
 }
 
 #[test]
+fn a_worn_out_dc_lead_drops_the_car_at_odds_a_new_one_survives() {
+    let fault = |wear| {
+        let mut c = Charger::<()>::from_pad((1, 1), ChargerPadType::DCFC150, 1);
+        c.connectors.heads[0].latch = wear;
+        // Half the full odds. A new lead has a third of them.
+        let (full, _) = stochastic_fault_probabilities(c.fault_probability(1.), 1., 1., 1., 1.);
+        let roll = (full / 2. * 2_f32.powi(32)) as u32;
+        let mut rng = Rolls(vec![roll, u32::MAX].into_iter());
+        c.advance_wear(1., 3600., None, Some(&mut rng))
+    };
+    assert_eq!(fault(0.), None);
+    assert_eq!(fault(1.), Some(FaultType::CommunicationError));
+}
+
+#[test]
 fn physical_jam_holds_the_lead_and_worn_head_fails_on_release() {
     let mut c = active();
     c.connector_jam_chance = 1.;
     c.connectors.engaged = Some(0);
     let mut rng = Rolls(vec![0, 0].into_iter());
-    assert!(c.check_connector_jam(10., 1., &mut rng));
+    assert!(c.check_connector_jam(10., &mut rng));
     c.release_connector(11.);
     assert_eq!(c.connectors.engaged, Some(0));
     assert_eq!(c.current_fault, Some(FaultType::StuckConnector));
@@ -221,7 +268,7 @@ fn physical_jam_holds_the_lead_and_worn_head_fails_on_release() {
     let mut instant = active();
     instant.connector_jam_chance = 1.;
     instant.connectors.instant = true;
-    assert!(instant.check_connector_jam(20., 1., &mut rng));
+    assert!(instant.check_connector_jam(20., &mut rng));
     assert_eq!(instant.current_fault, Some(FaultType::CableDamage));
     assert!(!instant.connectors.jammed);
     let mut worn = active();
@@ -253,6 +300,15 @@ fn remote_actions_respect_locks_cooldowns_and_physical_faults() {
     assert_eq!(c.remote_action(SoftReboot, 0.), CoolingDown);
     c.inject_fault(FaultType::PaymentError, 15.);
     let before = c.reliability;
+    // A command that never arrives starts no cooldown.
+    c.link = LinkState::Offline;
+    assert_eq!(c.remote_action(HardReboot, 1.), Offline);
+    assert!(!c.is_on_cooldown(HardReboot));
+    // Nobody needs the network to switch a repaired cabinet back on.
+    c.is_disabled = true;
+    assert_eq!(c.remote_action(Enable, 0.), Enabled);
+    assert!(!c.is_disabled);
+    c.link = LinkState::Weak;
     assert_eq!(c.remote_action(HardReboot, 1.), Cleared);
     c.finish_reboot(20., 1.5);
     assert!(c.reliability > before);

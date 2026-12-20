@@ -35,8 +35,10 @@ type Adapter = OcppStation | OcpiCpo
 /** Owns the company and all its adapters. Free the group once when finished. */
 export class ProtocolGroup {
   constructor(company: GameCompany, stations: readonly OcppStation[], cpo: OcpiCpo)
-  /** Attach to every currently installed cabinet. Ownership transfers only on success. */
-  static attach(company: GameCompany, options: { ocpp: OcppVersion, ocpi?: OcpiConfig }): ProtocolGroup
+  /** Omit ocpp for roaming only. With both protocols, select the admission authority. */
+  static attach(company: GameCompany, options:
+    | { ocpp: OcppVersion, ocpi?: OcpiConfig, admission?: 'ocpp' | 'ocpi' }
+    | { ocpp?: never, ocpi: OcpiConfig, admission?: 'ocpi' }): ProtocolGroup
   static restore(saved: string): { group: ProtocolGroup, privateState?: unknown }
   readonly company: GameCompany
   readonly stations: readonly OcppStation[]

@@ -666,8 +666,8 @@ fn trapped_vehicle_needs_a_local_helper_and_keeps_its_actual_connector() {
             unit.requested_power_kw = 150.;
             unit.current_power_kw = 138.;
             unit.allocated_power_kw = 138.;
-            assert!(!super::check_connector_jam(&mut unit, 10., true, 1.));
-            assert!(super::check_connector_jam(&mut unit, 10., false, 1.));
+            assert!(!super::check_connector_jam(&mut unit, 10., true));
+            assert!(super::check_connector_jam(&mut unit, 10., false));
             assert_eq!(unit.current_fault, Some(FaultType::StuckConnector));
             assert_eq!(HeroAssignment::repair_cost(&unit), Some(0.));
             assert!(unit.fault_discovered && unit.fault_is_detected && unit.connectors.jammed);

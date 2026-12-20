@@ -1,12 +1,15 @@
 use kwt_ocpi::{
     CommandSource, Cpo, Method, Query, Request, evse_uid,
-    types::{SessionStatus, Token, TokenType},
+    types::{SessionStatus, TokenIdentity, TokenType},
 };
 use kwt_server::{Command, Config, HZ, Input, Layout, Network};
 use serde_json::{Value, json};
 
 const EPOCH: &str = "2026-01-01T00:00:00Z";
 const CALLBACK: &str = "https://partner.invalid/result";
+#[path = "integration/emsp.rs"]
+mod emsp;
+
 fn token() -> Value {
     json!({"country_code":"US","party_id":"ABC","uid":"TAG","type":"RFID","contract_id":"US-ABC-01",
         "issuer":"Example","valid":true,"whitelist":"ALLOWED","last_updated":EPOCH})
@@ -340,6 +343,8 @@ fn commands_settle_once_after_an_in_flight_restart() {
     let id = t.c.sessions().next().unwrap().id.clone();
     let preferences = Request {
         method: Method::Put,
+        request_id: "green".into(),
+        body: json!({"profile_type":"GREEN"}),
         ..Request::get(&format!("sessions/{id}/charging_preferences"))
     };
     assert_eq!(
@@ -393,16 +398,17 @@ fn tokens_update_reserve_and_real_time_authorization() {
     req.body["last_updated"] = json!(EPOCH);
     assert_eq!(t.c.handle_request(&req).body.status_code, 1000);
     assert_eq!(t.data(path)["valid"], false);
-    let tag: Token = serde_json::from_value(token()).unwrap();
-    t.c.bind_token(&tag, "customer").unwrap();
+    let tag: TokenIdentity = serde_json::from_value(token()).unwrap();
     let reserve = json!({"token":token(),"location_id":"LOC-site-1","reservation_id":"one","expiry_date":"2026-01-01T01:00:00Z","response_url":CALLBACK});
     assert_eq!(
         t.command("reserve", "RESERVE_NOW", reserve.clone()),
         "REJECTED"
     );
-    req.body["valid"] = json!(true);
-    t.c.handle_request(&req);
+    // The peer authorizes its command. A local reader's older cache cannot
+    // overrule that decision, but the simulation still needs a visit binding.
+    t.c.bind_token(&tag, "customer").unwrap();
     assert_eq!(t.command("retry", "RESERVE_NOW", reserve), "ACCEPTED");
+    assert_eq!(t.data(path)["valid"], false);
     t.sync();
     t.restore();
     assert_eq!(

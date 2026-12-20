@@ -11,6 +11,7 @@ mod notices;
 mod placement;
 pub(crate) use feedback::action_label;
 pub use kwt_company::player::{Batch, Control, ControlRequest, Intent, Submission};
+pub(crate) use notices::StationLink;
 mod projection;
 pub use projection::{Cabinet, Displayed, NetworkVehicle};
 #[cfg(test)]
@@ -260,13 +261,9 @@ impl Session {
             }
         }
         self.validate(&frame)?;
-        if let Some(batch) = frame.transitions.take() {
-            // Do not retain a copy of every meter interval in each view.
-            for e in batch.events {
-                self.feedback.observe(e.sequence, &e.event);
-            }
-        }
         self.feedback.frame(&frame);
+        // Do not retain a copy of every meter interval in each view.
+        frame.transitions = None;
         self.previous = self.latest.replace(frame);
         self.fraction = 1.;
         self.dirty = true;

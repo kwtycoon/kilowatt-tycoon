@@ -266,10 +266,10 @@ fn spawn_kpi_expanded_view(parent: &mut ChildSpawnerCommands, report: &DayEndRep
             if report.pending_cable_thefts > 0 {
                 spawn_indented_row(
                     section,
-                    "  Cable Theft (pending)",
+                    "  Stolen cables (pending)",
                     &format!(
-                        "-${:.0} ({}x $2k)",
-                        report.pending_cable_cost, report.pending_cable_thefts
+                        "{} (${:.0} in parts)",
+                        report.pending_cable_thefts, report.pending_cable_cost
                     ),
                     Color::srgb(1.0, 0.4, 0.1),
                 );

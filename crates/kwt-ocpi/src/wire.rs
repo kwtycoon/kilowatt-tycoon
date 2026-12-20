@@ -1,6 +1,45 @@
 //! OCPI 2.3.0 module envelopes. Here paths are logical paths relative
 //! to the advertised base. The caller supplies authenticated context.
 use super::*;
+use percent_encoding::percent_decode_str;
+
+/// OCPI DateTime is UTC. A missing designator also means UTC.
+pub(super) fn timestamp(s: &str) -> Option<DateTime<Utc>> {
+    let local = s.strip_suffix('Z').unwrap_or(s);
+    if s.len() > 25 || local.len() < 19 || local.as_bytes().get(10) != Some(&b'T') {
+        return None;
+    }
+    chrono::NaiveDateTime::parse_from_str(local, "%Y-%m-%dT%H:%M:%S%.f")
+        .ok()
+        .map(|d| d.and_utc())
+}
+
+fn optional_time<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<DateTime<Utc>>, D::Error> {
+    Option::<String>::deserialize(d)?
+        .map(|s| {
+            timestamp(&s).ok_or_else(|| serde::de::Error::custom("invalid OCPI UTC timestamp"))
+        })
+        .transpose()
+}
+
+pub(super) fn ci_string(value: &str, maximum: usize) -> bool {
+    !value.trim().is_empty()
+        && value.len() <= maximum
+        && value.bytes().all(|b| (b' '..=b'~').contains(&b))
+}
+
+pub(super) fn reference(body: &Value) -> Result<Option<String>, ()> {
+    body.get("authorization_reference")
+        .map(|v| {
+            v.as_str()
+                .filter(|s| ci_string(s, 36))
+                .map(str::to_owned)
+                .ok_or(())
+        })
+        .transpose()
+}
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "OcpiMethod"))]
@@ -22,7 +61,9 @@ pub enum Method {
 pub struct Query {
     pub offset: usize,
     pub limit: Option<usize>,
+    #[serde(deserialize_with = "optional_time")]
     pub date_from: Option<DateTime<Utc>>,
+    #[serde(deserialize_with = "optional_time")]
     pub date_to: Option<DateTime<Utc>>,
     #[serde(rename = "type")]
     pub token_type: Option<TokenType>,
@@ -220,6 +261,14 @@ impl Cpo {
     pub(super) fn missing(&self) -> Response {
         self.response(404, status::CLIENT_ERROR, "Object not found", Value::Null)
     }
+    pub(super) fn forbidden(&self) -> Response {
+        self.response(
+            403,
+            status::CLIENT_ERROR,
+            "Wrong roaming party",
+            Value::Null,
+        )
+    }
     pub(super) fn unsupported(&self) -> Response {
         self.response(
             405,
@@ -253,13 +302,31 @@ impl Cpo {
             Patch => return self.unsupported(),
             Post | Put => {
                 let b = &request.body;
+                let Some(roles) = b["roles"].as_array().filter(|v| valid_roles(v)) else {
+                    return self.invalid();
+                };
                 if !b["token"].as_str().is_some_and(valid_credential)
                     || !b["url"].as_str().is_some_and(valid_url)
-                    || !b["roles"]
-                        .as_array()
-                        .is_some_and(|roles| !roles.is_empty() && roles.iter().all(valid_role))
+                    || b.get("hub_party_id").is_some_and(|v| {
+                        !v.as_str().is_some_and(|id| {
+                            id.is_ascii()
+                                && id.len() == 5
+                                && tokens::valid_owner(&id[..2], &id[2..])
+                        })
+                    })
                 {
                     return self.invalid();
+                }
+                if self.config.emsp.is_some()
+                    && !roles.iter().any(|r| {
+                        r["role"] == "EMSP"
+                            && self.config.permits(
+                                r["country_code"].as_str().unwrap(),
+                                r["party_id"].as_str().unwrap(),
+                            )
+                    })
+                {
+                    return self.forbidden();
                 }
             }
             Get => {}
@@ -298,20 +365,33 @@ impl Cpo {
                 "Use host-mediated credential exchange",
                 Value::Null,
             ),
-            [module::TOKENS, country, party, uid] => self.token_request(req, country, party, uid),
+            [module::TOKENS, country, party, uid] => {
+                // Decode once, after separating path segments. A UID may include '?' or '/'.
+                if uid.match_indices('%').any(|(i, _)| {
+                    !uid.as_bytes()
+                        .get(i + 1..i + 3)
+                        .is_some_and(|hex| hex.iter().all(u8::is_ascii_hexdigit))
+                }) {
+                    return self.invalid();
+                }
+                let Ok(uid) = percent_decode_str(uid).decode_utf8() else {
+                    return self.invalid();
+                };
+                self.token_request(req, country, party, &uid)
+            }
             [module::COMMANDS, action] if req.method == Method::Post => {
                 self.once(req, |state| state.command(req, action))
             }
-            [module::CHARGING_PROFILES, session] => {
+            [module::CHARGING_PROFILES, session]
+                if matches!(req.method, Method::Put | Method::Get | Method::Delete) =>
+            {
                 self.once(req, |state| state.profile_request(req, session))
             }
+            [module::CHARGING_PROFILES, _] => self.unsupported(),
             [module::SESSIONS, session, "charging_preferences"] if req.method == Method::Put => {
-                if !self.sessions.contains_key(&session.to_ascii_uppercase()) {
-                    self.missing()
-                } else {
-                    self.ok(json!("PROFILE_TYPE_NOT_SUPPORTED"))
-                }
+                self.once(req, |state| state.preferences_request(session, req))
             }
+            [module::SESSIONS, _, "charging_preferences"] => self.unsupported(),
             [
                 module::LOCATIONS | module::SESSIONS | module::TARIFFS | module::CDRS,
                 ..,
@@ -321,8 +401,8 @@ impl Cpo {
             }
             [module::LOCATIONS, location, rest @ ..] => self.get_location(location, rest),
             [module::TARIFFS, id] => self.get(self.tariffs.get(&id.to_ascii_uppercase())),
-            [module::SESSIONS, id] => self.get(self.session(id)),
-            [module::CDRS, id] => self.get(self.cdr(id)),
+            [module::SESSIONS, id] => self.get(self.peer_record(id).map(|r| &r.value)),
+            [module::CDRS, id] => self.get(self.peer_record(id).and_then(|_| self.cdr(id))),
             [module::COMMANDS, ..] => self.unsupported(),
             _ => self.missing(),
         }
@@ -395,12 +475,16 @@ impl Cpo {
                 }
             }
             module::SESSIONS => {
-                for s in self.sessions.values() {
+                for s in self.sessions.values().filter(|s| self.config.visible(s)) {
                     add(&s.value.last_updated, &|| json!(s.value));
                 }
             }
             module::CDRS => {
-                for v in self.cdrs.values() {
+                for v in self
+                    .cdrs
+                    .values()
+                    .filter(|v| self.peer_record(&v.id).is_some())
+                {
                     add(&v.last_updated, &|| json!(v));
                 }
             }
@@ -453,8 +537,16 @@ impl Cpo {
             };
         }
         let response = apply(self);
-        if self.recent.len() >= 512 {
-            self.recent.pop_front();
+        // A flood of unrelated calls cannot evict an outstanding request.
+        while self.recent.len() >= 512 {
+            let Some(index) = self
+                .recent
+                .iter()
+                .position(|c| !self.processing(&c.req.request_id))
+            else {
+                break;
+            };
+            self.recent.remove(index);
         }
         self.recent.push_back(Cached {
             req: req.clone(),
@@ -488,7 +580,10 @@ impl Cpo {
         id
     }
     pub(super) fn push(&mut self, method: Method, module: &str, suffix: &str, body: Value) {
-        if !self.config.push {
+        if !self.config.push
+            || matches!(module, module::SESSIONS | module::CDRS)
+                && self.peer_record(suffix).is_none()
+        {
             return;
         }
         let path = if method == Method::Post {
@@ -533,31 +628,64 @@ impl Cpo {
             .get(&id)
             .filter(|d| d.issued)
             .ok_or("unknown delivery")?;
-        if response["status_code"].as_u64() != Some(u64::from(status::SUCCESS)) {
-            return Err("peer did not acknowledge delivery".into());
+        let code = response["status_code"]
+            .as_u64()
+            .and_then(|v| u16::try_from(v).ok());
+        match (code, d.authorization.clone()) {
+            (Some(status::SUCCESS), Some(auth)) => {
+                self.authorization_result(auth, &response["data"])?
+            }
+            (Some(code @ (status::UNKNOWN_TOKEN | status::UNKNOWN_LOCATION)), Some(auth)) => {
+                self.authorization_denied(auth, code)?;
+            }
+            (Some(status::SUCCESS), None) => {}
+            _ => return Err("peer did not acknowledge delivery".into()),
         }
-        if let Some(auth) = d.authorization.clone() {
-            self.authorization_result(auth, &response["data"])?;
-        }
+        self.outbox.remove(&id);
+        Ok(())
+    }
+
+    /// The host has exhausted its real-time delivery attempts. Only an
+    /// explicitly cached, valid token with offline permission can admit a visit.
+    pub fn authorization_offline(&mut self, id: u64) -> Result<(), String> {
+        let auth = self
+            .outbox
+            .get(&id)
+            .filter(|d| d.issued)
+            .and_then(|d| d.authorization.clone())
+            .ok_or("unknown authorization")?;
+        self.offline_result(auth)?;
         self.outbox.remove(&id);
         Ok(())
     }
 }
 
-fn valid_role(role: &Value) -> bool {
-    role["role"].as_str().is_some_and(|s| !s.is_empty())
-        && role["country_code"]
-            .as_str()
-            .is_some_and(|s| s.len() == 2 && s.bytes().all(|b| b.is_ascii_alphabetic()))
-        && role["party_id"]
-            .as_str()
-            .is_some_and(|s| s.len() == 3 && s.bytes().all(|b| b.is_ascii_alphanumeric()))
-        && role["business_details"]["name"]
-            .as_str()
-            .is_some_and(|s| !s.is_empty() && s.len() <= 100)
+fn valid_roles(roles: &[Value]) -> bool {
+    let mut seen = BTreeSet::new();
+    !roles.is_empty()
+        && roles.iter().all(|value| {
+            let (Some(role), Some(country), Some(party), Some(name)) = (
+                value["role"].as_str(),
+                value["country_code"].as_str(),
+                value["party_id"].as_str(),
+                value["business_details"]["name"].as_str(),
+            ) else {
+                return false;
+            };
+            matches!(role, "CPO" | "EMSP" | "NAP" | "NSP" | "OTHER" | "SCSP")
+                && tokens::valid_owner(country, party)
+                && !name.trim().is_empty()
+                && name.chars().count() <= 100
+                && !name.chars().any(char::is_control)
+                && seen.insert((
+                    role,
+                    country.to_ascii_uppercase(),
+                    party.to_ascii_uppercase(),
+                ))
+        })
 }
 fn valid_credential(value: &str) -> bool {
-    !value.is_empty() && value.len() <= 64 && !value.chars().any(char::is_control)
+    (1..=64).contains(&value.len()) && value.bytes().all(|b| b.is_ascii_graphic())
 }
 pub(super) fn valid_url(s: &str) -> bool {
     s.strip_prefix("https://").is_some_and(|tail| {

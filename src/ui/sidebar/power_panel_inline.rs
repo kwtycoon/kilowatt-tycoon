@@ -14,16 +14,14 @@ pub struct PowerPanel;
 // ============ Label Components ============
 
 #[derive(Component)]
-pub struct PowerGridDrawLabel;
-
-#[derive(Component)]
-pub struct PowerPeakDemandLabel;
+pub enum PowerReading {
+    GridDraw,
+    PeakDemand,
+    NetBill,
+}
 
 #[derive(Component)]
 pub struct PowerTransformerLabel;
-
-#[derive(Component)]
-pub struct PowerTariffLabel;
 
 #[derive(Component)]
 pub struct PowerSiteCapacityLabel;
@@ -105,8 +103,8 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                 ));
             });
 
-        spawn_labeled_row(panel, "Grid draw", "0 kVA", PowerGridDrawLabel);
-        spawn_labeled_row(panel, "Peak demand", "0 kW | $0", PowerPeakDemandLabel);
+        spawn_labeled_row(panel, "Grid draw", "0 kVA", PowerReading::GridDraw);
+        spawn_labeled_row(panel, "Peak demand", "0 kW | $0", PowerReading::PeakDemand);
 
         // Progress bar for current load vs peak threshold
         panel
@@ -144,6 +142,7 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                 // Label below bar
                 bar_container.spawn((
                     Text::default(),
+                    Name::new("Reading/Demand average"),
                     PowerThresholdReading,
                     TextFont {
                         font_size: FontSize::Px(10.0),
@@ -231,6 +230,7 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                         ..default()
                     },
                     TextColor(colors::TEXT_SECONDARY),
+                    Name::new("Reading/Solar output"),
                     PowerSolarLabel,
                 ));
             });
@@ -286,6 +286,7 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
                         ..default()
                     },
                     TextColor(colors::TEXT_SECONDARY),
+                    Name::new("Reading/Battery charge"),
                     PowerBatteryLabel,
                 ));
             });
@@ -304,7 +305,8 @@ pub fn spawn_power_panel(parent: &mut ChildSpawnerCommands, image_assets: &Image
 
         spawn_labeled_row(panel, "Off-peak", "$0.12/kWh", PowerOffPeakRateLabel);
         spawn_labeled_row(panel, "On-peak", "$0.28/kWh", PowerOnPeakRateLabel);
-        spawn_labeled_row(panel, "Demand", "$15/kW", PowerDemandChargeLabel);
+        spawn_labeled_row(panel, "Monthly demand", "$15/kW", PowerDemandChargeLabel);
+        spawn_labeled_row(panel, "Net utility today", "$0.00", PowerReading::NetBill);
     });
 }
 
@@ -340,11 +342,14 @@ pub fn update_power_threshold_bar(
         }));
     }
     for mut label in &mut labels {
+        let minutes = site.site_energy_config.demand_window_seconds / 60.;
         let caption = if peak > 0. {
             format!(
-                "15-minute average  {current:.0} kW  ·  {:.0}% of peak",
+                "{minutes:.0}-minute average  {current:.1} kW  ·  {:.0}% of peak",
                 fraction * 100.
             )
+        } else if current > 0. {
+            format!("{minutes:.0}-minute average  {current:.1} kW  ·  First interval")
         } else {
             "No demand recorded yet".to_owned()
         };
@@ -352,43 +357,45 @@ pub fn update_power_threshold_bar(
     }
 }
 
-/// Update basic power stats (grid draw, peak, transformer)
+/// Utility credits appear with the same sign and precision on both panels.
+pub fn meter_amount(value: f32) -> String {
+    let sign = if value <= -0.005 { "−" } else { "" };
+    format!("{sign}${:.2}", value.abs())
+}
+
+/// Update basic power stats (grid draw, peak, bill and transformer)
 #[allow(clippy::type_complexity)]
 pub fn update_power_panel_basic(
     multi_site: Res<crate::resources::MultiSiteManager>,
     transformers: Query<&crate::components::power::Transformer>,
-    mut grid_draw: Query<&mut Text, With<PowerGridDrawLabel>>,
-    mut peak_demand: Query<&mut Text, (With<PowerPeakDemandLabel>, Without<PowerGridDrawLabel>)>,
+    mut readings: Query<(&PowerReading, &mut Text)>,
     mut transformer_label: Query<
         (&mut Text, &mut TextColor),
-        (
-            With<PowerTransformerLabel>,
-            Without<PowerGridDrawLabel>,
-            Without<PowerPeakDemandLabel>,
-        ),
+        (With<PowerTransformerLabel>, Without<PowerReading>),
     >,
 ) {
-    // Get active site data
     let Some(site_state) = multi_site.active_site() else {
         return;
     };
-
-    // Grid draw (apparent power - kVA for infrastructure monitoring)
-    for mut text in &mut grid_draw {
-        **text = format!("{:.0} kVA", site_state.grid_import.current_kva);
-    }
-
-    // Peak demand with cost
-    for mut text in &mut peak_demand {
-        let meter = &site_state.utility_meter;
-        let peak_kw = meter.closing_demand_kw();
-        let cost = meter.closing_demand_charge();
-        let provisional = if peak_kw > meter.peak_demand_kw {
-            " est."
-        } else {
-            ""
+    let meter = &site_state.utility_meter;
+    for (key, mut text) in &mut readings {
+        let value = match key {
+            PowerReading::GridDraw => format!("{:.0} kVA", site_state.grid_import.current_kva),
+            PowerReading::PeakDemand => {
+                let peak = meter.closing_demand_kw();
+                let estimate = if peak > meter.peak_demand_kw {
+                    " est."
+                } else {
+                    ""
+                };
+                format!(
+                    "{peak:.1} kW{estimate}  ·  {}/day",
+                    meter_amount(meter.closing_demand_charge())
+                )
+            }
+            PowerReading::NetBill => meter_amount(meter.net_bill()),
         };
-        **text = format!("{peak_kw:.0} kW{provisional}  ·  ${cost:.2}/day");
+        text.set_if_neq(Text::new(value));
     }
 
     // Transformer temp - find hottest transformer at this site
@@ -451,13 +458,13 @@ pub fn update_power_panel_capacity(
         ),
     >,
 ) {
-    // Site capacity (effective limit from placed transformer and contracted capacity - in kVA)
-    let site_limit_kva = multi_site
-        .active_site()
-        .map(|s| s.effective_capacity_kva())
-        .unwrap_or(0.0);
+    // Use the same temporary grid reductions as the Energy panel.
+    let Some(site) = multi_site.active_site() else {
+        return;
+    };
+    let site_limit_kva = site.dispatch_limit_kva();
     for mut text in &mut site_capacity {
-        if site_limit_kva == 0.0 {
+        if site.grid.transformer_count() == 0 {
             **text = "No Transformer".to_string();
         } else {
             **text = format!("{site_limit_kva:.0} kVA");

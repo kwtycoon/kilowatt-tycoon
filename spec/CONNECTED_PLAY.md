@@ -198,7 +198,7 @@ A dispatch names the technician incident instead. A pending request creates one 
 
 When a customer cannot unplug, **Watch** follows that visit locally for either role. The controller can send the operator for free with **H** or call a technician. Both actions name the current charger and incident. The operator uses a repair order at zero cost. A late Stop cannot interrupt work. Recall explicitly stands the operator down. The host rejects another responder for the same jam and rechecks the ticket on arrival.
 
-Applied and rejected replies settle the request. A pending reply means the physical action still has to finish. For example, accepting a driver can precede both power delivery and the first meter sample. Either the reply or the new observation can arrive first. The HUD matches the exact visit, session or repair attempt and ignores discarded requests after a grant change. High-frequency hero movement uses the observed pose. A changed price, cash balance or charge reading always comes from a confirmed observation.
+Applied and rejected replies settle the request. A pending reply means the physical action still has to finish. For example, accepting a driver can precede both power delivery and the first meter sample. Either the reply or the new observation can arrive first. The HUD matches the exact visit, session or repair attempt. When a new visit or fault takes over the charger, the old request cannot confirm work on its replacement. The host sends the observation first. A rejection at that same tick can still explain the conflict to the requesting tab, for example `fault changed` after a reboot. The next observation expires that request. Handoff, resync and disconnection clear outstanding replies immediately. Confirmed events remain in shared history. A card follows the charger ID across a refit only while the original visit awaits admission or the same reported fault remains active. High-frequency hero movement uses the observed pose. A changed price, cash balance or charge reading always comes from a confirmed observation.
 
 The company keeps the latest 48 activity records, including changes between snapshots, in its checkpoint. Each snapshot contains only records for its visible sites plus company-wide milestones. A full join fills the regular notification history without replaying cards. Keep the activity sequence and the work calendar when forwarding frames. Each tab owns its unread flags, dismissed cards, navigation and tips. A power shortcut carries the original activity sequence. The company checks the originating lot, period, current event and unlocks before applying it.
 
@@ -244,12 +244,18 @@ npm --prefix v2 exec -- playwright install chromium firefox
 make web
 sh tools/network/test-package.sh
 python3 tools/network/check_game.py --browser chromium --smoke
-# Exercise two-tab recovery and the installed HTTP host
+# Run the installed HTTP host, connected game and HUD checks on one pair
+python3 tools/network/check_game.py --browser chromium --connected
+# Focus on recovery at the bridge and the breaker controls
 python3 tools/network/check_game.py --browser chromium --group network
 # Run the full suite with both the Wasm and native loopback hosts
 cargo build --locked -p kwt-company --example game_host
 python3 tools/network/check_game.py --native-host target/debug/examples/game_host
 ```
+
+The `--connected` run reuses the verified web build. Each connected case loads the offline-installed host and opens the [embedding page](../examples/connected/connect.js) over loopback. The fixture controls the simulation clock and can delay replies, replay stale requests or restore the company. Players act through the regular HUD. Omit `--browser` to run Chromium and Firefox on the same pair. The branch matrix stays at six jobs.
+
+Use the [evidence index](HUD_EVIDENCE.md) to find a focused check. For example, `--group entry` covers startup and local camera controls. `--group catalog` exercises the building options and `--group upgrades` checks purchases. `--group readings` covers the energy bill and connector bench. For repairs, quotes and stale replies use `--group service`, `--group repairs` or `--group feedback`. Run the complete suite for the release audit. The separate `network` group includes the direct bridge test used to force exact frame timing.
 
 The [installed power test](../v2/tests/installed-power-3d.mjs) hands over control during a paused charge. It opens the charger breaker, drops the HTTP reply and restores the host before retrying. Both players must see one interrupted sale. Cycling the station main must preserve the open charger breaker and leave the other site online. The test compares the journal and account balances with the host report.
 
@@ -261,7 +267,23 @@ The [pricing test](../v2/tests/pricing-3d.mjs) crosses 09:00 with a car charging
 
 The [two-tab harness](../v2/tests/company-page.mjs) loads the installed host in the test process to compare meters, fees and receipts against exact ticks. The example page runs its own clock. A controller can pause a single charging session in the inspector. A paused session retains its contact and its previous limits, including any zero limit. Resume clears only the pause. Stop closes the sale, even while paused. An observer can inspect the same visit and meter.
 
-Use `--browser firefox` to repeat one browser. On Linux without a display the runner starts Xvfb and uses Mesa. Install `xvfb`, `xauth` and `libgl1-mesa-dri` on Ubuntu. Use software rendering for functionality and measure frame budgets on hardware. The runner saves logs and HUD captures under `target/browser-tests/<browser>/` and retains traces and tab screenshots on failure. Use a fresh output directory for each evidence run.
+Use `--browser firefox` to repeat one browser. On Linux without a display the runner starts Xvfb and uses Mesa. Install `xvfb`, `xauth` and `libgl1-mesa-dri` on Ubuntu. Use software rendering for functionality and measure frame budgets on hardware. The runner saves logs and HUD captures under `target/browser-tests/<browser>/` and retains traces and tab screenshots on failure. Firefox under Xvfb skips continuous trace screenshots, which can exceed a gigabyte in one scenario. Use a fresh output directory for each evidence run.
+
+### Review the same station across roles
+
+Run `python3 tools/network/check_game.py --group hud-review` for both browsers. The [comparison](../v2/tests/hud-review-3d.mjs) uses the same [First Street fixture](../v2/tests/first-street.mjs) as the handoff test. It visits both sizes with mouse and touch, no drivers and no player purchases after setup. Open `browser-tests/<browser>/hud/review/index.html` under the build directory. Click any preview to see the original. The [main branch jobs](../.github/workflows/ci.yml) retain these reports even when they pass.
+
+The first capture records the build digests, input state and images for review. Keep the full `browser-tests` directory from an approved run separately. To compare against it, set `KWT_HUD_BASELINES` to that directory on the next run. A comparison requires the same browser engine, scale and screen list. It saves the expected and actual images and a highlighted pixel difference before failing on any change. The report locates the smallest rectangle containing all changed pixels from the upper left. The reference and current run each have a link to their build and capture details. Use matching browser, graphics and font environments. Inspect differences in the moving scene and HUD before approving new captures. The runner never updates a reference.
+
+To review two saved artifacts without running the game again, extract each browser’s `hud/review` directory with its PNGs and `captures.json`. Pass the reference first, then the newer run and a new directory for the report. From the repository root with the [web dependencies](../v2/package.json) installed, run
+
+```sh
+node v2/tools/compare-hud.mjs reference/hud/review current/hud/review comparison
+```
+
+Open `comparison/index.html`. The [offline comparison](../v2/tools/compare-hud.mjs) applies the same checks and exits with an error for changed pixels. It refuses to reuse an existing output directory and leaves the two input folders intact.
+
+### Extended trial
 
 The [extended trial](../v2/tests/soak-3d.mjs) runs only when explicitly selected. For one two-hour run on a release pair, use `python3 tools/network/check_game.py --browser chromium --soak`. Add `5` after `--soak` for a five-minute dry run. Every five minutes it switches between two stations, dispatches one technician, reconciles four sales and restores the host. The full run expects 96 receipts, 192 kWh, $88.32 gross including connector release fees and 24 invoices of $201.04.
 

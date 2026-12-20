@@ -286,7 +286,7 @@ pub(in crate::ui) fn handle_toast_clicks(
             Intent::Do(NoticeAction::MuteTips) => tips.dismissed_all = true,
             Intent::Do(NoticeAction::Inspect(_)) => {} // Same checked FaultRow input as Operations.
             #[cfg(feature = "v2")]
-            Intent::Do(NoticeAction::Admission(..)) => {} // Checked against the live plug below.
+            Intent::Do(NoticeAction::Station(_)) => {} // Resolved with the current projection.
             Intent::Do(action) if card.day == clock.day && msg.site == sites.viewed_site_id => {
                 #[cfg(feature = "v2")]
                 if station.shared() {
@@ -391,6 +391,8 @@ mod tests {
                 .map(|request| request.0)
                 .collect::<Vec<_>>()
         };
+        assert!(click(&mut app, id, today, NoticeAction::MuteTips).is_empty());
+        assert!(app.world().resource::<GameplayTipsState>().dismissed_all);
         let limit = NoticeAction::Limit(0.5);
         let sell = NoticeAction::Sell(event);
         assert_eq!(click(&mut app, id, today, limit), [id]);
@@ -427,6 +429,73 @@ mod tests {
             site.service_strategy.solar_export_policy,
             SolarExportPolicy::MaxExport
         );
+    }
+
+    #[test]
+    fn hidden_and_hovered_cards_keep_their_remaining_display_time() {
+        let mut app = App::new();
+        app.init_resource::<Time<Real>>()
+            .init_resource::<GameClock>()
+            .init_resource::<MultiSiteManager>()
+            .init_resource::<UiScale>()
+            .insert_resource(State::new(AppState::Playing))
+            .add_systems(Update, present_notices);
+        app.world_mut().spawn(Window::default());
+        let history = app.world_mut().spawn(NoticeHistory::default()).id();
+        let day = app.world().resource::<GameClock>().day;
+        let card = app
+            .world_mut()
+            .spawn((
+                ToastNotification::new(NoticeKind::Tip, "Maintenance", ""),
+                Card {
+                    id: 1,
+                    day,
+                    elapsed: 9.8,
+                    duration: 10.,
+                    rail: Entity::PLACEHOLDER,
+                },
+                Node::default(),
+                RelativeCursorPosition::default(),
+            ))
+            .id();
+        let step = |app: &mut App| {
+            app.world_mut()
+                .resource_mut::<Time<Real>>()
+                .advance_by(std::time::Duration::from_secs(1));
+            app.update();
+        };
+        app.world_mut()
+            .get_mut::<NoticeHistory>(history)
+            .unwrap()
+            .hide_cards = true;
+        step(&mut app);
+        assert_eq!(
+            app.world().get::<Node>(card).unwrap().display,
+            Display::None
+        );
+        app.world_mut()
+            .get_mut::<NoticeHistory>(history)
+            .unwrap()
+            .hide_cards = false;
+        step(&mut app);
+        assert_eq!(
+            app.world().get::<Node>(card).unwrap().display,
+            Display::Flex
+        );
+        app.world_mut()
+            .get_mut::<RelativeCursorPosition>(card)
+            .unwrap()
+            .cursor_over = true;
+        step(&mut app);
+        assert_eq!(app.world().get::<Card>(card).unwrap().elapsed, 9.8);
+        app.world_mut()
+            .get_mut::<RelativeCursorPosition>(card)
+            .unwrap()
+            .cursor_over = false;
+        step(&mut app);
+        assert!(app.world().get::<Card>(card).unwrap().elapsed > 9.8);
+        step(&mut app);
+        assert!(app.world().get_entity(card).is_err());
     }
 
     #[test]

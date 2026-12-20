@@ -3,6 +3,7 @@
 use crate::{
     charger::{Charger, FaultType},
     lifecycle::ChargerFaultEvent,
+    rf::LinkState,
 };
 use bevy::prelude::*;
 use rand::Rng;
@@ -93,13 +94,9 @@ impl<O> Charger<O> {
         }
     }
 
-    pub fn check_connector_jam(
-        &mut self,
-        now: f32,
-        rf_multiplier: f32,
-        rng: &mut (impl Rng + ?Sized),
-    ) -> bool {
-        let chance = self.effective_jam_chance() * rf_multiplier;
+    /// A latch sticks from heat and wear. The site's radio has no say in it.
+    pub fn check_connector_jam(&mut self, now: f32, rng: &mut (impl Rng + ?Sized)) -> bool {
+        let chance = self.effective_jam_chance();
         if chance > 0. && rng.random::<f32>() < chance {
             if self.connectors.engaged.is_some() && !self.connectors.instant {
                 self.connectors.jammed = true;
@@ -123,6 +120,15 @@ impl<O> Charger<O> {
         inspection: Inspection,
     ) -> Option<ChargerFaultEvent> {
         let fault_type = self.current_fault?;
+        // An offline charger cannot call for help or take a remote repair.
+        // Only people on the lot can still notice the fault.
+        let policy = match self.link {
+            LinkState::Offline => Monitoring {
+                staff: policy.staff,
+                ..default()
+            },
+            _ => policy,
+        };
         let elapsed = self.fault_occurred_at.map(|at| now - at);
         let due = match inspection {
             Inspection::Tick => elapsed.is_none_or(|seconds| {

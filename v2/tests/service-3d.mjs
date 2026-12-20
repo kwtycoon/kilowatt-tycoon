@@ -4,51 +4,54 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { installedCompany } from './installed-company.mjs'
 import { button, click, feedback, key, mesa, paint, shown, state, tap } from './game-page.mjs'
-import {
-  companyLoader, gameTabs, grant, inspectCabinet, observe, reply, request, send, take, withEvents,
-} from './company-page.mjs'
+import { observe } from './company-page.mjs'
+
+function serviceHost(t, networkId) {
+  return installedCompany(t, {
+    networkId, nowMs: Date.parse('2027-05-02T12:00:00Z'),
+    viewport: { width: 1600, height: 900 },
+    sites: [{ site: 1, layout: 'Express', seed: 42, supervised: false, random_faults: false,
+      utc_offset_seconds: 0, arrivals_until: 0 }],
+  })
+}
+
+async function handoff(a, b) {
+  await button(b, 'Network control')
+  await shown(a, 'Network control')
+  await button(a, 'Network control')
+  await shown(b, 'Release control')
+}
 
 test('a trapped driver can be watched and helped across handoff and recovery', {
   timeout: mesa ? 900_000 : 360_000,
 }, async t => {
-  const fresh = companyLoader(t)
-  const network = 'jam'
-  let host = (await fresh()).live(network, Date.parse('2027-05-02T12:00:00Z'), JSON.stringify([{
-    site: 1, layout: 'Express', seed: 42, supervised: false, random_faults: false,
-    utc_offset_seconds: 0, arrivals_until: 0,
-  }]))
-  t.after(() => host.free())
+  const app = await serviceHost(t, 'jam')
   const outlet = 1
-  const charger = JSON.parse(host.equipment())[outlet].id
-  host.configure_scenario(JSON.stringify({
+  const charger = app.sdk.readEquipment(app.company)[outlet].id
+  app.sdk.configureScenario(app.company, {
     arrivals: [{
       location: 1, tick: 1, visit: 'trapped', energy_kwh: 0.25,
       patience: 'high', vehicle: 'sedan', inlet: 'Ccs1',
     }],
     faults: [{ tick: 720, charger, fault: 'stuck_connector' }],
     technician: { available_from: 1, available_until: 9000, travel_ticks: 150, repair_ticks: 600 },
-  }))
-  const step = () => JSON.parse(host.advance(30))
-  let frame = step()
-  while (frame.tick < 960) frame = step()
+  })
+  let frame = app.step(30)
+  while (frame.tick < 960) frame = app.step(30)
   const site = () => frame.sites[0]
   const incident = site().incidents[outlet]
   assert.equal(site().visits.trapped.stage, 'stuck')
   assert.equal(site().visits.trapped.outlet, outlet)
   const before = frame.cash_cents
   const postings = frame.postings
-  const { a, b, tabs, errors } = await gameTabs(t, frame)
+  const a = await app.join()
+  const b = await app.join()
+  const { tabs } = app
   const call = 'Call tech   $150/h'
   const help = 'Send Ant  ·  Free   [H]'
-  const execute = command => JSON.parse(host.execute(JSON.stringify(command)))
+  const execute = command => app.sdk.executeGame(app.company, command)
   async function publish(tick) {
-    let next = frame
-    while (next.tick < tick) next = step()
-    frame = withEvents(host, frame, next)
-    for (const p of tabs) {
-      await send(p, frame)
-      await observe(p, frame)
-    }
+    frame = await app.advance(tick - frame.tick)
   }
   for (const p of tabs) {
     await shown(p, 'Watch')
@@ -60,26 +63,36 @@ test('a trapped driver can be watched and helped across handoff and recovery', {
   await shown(b, 'Follow', false)
   await shown(a, 'Watch')
   await key(b, 'h')
-  assert.equal(await take(b), null, 'observation stays local')
+  assert.deepEqual(app.writes, [], 'observation stays local')
 
-  // Hold the former controller's request in transit until the technician
-  // is booked. Both controls must name the same physical repair ticket.
-  const release = (await request(a, help, 1)).intent.command
+  // Drop the first controller's help request before the host sees it.
+  // Keep polling to allow a real handoff. After booking we can challenge
+  // the station directly with the original competing repair.
+  let release
+  const hold = route => {
+    const { batch, ...poll } = route.request().postDataJSON()
+    const command = batch?.requests[0].intent.command
+    if (!command) return route.continue()
+    release = command
+    return route.continue({ postData: JSON.stringify(poll) })
+  }
+  await a.route('**/poll', hold)
+  await Promise.all([
+    a.waitForResponse(r => release && r.url() === app.origin + '/poll'),
+    button(a, help),
+  ])
+  await a.unroute('**/poll', hold)
   assert.deepEqual(release.charger_id, charger)
   assert.deepEqual(release.action, { kind: 'hero', order: { order: 'repair', outlet, incident, price: 0 } })
-  await grant(a, 2, 'B', false)
-  await grant(b, 2, 'B', true)
+  await handoff(a, b)
   await shown(a, call, false)
   await shown(a, help, false)
   await shown(b, call)
-  const { id, intent: { command } } = await request(b, call, 2)
+  const { command } = await app.command(b, call, 'pending')
   assert.deepEqual(command.charger_id, charger)
   assert.deepEqual(command.action, { kind: 'dispatch', outlet, incident })
-  const pending = execute(command)
-  assert.equal(pending.status, 'pending')
   assert.equal(execute(release).reason, 'technician already assigned')
   assert.equal(execute(command).reason, 'incident already assigned')
-  await reply(b, id, pending)
   await publish(990)
   for (const p of tabs) {
     await shown(p, call, false)
@@ -87,9 +100,7 @@ test('a trapped driver can be watched and helped across handoff and recovery', {
   }
   await publish(1530)
   assert.equal(site().technician.state, 'Repairing')
-  const restored = (await fresh()).restore(host.checkpoint())
-  host.free()
-  host = restored
+  app.restart()
   await publish(2100)
   assert.equal(site().outlets[outlet].jammed, false)
   assert.equal(site().incidents[outlet], null)
@@ -114,9 +125,11 @@ test('a trapped driver can be watched and helped across handoff and recovery', {
     await shown(p, 'Watch', false)
     await shown(p, call, false)
     await shown(p, 'Follow')
-    assert.equal(await take(p), null)
+    const view = await state(p)
+    assert.equal(view.activity.filter(n => n.detail === 'Repair complete').length, 1)
   }
-  assert.deepEqual(errors, [])
+  assert.equal(app.writes.length, 1)
+  app.check()
 })
 
 test('reboots follow the current fault and a returning observer sees one repair bill', {
@@ -234,6 +247,9 @@ test('reboots follow the current fault and a returning observer sees one repair 
     await select(p)
   }
   assert.ok(outlet().fault_reported)
+  // Offering the cart must leave the diagnosis visible in both tabs.
+  await reading('Guidance', 'Ground Fault.')
+  await reading('Guidance', 'Bring cart')
   const before = frame.cash_cents
   const postings = frame.postings
   const incident = frame.sites[1].incidents[0]
@@ -295,110 +311,78 @@ test('reboots follow the current fault and a returning observer sees one repair 
 test('Hero view steers on keys and pointer and stops after control changes', {
   timeout: mesa ? 600_000 : 180_000,
 }, async t => {
-  const fresh = companyLoader(t)
-  let host = (await fresh()).live('walk', Date.parse('2027-05-02T12:00:00Z'), JSON.stringify([{
-    site: 1, layout: 'Express', seed: 42, supervised: false, random_faults: false,
-    utc_offset_seconds: 0, arrivals_until: 0,
-  }]))
-  t.after(() => host.free())
-  let frame = JSON.parse(host.advance(30))
-  const { a, errors } = await gameTabs(t, frame, { observer: false })
-  const hero = () => frame.sites[0].property.hero
-  async function advance(ticks) {
-    frame = withEvents(host, frame, JSON.parse(host.advance(ticks)))
-    await send(a, frame)
-    await observe(a, frame)
-    await paint(a)
-  }
-  async function stride(run) {
-    const batch = await take(a)
-    assert.equal(batch?.revision, 1)
-    assert.equal(batch.requests.length, 1, 'a held direction should send once per displayed tick')
-    const { command } = batch.requests[0].intent
+  const app = await serviceHost(t, 'walk')
+  app.step(30)
+  const a = await app.join()
+  const b = await app.join()
+  const hero = () => app.frame.sites[0].property.hero
+  async function stride(run, trigger) {
+    const before = app.writes.length
+    const { command } = await app.command(a, trigger)
+    assert.equal(app.writes.length, before + 1, 'one stride per displayed tick')
     assert.equal(command.site, 1)
     assert.equal(command.action.kind, 'hero')
     const order = command.action.order
     assert.equal(order.order, 'stride')
     assert.equal(order.run, run)
     assert.ok(Math.abs(Math.hypot(...order.direction) - 1) < 1e-5)
-    assert.equal(JSON.parse(host.execute(JSON.stringify(command))).status, 'applied')
     return order.direction
   }
   // O must work even if the operator model is still loading.
   await key(a, 'o')
   await shown(a, 'Back to map')
-  assert.equal(await take(a), null, 'changing camera is local')
-  await a.keyboard.down('w')
-  await paint(a)
-  const walk = await stride(false)
+  assert.deepEqual(app.writes, [], 'changing camera is local')
+  const walk = await stride(false, () => a.keyboard.down('w'))
   await a.keyboard.down('Shift')
-  await advance(1)
+  const run = await stride(true, () => app.advance())
   const walked = hero().metres
   assert.ok(walked > 0 && !hero().running)
-  const run = await stride(true)
   assert.ok(walk[0] * run[0] + walk[1] * run[1] > 0.99)
   await a.keyboard.up('w')
   await a.keyboard.up('Shift')
-  await advance(3)
+  await paint(a)
+  await app.advance(3)
   assert.ok(hero().running && hero().metres > 4 * walked)
 
   // A right drag must only steer, even when the cursor crosses the lot.
   await a.mouse.move(800, 450)
   await a.mouse.down({ button: 'right' })
   await paint(a)
-  assert.equal(await take(a), null, 'a neutral hold must not cancel a job')
-  await a.mouse.move(1070, 430)
+  assert.equal(app.writes.length, 2, 'a neutral hold must not cancel a job')
+  await stride(true, () => a.mouse.move(1070, 430))
+  await a.mouse.up({ button: 'right' })
   await paint(a)
-  await stride(true)
-  await advance(2)
-  await grant(a, 2, 'B', false)
-  assert.equal(await take(a), null, 'discard queued motion on handoff')
-  const saved = (await fresh()).restore(host.checkpoint())
-  host.free()
-  host = saved
-  await advance(2)
+  await app.advance(2)
+  assert.ok(hero().running)
+  await handoff(a, b)
+  app.restart()
+  await app.advance(2)
   const stopped = hero().position
   assert.ok(!hero().running && !hero().goal && !hero().charger_id)
-  await a.mouse.up({ button: 'right' })
   await key(a, 'w')
-  assert.equal(await take(a), null, 'observer cannot steer or assign a cabinet')
-  await advance(30)
+  await app.advance(30)
   assert.deepEqual(hero().position, stopped)
-  assert.deepEqual(errors, [])
+  assert.equal(app.writes.length, 3, 'observer cannot steer or assign a cabinet')
+  app.check()
 })
 
 test('one drag parks the parts cart and a second restocks it after a field repair', {
   timeout: mesa ? 600_000 : 180_000,
 }, async t => {
-  const fresh = companyLoader(t)
-  let host = (await fresh()).live('cart', Date.parse('2027-05-02T12:00:00Z'), JSON.stringify([{
-    site: 1, layout: 'Express', seed: 42, supervised: false, random_faults: false,
-    utc_offset_seconds: 0, arrivals_until: 0,
-  }]))
-  t.after(() => host.free())
-  const charger = JSON.parse(host.equipment())[0].id
-  host.configure_scenario(JSON.stringify({ faults: [{ tick: 1, charger, fault: 'ground_fault' }] }))
-  const execute = command => JSON.parse(host.execute(JSON.stringify(command)))
-  assert.equal(execute({
-    network_id: 'cart', site: 1, installation: 0, action: { kind: 'upgrade', id: 'OemDetect' },
-  }).status, 'applied')
-  function advance(seconds) {
-    let frame
-    for (let i = 0; i < seconds; i++) frame = JSON.parse(host.advance(30))
-    return frame
-  }
-  let frame = advance(15)
-  const site = () => frame.sites[0]
+  const app = await serviceHost(t, 'cart')
+  const charger = app.sdk.readEquipment(app.company)[0].id
+  app.sdk.configureScenario(app.company, { faults: [{ tick: 1, charger, fault: 'ground_fault' }] })
+  app.step()
+  app.arrange({ kind: 'upgrade', id: 'OemDetect' })
+  const publish = seconds => app.advance(seconds * app.sdk.TICK_HZ)
+  await publish(15)
+  const site = () => app.frame.sites[0]
   const pad = site().outlets[0].pad
-  const before = frame.cash_cents
-  const { a, errors } = await gameTabs(t, frame, { observer: false })
-  async function publish(seconds) {
-    frame = withEvents(host, frame, advance(seconds))
-    await send(a, frame)
-    await observe(a, frame)
-    await paint(a)
-  }
+  const before = app.frame.cash_cents
+  const a = await app.join()
+  const b = await app.join()
   async function drag(target) {
+    const count = app.writes.length
     await a.waitForFunction(() => !!window.__kwtycoon_bridge.elements.PartsCart)
     const { elements } = await state(a)
     const move = async box => {
@@ -409,48 +393,46 @@ test('one drag parks the parts cart and a second restocks it after a field repai
     await a.mouse.down()
     await paint(a)
     await move(target ? elements[target] : { x: 1400, y: 190, width: 1, height: 1 })
-    assert.equal(await take(a), null, 'holding above a target does not authorize a move')
+    assert.equal(app.writes.length, count, 'holding above a target does not authorize a move')
     await a.mouse.up()
     await paint(a)
     await shown(a, 'Close inspector', false)
-    return take(a)
   }
-  async function apply(entry, order) {
-    const { command } = entry.intent
+  async function apply(trigger, order) {
+    const { command } = await app.command(a, trigger)
     assert.equal(command.action.kind, 'hero')
     assert.equal(command.action.order.order, order)
     if (order !== 'restock') assert.deepEqual(command.charger_id, charger)
-    const outcome = execute(command)
-    assert.equal(outcome.status, 'applied', outcome.reason)
-    await reply(a, entry.id, outcome)
   }
   await button(a, 'Hero')
-  assert.equal(await drag(null), null, 'a miss leaves the cart in place')
-  assert.equal(await drag('PartsLocker'), null, 'the cart is full')
-  const park = await drag('Cabinet_' + pad.join('_'))
-  assert.equal(park?.requests.length, 1)
-  await apply(park.requests[0], 'cart')
+  await drag(null)
+  await drag('PartsLocker')
+  assert.deepEqual(app.writes, [], 'a miss or a full cart cannot start a move')
+  await apply(() => drag('Cabinet_' + pad.join('_')), 'cart')
   await publish(2)
-  const restored = (await fresh()).restore(host.checkpoint())
-  host.free()
-  host = restored
+  app.restart()
   await publish(48)
   assert.deepEqual(site().property.cart.stop, { Bay: pad })
-  assert.equal(frame.cash_cents, before)
-  await inspectCabinet(a, pad)
-  await apply(await request(a, 'Send hero', 1), 'repair')
+  assert.equal(app.frame.cash_cents, before)
+  await app.inspect(b, pad, true)
+  await tap(b, 'Send hero')
+  await feedback(b, 'View only')
+  await key(b, 'h')
+  await app.inspect(a, pad)
+  assert.equal(app.writes.length, 1, 'neither observer input assigned a repair')
+  await apply('Send hero', 'repair')
   await button(a, 'Close inspector')
   await publish(50)
   assert.equal(site().outlets[0].active_fault, null)
   assert.deepEqual(site().property.cart.stock, [true, true, true, false])
-  assert.equal(frame.cash_cents, before - 20_000)
+  assert.equal(app.frame.cash_cents, before - 20_000)
+  assert.equal((await state(b)).inspector.Status, 'Available')
   await button(a, 'Hero')
-  const restock = await drag('PartsLocker')
-  assert.equal(restock?.requests.length, 1)
-  await apply(restock.requests[0], 'restock')
+  await apply(() => drag('PartsLocker'), 'restock')
   await publish(50)
   assert.equal(site().property.cart.stop, 'Locker')
   assert.ok(site().property.cart.stock.every(Boolean))
-  assert.equal(frame.cash_cents, before - 20_000)
-  assert.deepEqual(errors, [])
+  assert.equal(app.frame.cash_cents, before - 20_000)
+  assert.equal(app.writes.length, 3)
+  app.check()
 })

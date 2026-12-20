@@ -1,0 +1,38 @@
+# First Street HUD review
+
+The [capture script](../../v2/tests/hud-review-3d.mjs) compares one solo save and two connections to the same installed host. This is a review record for [3D-002](../V2_RELEASE_PLAN.md#3d-002-verify-rendering-and-interaction). Baseline approval is still open.
+
+## Reproduce the station
+
+On 2026-12-20 the Linux run used Xvfb, Mesa software rendering and the shipping 3D defaults. The [browser runner](../CONNECTED_PLAY.md#review-the-same-station-across-roles) writes a gallery and a JSON manifest in each browser’s `hud/review` folder. Keep those directories with their release pair.
+
+| Input | Value |
+| --- | --- |
+| Game archive SHA-256 | `135e3f4699203117cff66885d3927d81867acfc1ab5dbf5960beb3f081c78fdb` |
+| Installed host archive SHA-256 | `df7b931ecfeab2d751b4e00d6a5436bf655c5b9909ed502891a67a89479efd75` |
+| First Street layout revision | `f1b48ee68c3deddbb5ad71da6bb41a652a3ecda57f74855a08067324d71384ec` |
+| View | Home in perspective, 1280 × 720 with the mouse and 844 × 450 with emulated touch, scale 1 |
+| [Fixture](../../v2/tests/first-street.mjs) | Doc, one 11.5 kW Level 2 at (6, 5), one 500 kVA transformer at (13, 1) |
+| Time | Day one at 12:00 AM, sunny, 75 °F, no drivers or active faults. Setup advanced the host by five ticks. Both connections stayed at the same tick. |
+| Company | Solo site 1 had $947,000. Both players saw site 24 and $1,001,500 after selling the original units and building one Level 2. |
+
+## Side-by-side checks
+
+Chromium 149.0.7827.55 completed all 66 captures in 908 seconds. All three roles reached the dock, inspector, notifications, Manage menu, six panels and feedback in each size. No host commands were submitted during the comparisons.
+
+| Screen | What changed with the role |
+| --- | --- |
+| Dock | Solo offers Start day and speed controls. The controller can release control. The observer can request control. Both connected views show a site ID and network traffic. |
+| Inspector | The same available charger appears in all three. The solo view offers Garage work and protection. Connected controls reflect the operator grant. |
+| Notifications | The two connected views list sales of the original units and installation of the replacement. The first solo history is empty. The compact pass includes the earlier refusal in each tab’s own history. |
+| Manage and Garage | All six panels can be reached. Solo opens the cable workshop. Both connections show the technician queue and the observer has a view-only label. |
+| Operations and Reports | The cabinet count, connector type and visit totals agree. Company cash and the number of sites depend on the fixture. |
+| Running costs and Pricing | The $0.45 energy price, idle rate and adjustment controls fit at both widths. A viewer can read the price without editing it. |
+| Power controls and feedback | Network views include the operator cap. A locked charging power adjustment explains the required upgrade above the dock in all roles. |
+
+## Trial comparison
+
+The earlier Chromium capture used game archive `b458d7a3cbb5cc40…` and host `8b32c479a575d7a6…`. The [report](../../v2/tests/hud-report.mjs) rejected this comparison. Three compact history screens matched exactly. Of the 63 changes, 11 early desktop views gained scenery after the capture began waiting for street assets, two workshop views caught the camera moving and 50 differences were confined to at most 15 × 17 pixels at Doc’s position.
+
+The report stores pixel counts, bounding rectangles, originals and difference images. A one-pixel change still fails. Use the same browser and display settings when repeating the comparison. Inspect animation and loading changes before approving a reference.
+

@@ -355,7 +355,7 @@ fn pin(
         Tab::RentLocations => "Sites",
         tab => tab.display_name(),
     };
-    nodes.get_mut(*board).unwrap().0.display = if reports {
+    nodes.get_mut(*board).unwrap().0.display = if reports && session.is_none() {
         Display::Flex
     } else {
         Display::None

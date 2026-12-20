@@ -78,7 +78,10 @@ function reconcile(r, expectedWh, cents, interrupted) {
   const [bill] = bills
   assert.equal(record.status, 'COMPLETED')
   assert.equal(record.id, bill.session_id)
-  assert.deepEqual(record.charging_periods, bill.charging_periods)
+  assert.deepEqual(bill.charging_periods, record.charging_periods.map(period => {
+    assert.deepEqual(period.dimensions.map(d => d.type), ['ENERGY', 'POWER'])
+    return { ...period, dimensions: [period.dimensions[0]] }
+  }))
   assert.equal(record.kwh, bill.total_energy)
   assert.equal(record.kwh, reading.energy_wh / 1000)
   assert.equal(JSON.parse(r.cpo.meter(record.id)).meter_wh, reading.meter_wh)
@@ -192,6 +195,7 @@ for (const version of versions) {
         cdr => { cdr.total_cost.before_taxes += 0.01 },
         cdr => { cdr.tariffs.pop() },
         cdr => { cdr.charging_periods[0].dimensions[0].volume += 0.1 },
+        cdr => { cdr.charging_periods[0].dimensions.push({ type: 'POWER', volume: 10 }) },
       ]) {
         const damaged = JSON.parse(r.cpo.checkpoint(r.company))
         corrupt(damaged.cdrs[bill.id])

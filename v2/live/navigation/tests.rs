@@ -345,7 +345,7 @@ fn a_photo_consumes_exit_taps_but_not_the_opening_finger_a_drag_or_a_pinch() {
 }
 
 #[test]
-fn quick_tap_finds_the_hero_even_with_a_parked_mouse() {
+fn quick_tap_takes_priority_over_a_parked_mouse_on_the_picker_and_lot() {
     let mut app = fixture();
     let old = vec2(412., 183.);
     let at = vec2(122., 237.);
@@ -364,20 +364,16 @@ fn quick_tap_finds_the_hero_even_with_a_parked_mouse() {
             .chain()
             .after(touch_screen_input_system),
     );
-    for phase in [TouchPhase::Started, TouchPhase::Ended] {
-        app.world_mut().write_message(TouchInput {
-            phase,
-            position: at,
-            window: Entity::PLACEHOLDER,
-            force: None,
-            id: 42,
-        });
+    for (id, active) in [(42, false), (43, true)] {
+        app.world_mut().resource_mut::<Scene>().active = active;
+        finger(&mut app, id, TouchPhase::Started, at);
+        finger(&mut app, id, TouchPhase::Ended, at);
+        app.update();
+        assert_eq!(
+            window.single(app.world()).unwrap().cursor_position(),
+            Some(old)
+        );
     }
-    app.update();
-    assert_eq!(
-        window.single(app.world()).unwrap().cursor_position(),
-        Some(old)
-    );
 }
 
 #[test]

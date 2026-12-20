@@ -172,7 +172,7 @@ impl Plugin for UiPlugin {
                 // Top nav systems
                 update_top_nav_visibility,
                 handle_primary_nav_clicks,
-                top_nav::handle_leaderboard_button_click,
+                top_nav::handle_leaderboard_button_click.run_if(crate::states::solo_play),
                 top_nav::handle_ledger_button_click,
                 sync_primary_nav_button_colors,
                 update_weather_display,

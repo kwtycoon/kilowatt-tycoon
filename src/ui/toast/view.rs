@@ -95,7 +95,10 @@ impl Face<'_> {
             #[cfg(feature = "v2")]
             NoticeAction::Review => "Review power controls".into(),
             #[cfg(feature = "v2")]
-            NoticeAction::Admission(..) => "Review visit".into(),
+            NoticeAction::Station(link) => match link {
+                crate::network::StationLink::Admission(_) => "Review visit".into(),
+                crate::network::StationLink::Fault(..) => "View charger".into(),
+            },
             NoticeAction::Limit(fraction) => {
                 format!("Set charging power to {:.0}%", fraction * 100.)
             }
@@ -129,8 +132,8 @@ impl Face<'_> {
             button.insert(FaultRow(charger));
         }
         #[cfg(feature = "v2")]
-        if let NoticeAction::Admission(charger, attempt) = action {
-            button.insert((FaultRow(charger), crate::ui::InspectContact(attempt)));
+        if let NoticeAction::Station(link) = action {
+            button.insert(link);
         }
         button.with_child(self.text(label, 14., if quiet { DIM } else { PANEL }));
     }

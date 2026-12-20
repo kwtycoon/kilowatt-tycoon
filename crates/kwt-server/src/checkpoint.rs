@@ -328,6 +328,7 @@ fn validate_identities(s: &mut Station) -> Result<(), String> {
                 .any(|(i, &standard)| c.lead_set().standard(i) != standard)
             || o.contact.is_some() != lead.is_some()
             || (o.charging && o.contact.is_none())
+            || (!o.charging && o.constraints.keys().any(|k| k.starts_with(SESSION_PREFIX)))
         {
             return Err("inconsistent charger identity".into());
         }

@@ -11,6 +11,7 @@ use crate::resources::{
     TechStatus, TechnicianLocation, TechnicianState,
 };
 use crate::ui::sidebar::{PanelContent, SecondaryNav, colors};
+use kwt_engine::rf::LinkState;
 
 // ============ Panel Components ============
 
@@ -47,16 +48,13 @@ type Fault<'a> = (Target, &'a Charger, Option<&'a str>);
 #[derive(Component)]
 pub struct ServiceUnit;
 
-#[cfg(feature = "v2")]
-#[derive(Component)]
-pub struct InspectContact(pub kwt_server::AttemptId);
-
 pub(super) fn install_inspection(app: &mut App) {
     app.add_message::<UnitInspected>();
     #[cfg(feature = "v2")]
     app.add_systems(
         Update,
-        shared::follow
+        (shared::follow, shared::follow_notice)
+            .chain()
             .in_set(crate::systems::GameSystemSet::UiUpdate)
             .before(handle_fault_row_clicks)
             .run_if(resource_exists::<crate::network::Session>)
@@ -193,7 +191,7 @@ pub fn update_operations_panel(
                     || "Radio · lot centre".to_owned(),
                     |(_, charger, _)| format!("Weakest link · {}", charger.id),
                 );
-            spawn_rf_stats_section(parent, &title, coverage, rf);
+            spawn_rf_stats_section(parent, &title, coverage, rf, site.grid.restaurants() > 0);
         }
     });
 }
@@ -496,12 +494,16 @@ fn spawn_rf_stats_section(
     title: &str,
     coverage: crate::resources::rf::RfCoverage,
     rf: &crate::resources::RfEnvironment,
+    staffed: bool,
 ) {
-    let link = coverage.weakest;
-    let (risk_label, quality_color) = match link.bars() {
-        0 | 1 => ("High", Color::srgb(1.0, 0.4, 0.3)),
-        2 => ("Moderate", Color::srgb(0.8, 0.8, 0.3)),
-        _ => ("Low", Color::srgb(0.3, 0.9, 0.3)),
+    const BAD: Color = Color::srgb(1.0, 0.4, 0.3);
+    const FAIR: Color = Color::srgb(0.8, 0.8, 0.3);
+    const GOOD: Color = Color::srgb(0.3, 0.9, 0.3);
+    let reading = coverage.weakest;
+    let quality_color = match reading.bars() {
+        0 | 1 => BAD,
+        2 => FAIR,
+        _ => GOOD,
     };
 
     parent
@@ -539,31 +541,47 @@ fn spawn_rf_stats_section(
             spawn_stat_row(
                 section,
                 "Received signal",
-                &format!("{:.1} dBm", link.signal_dbm),
+                &format!("{:.1} dBm", reading.signal_dbm),
                 colors::TEXT_PRIMARY,
             );
             spawn_stat_row(
                 section,
                 "Noise + interference",
-                &format!("{:.1} dBm", link.noise_dbm),
+                &format!("{:.1} dBm", reading.noise_dbm),
                 colors::TEXT_SECONDARY,
             );
             spawn_stat_row(
                 section,
                 "Link quality (SINR)",
-                &format!("{:.1} dB", link.sinr_db()),
+                &format!("{:.1} dB", reading.sinr_db()),
                 quality_color,
             );
-            if link.roof_loss_db >= 0.05 {
+            if reading.blocked_db >= 0.05 {
                 spawn_stat_row(
                     section,
-                    "Roof obstruction",
-                    &format!("{:.1} dB loss", link.roof_loss_db),
+                    "Signal blocked",
+                    &format!("{:.1} dB loss", reading.blocked_db),
                     Color::srgb(1., 0.78, 0.36),
                 );
             }
             if coverage.total > 0 {
-                spawn_stat_row(section, "Signal fault risk", risk_label, quality_color);
+                let state = rf.link(coverage.pad);
+                let color = match state {
+                    LinkState::Online => GOOD,
+                    LinkState::Weak => FAIR,
+                    LinkState::Offline => BAD,
+                };
+                spawn_stat_row(section, "Connection", state.label(), color);
+                let online = rf.online();
+                spawn_stat_row(
+                    section,
+                    "Chargers connected",
+                    &format!("{online} of {}", coverage.total),
+                    if online == coverage.total { GOOD } else { BAD },
+                );
+                if rf.internet_down {
+                    spawn_stat_row(section, "Site internet", "Down", BAD);
+                }
                 spawn_stat_row(
                     section,
                     "Chargers above 20 dB",
@@ -583,7 +601,7 @@ fn spawn_rf_stats_section(
                 spawn_stat_row(section, "RF boosters", "None", Color::srgb(0.5, 0.5, 0.5));
             }
 
-            if rf.staff_detection_bonus {
+            if staffed {
                 spawn_stat_row(section, "Staff", "On-site", Color::srgb(0.3, 0.8, 0.3));
             }
         });
@@ -801,28 +819,11 @@ fn spawn_cabinet_row(
 pub fn handle_fault_row_clicks(
     mut selected: ResMut<SelectedChargerEntity>,
     mut inspected: MessageWriter<UnitInspected>,
-    rows: Query<(Entity, &Interaction, &FaultRow, Has<ServiceUnit>), Changed<Interaction>>,
+    rows: Query<(&Interaction, &FaultRow, Has<ServiceUnit>), Changed<Interaction>>,
     chargers: Query<(&Charger, &BelongsToSite)>,
-    #[cfg(feature = "v2")] contacts: Query<&InspectContact>,
-    #[cfg(feature = "v2")] display: Option<Res<crate::network::Displayed>>,
     sites: Res<MultiSiteManager>,
 ) {
-    for (_button, interaction, row, service) in &rows {
-        #[cfg(feature = "v2")]
-        let service = if let Ok(InspectContact(attempt)) = contacts.get(_button) {
-            let current = display.as_ref().is_some_and(|d| {
-                d.0.outlets.iter().any(|o| {
-                    o.awaiting_admission
-                        && o.contact.as_ref().is_some_and(|c| c.attempt == *attempt)
-                })
-            });
-            if !current {
-                continue;
-            }
-            true
-        } else {
-            service
-        };
+    for (interaction, row, service) in &rows {
         if *interaction == Interaction::Pressed
             && let Ok((charger, owner)) = chargers.get(row.0)
             && Some(owner.site_id) == sites.viewed_site_id

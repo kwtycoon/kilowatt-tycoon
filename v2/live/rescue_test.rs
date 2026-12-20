@@ -112,17 +112,6 @@ pub(super) fn install(app: &mut App) {
         )
         .add_systems(
             Update,
-            (|mut sites: ResMut<MultiSiteManager>| {
-                if let Some(site) = sites.active_site_mut() {
-                    site.rf_environment.jam_multiplier = 1.;
-                }
-            })
-            .after(GameSystemSet::GridSync)
-            .before(GameSystemSet::ChargingUpdate)
-            .run_if(in_state(AppState::Playing)),
-        )
-        .add_systems(
-            Update,
             play.after(drive)
                 .before(photo::toggle)
                 .before(assistance::respond)

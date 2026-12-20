@@ -1,4 +1,4 @@
-"""Run mobile tests against only the explicitly verified release."""
+"""Check browser selection, release verification and CI partitioning."""
 
 from contextlib import redirect_stdout
 from io import StringIO
@@ -41,6 +41,32 @@ class GameChecks(TestCase):
         expected = [("chromium", group) for group in check_game.FULL_MOBILE]
         expected.extend((browser, case) for browser in check_game.BROWSERS for case in cases)
         self.assertCountEqual(actual, expected)
+
+    def test_connected_runs_every_installed_page_scenario_once(self):
+        installed = [
+            file.name.removesuffix("-3d.mjs")
+            for file in (check_game.ROOT / "v2/tests").glob("*-3d.mjs")
+            if any(module in file.read_text() for module in ("./installed-host.mjs", "./installed-company.mjs"))
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory).resolve()
+            (target / "kwt-web-release.json").touch()
+            with (
+                patch.object(sys, "argv", ["check_game", "--connected", "--browser", "chromium"]),
+                patch.dict(os.environ, CARGO_TARGET_DIR=str(target)),
+                patch.object(subprocess, "run") as verify,
+                patch.object(check_game, "run_suite", return_value=0) as run,
+            ):
+                check_game.main()
+            verify.assert_called_once_with(
+                ["node", "tools/network/release.mjs", "verify", target], cwd=check_game.ROOT, check=True,
+            )
+            run.assert_called_once()
+            browser, cases, output, url, soak = run.call_args.args
+            self.assertEqual((browser, output, soak), ("chromium", target, None))
+            self.assertTrue(url.startswith("http://127.0.0.1:"))
+            self.assertCountEqual(cases, installed)
+            self.assertTrue({"charging", "pricing", "service", "hud", "hud-review", "feedback"}.issubset(cases))
 
     def test_interleaved_mobile_tests_cover_all_projects_without_duplicates(self):
         tests = [f"[{device}] › phone.spec.ts:1:1 › test {i}" for device in ("phone", "tablet") for i in range(17)]

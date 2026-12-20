@@ -69,7 +69,7 @@ The order lives in [`schedule.rs`](../crates/kwt-engine/src/schedule.rs). Both h
 
 **Days.** Meters close at local midnight, with cars still charging. Their energy is split between the days. The local offset can change by exactly one hour at a time, for daylight saving.
 
-**Randomness.** The same seed and inputs give the same run. There are four seeded streams:
+**Randomness.** The same seed and inputs give the same run. There are five seeded streams:
 
 | Stream | Decides | Includes the site ID |
 | --- | --- | --- |
@@ -77,8 +77,9 @@ The order lives in [`schedule.rs`](../crates/kwt-engine/src/schedule.rs). Both h
 | Weather | Conditions for each 8-hour period | Yes |
 | `ScriptRandom` | Bay choice, drivers who give up at the gate, repair success | **No** |
 | `FaultRolls` | Faults and jams | **No** |
+| Radio outages | When a charger or site loses its connection. Uses the `FaultRolls` seed without drawing from it | Yes |
 
-**Saves.** A `StationCheckpoint` (version 4) stores state by charger, pad and driver name, never by entity. Restoring builds a new Station from the same layout, checks the layout hash and overwrites the state. It needs at least one completed tick. There is no migration from older versions.
+**Saves.** A `StationCheckpoint` (version 5) stores state by charger, pad and driver name, never by entity. Restoring builds a new Station from the same layout, checks the layout hash and overwrites the state. It needs at least one completed tick. There is no migration from older versions.
 
 **A save contains only engine state.** Hosts must save and reattach their own resources.
 
@@ -218,7 +219,7 @@ Staff, maintenance and amenity costs aren't part of a Station. The solo game and
 
 | Fault | Cleared by | Typical cause |
 | --- | --- | --- |
-| Communication, payment, firmware | Reboot, or automatically with a service contract | Wear. Poor radio coverage adds communication faults |
+| Communication, payment, firmware | Reboot, or automatically with a service contract | Wear. A worn DC lead adds communication faults |
 | Ground fault, cable damage | Technician | Wear, or a worn-out cable |
 | Stuck connector | Technician | Jam when a charge ends |
 | Cable theft | Technician | Solo game only |
@@ -227,7 +228,7 @@ Staff, maintenance and amenity costs aren't part of a Station. The solo game and
 
 **A repair** goes through travel, walking, work and leaving. Parts are paid for when the technician sets off. Labour is paid for every attempt, and 5–30% of attempts fail depending on maintenance spending. Walking isn't billed. Each repair is tied to one exact fault, so an old approval can't apply to a new one.
 
-**Radio coverage** raises or lowers the odds of communication faults and jams. It never drops an OCPP connection.
+**Radio coverage** decides whether a charger is [online, weak or offline](RF.md). An offline charger keeps charging, but a service contract can't see its faults and remote reboots don't reach it. The OCPP connection doesn't follow this state yet.
 
 **A Station never sends a technician itself.** The host must do it.
 

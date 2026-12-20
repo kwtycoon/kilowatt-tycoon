@@ -18,16 +18,16 @@ There is one stationed hero per site. One network controller directs all of them
 | Steer or run with pointer | Hero | Write | Routed | Required | Hold the movement gesture or right button to steer. Use screen-relative direction in Hero view. The neutral zone issues no order. A held pointer must not assign the cabinet underneath. | Walk.Pointer, Gesture.Run |
 | Stop walking | Hero | Write | Routed | Required | Send Stop only for travel. If the operator has arrived, reject the late request and leave the current work intact. | Hero.Stop, Order.Stop |
 | Recall | Hero | Write | Routed | Required | Return the operator to the entrance and stand down the assignment. An explicit Recall can interrupt a repair and make the ticket available for dispatch again. | Hero.Recall, Offer.Recall, Order.Recall |
-| Contextual H on a unit | Hero | Read | Partial | Required | Recompute the offered verb for this hero, selected cabinet, current job, fault, spare, cart and available money. Never turn an old offer into a different action. | Hero.Unit, Target.Unit, [Fn.caption](../../v2/live/host.rs) |
+| Contextual H on a unit | Hero | Read | Routed | Required | Resolve H against the selected cabinet, current incident, actor, spares, cart and cash. An expired offer cannot silently become a different action. | Hero.Unit, Target.Unit, [Fn.caption](../../v2/live/host.rs) |
 | Guard a cabinet | Hero | Write | Routed | Required | Walk to a reachable post, then guard. Redirecting removes the old guard. Both tabs should see the same post and facing. | Offer.Guard, Order.Guard, State.Guarding, Pose.Guard |
 | Free a jammed plug | Hero | Write | Routed | Required | Approve the current numbered repair for $0. Recheck the incident on arrival. Reject a generic guard order during a jam and refuse a second responder. | Offer.Release |
 | Assigned technician | Hero | Read | Routed | Required | When a technician already owns the jam, show the assignment and suppress the competing hero action on the unit and map. | Offer.TechnicianAssigned |
 | Repair with the hero | Hero | Write | Routed | Required | Bind approval to incident, target, amount and stock. Recheck at arrival. Show the same repair progress and charge once across restore. | Offer.Repair, Order.Repair, State.Repairing, Pose.Repair |
-| Insufficient funds | Hero | Read | Partial | Required | Show the exact parts shortfall and leave the job unapproved. Refresh the offer on cash or coverage changes. | Offer.Short, State.NeedsFunds |
+| Insufficient funds | Hero | Read | Routed | Required | Show the exact parts shortfall and leave the repair unapproved. Refresh the quote when cash or coverage changes. | Offer.Short, State.NeedsFunds |
 | Work in Garage with the hero | Service | Write | Gap | NET-008 | For eligible hands-on work, enter the normal service view with the chosen job. Connected mode currently bypasses this offer. | Offer.Garage |
 | Help another actor | Hero | Write | Routed | Required | The assistance button and H resolve the trapped driver and cabinet on this site. Send a free release for the current incident. Observers can Watch. | Hero.Help |
 | Intercept an active threat | Hero | Write | Gap | NET-010 | Send the hero to the affected unit from the tracked incident. Recheck that the same intruder is still active and co-ordinate deterrence. | Hero.Intercept, [Ui.SendHero](../../v2/live/observe/incident.rs), [Fn.Cue.sync](../../v2/live/observe/incident.rs) |
-| Idle, waiting and preparation | Hero | Read | Partial | Required | Display the confirmed assignment and any wait for a technician, parts or another job. Recompute available actions as work changes. | State.Idle, State.Waiting, State.Preparing, Pose.Idle, Pose.Observe, Post.Work, Post.Guard, Post.Observe |
+| Idle, waiting and preparation | Hero | Read | Routed | Required | Report the confirmed assignment, including waits for a technician, parts or another job. Recompute the available actions when work changes. | State.Idle, State.Waiting, State.Preparing, Pose.Idle, Pose.Observe, Post.Work, Post.Guard, Post.Observe |
 | Walking, running and hauling | Hero | Read | View | Required | Interpolate confirmed pose and travel distance. A camera frame never completes work or consumes a spare. | Pose.Walk, Pose.Run, Pose.Push, Travel.Garage, Travel.Lot |
 
 ## Cart and stock
@@ -38,8 +38,8 @@ There is one stationed hero per site. One network controller directs all of them
 | Hold or drag to destination | Cart | Write | Routed | Required | Release at a bay to park or at the locker to restock. A miss sends no order. Preserve the destination, spares and one field repair charge across restore. | Carry.Hold, Carry.Drop, Gesture.Cart, Target.Park |
 | Bring the cart | Cart | Write | Routed | Required | Send the site’s hero to collect the cart, then park it by this pad. Validate stock and route again if the lot changes. | Offer.BringCart, Order.Cart |
 | Restock at the locker, R | Cart | Write | Routed | Required | Click the locker, use R or the contextual offer. Refill missing stock at arrival. Refuse a redundant restock when full. | Offer.Restock, Order.Restock, Target.Locker |
-| Spare cable | Cart | Read | Partial | Required | Needed for cable damage or theft. Preserve the selected head, inventory and installed replacement across handoff. | Part.Cable |
-| Repair kit | Cart | Read | Partial | Required | Physical faults other than cable damage and theft may require a kit. A simple jam release should not consume one. | Part.Kit |
+| Spare cable | Cart | Read | Routed | Required | Use one spare for a damaged lead. Preserve the selected head’s replacement revision and the other lead’s condition across handoff and restore. | Part.Cable |
+| Repair kit | Cart | Read | Routed | Required | Debit the appropriate kit and repair cost once on completion. A jam release consumes no kit. | Part.Kit |
 | Spare module | Cart | Read | Gap | NET-008 | Keep module stock and service step together. The connected hands-on rack job is missing. | Part.Module |
 | Spare filter | Cart | Read | Gap | NET-008 | Distinguish cleaning from replacement. Reserve and spend a replacement only for the corresponding job. | Part.Filter |
 
@@ -47,4 +47,4 @@ There is one stationed hero per site. One network controller directs all of them
 
 | Control | Object | Access | Today | Release | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| Locate the cart and its stops | Cart | Read | Partial | Required | Resolve entrance, locker, parked point or the actual bay from the site's cart. A new controller should see the same stop, trip and inventory. | Stop.Entrance, Stop.Locker, Stop.Bay, Stop.Parked |
+| Locate the cart and its stops | Cart | Read | Routed | Required | Use the station’s recorded entrance, locker, parked point or bay. Project the destination, current stop and stock through handoff and restore. | Stop.Entrance, Stop.Locker, Stop.Bay, Stop.Parked |

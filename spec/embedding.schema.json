@@ -1043,6 +1043,398 @@
       "description": "The host supplies a distinct namespace per persistent network. The\ndeterministic local default keeps single-network tools reproducible.",
       "type": "string"
     },
+    "OcpiActiveChargingProfile": {
+      "properties": {
+        "charging_profile": {
+          "$ref": "#/definitions/OcpiChargingProfile"
+        },
+        "start_date_time": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "start_date_time",
+        "charging_profile"
+      ],
+      "type": "object"
+    },
+    "OcpiAuthMethod": {
+      "enum": [
+        "AUTH_REQUEST",
+        "COMMAND",
+        "WHITELIST"
+      ],
+      "type": "string"
+    },
+    "OcpiCapability": {
+      "enum": [
+        "CHARGING_PREFERENCES_CAPABLE",
+        "CHARGING_PROFILE_CAPABLE",
+        "REMOTE_START_STOP_CAPABLE",
+        "RESERVABLE",
+        "RFID_READER",
+        "UNLOCK_CAPABLE"
+      ],
+      "type": "string"
+    },
+    "OcpiCdr": {
+      "properties": {
+        "auth_method": {
+          "$ref": "#/definitions/OcpiAuthMethod"
+        },
+        "authorization_reference": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cdr_location": {
+          "$ref": "#/definitions/OcpiCdrLocation"
+        },
+        "cdr_token": {
+          "$ref": "#/definitions/OcpiCdrToken"
+        },
+        "charging_periods": {
+          "items": {
+            "$ref": "#/definitions/OcpiChargingPeriod"
+          },
+          "type": "array"
+        },
+        "country_code": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "end_date_time": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_updated": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_date_time": {
+          "type": "string"
+        },
+        "tariffs": {
+          "items": {
+            "$ref": "#/definitions/OcpiTariff"
+          },
+          "type": "array"
+        },
+        "total_cost": {
+          "$ref": "#/definitions/OcpiPrice"
+        },
+        "total_energy": {
+          "format": "double",
+          "type": "number"
+        },
+        "total_energy_cost": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OcpiPrice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "total_time": {
+          "format": "double",
+          "type": "number"
+        },
+        "total_time_cost": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OcpiPrice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id",
+        "id",
+        "start_date_time",
+        "end_date_time",
+        "cdr_token",
+        "auth_method",
+        "cdr_location",
+        "currency",
+        "charging_periods",
+        "total_cost",
+        "total_energy",
+        "total_time",
+        "last_updated"
+      ],
+      "type": "object"
+    },
+    "OcpiCdrDimension": {
+      "properties": {
+        "type": {
+          "$ref": "#/definitions/OcpiCdrDimensionType"
+        },
+        "volume": {
+          "format": "double",
+          "type": "number"
+        }
+      },
+      "required": [
+        "type",
+        "volume"
+      ],
+      "type": "object"
+    },
+    "OcpiCdrDimensionType": {
+      "enum": [
+        "CURRENT",
+        "ENERGY",
+        "ENERGY_EXPORT",
+        "ENERGY_IMPORT",
+        "MAX_CURRENT",
+        "MIN_CURRENT",
+        "MAX_POWER",
+        "MIN_POWER",
+        "PARKING_TIME",
+        "POWER",
+        "RESERVATION_TIME",
+        "STATE_OF_CHARGE",
+        "TIME"
+      ],
+      "type": "string"
+    },
+    "OcpiCdrLocation": {
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "city": {
+          "type": "string"
+        },
+        "connector_format": {
+          "$ref": "#/definitions/OcpiConnectorFormat"
+        },
+        "connector_id": {
+          "type": "string"
+        },
+        "connector_power_type": {
+          "$ref": "#/definitions/OcpiPowerType"
+        },
+        "connector_standard": {
+          "$ref": "#/definitions/OcpiConnectorType"
+        },
+        "coordinates": {
+          "$ref": "#/definitions/GeoLocation"
+        },
+        "country": {
+          "type": "string"
+        },
+        "evse_id": {
+          "type": "string"
+        },
+        "evse_uid": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "postal_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "address",
+        "city",
+        "country",
+        "coordinates",
+        "evse_uid",
+        "evse_id",
+        "connector_id",
+        "connector_standard",
+        "connector_format",
+        "connector_power_type"
+      ],
+      "type": "object"
+    },
+    "OcpiCdrToken": {
+      "properties": {
+        "contract_id": {
+          "type": "string"
+        },
+        "country_code": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/definitions/OcpiTokenType"
+        },
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id",
+        "uid",
+        "type",
+        "contract_id"
+      ],
+      "type": "object"
+    },
+    "OcpiChargingPeriod": {
+      "properties": {
+        "dimensions": {
+          "items": {
+            "$ref": "#/definitions/OcpiCdrDimension"
+          },
+          "type": "array"
+        },
+        "start_date_time": {
+          "type": "string"
+        },
+        "tariff_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "start_date_time",
+        "dimensions"
+      ],
+      "type": "object"
+    },
+    "OcpiChargingPreferences": {
+      "properties": {
+        "departure_time": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "discharge_allowed": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "energy_need": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "profile_type": {
+          "$ref": "#/definitions/OcpiProfileType"
+        }
+      },
+      "required": [
+        "profile_type"
+      ],
+      "type": "object"
+    },
+    "OcpiChargingPreferencesResponse": {
+      "enum": [
+        "ACCEPTED",
+        "DEPARTURE_REQUIRED",
+        "ENERGY_NEED_REQUIRED",
+        "NOT_POSSIBLE",
+        "PROFILE_TYPE_NOT_SUPPORTED"
+      ],
+      "type": "string"
+    },
+    "OcpiChargingProfile": {
+      "properties": {
+        "charging_profile_period": {
+          "items": {
+            "$ref": "#/definitions/OcpiChargingProfilePeriod"
+          },
+          "type": "array"
+        },
+        "charging_rate_unit": {
+          "$ref": "#/definitions/OcpiChargingRateUnit"
+        },
+        "duration": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "min_charging_rate": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "start_date_time": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "charging_rate_unit",
+        "charging_profile_period"
+      ],
+      "type": "object"
+    },
+    "OcpiChargingProfilePeriod": {
+      "properties": {
+        "limit": {
+          "format": "double",
+          "type": "number"
+        },
+        "start_period": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start_period",
+        "limit"
+      ],
+      "type": "object"
+    },
+    "OcpiChargingRateUnit": {
+      "enum": [
+        "W",
+        "A"
+      ],
+      "type": "string"
+    },
     "OcpiCommandResponse": {
       "enum": [
         "NOT_SUPPORTED",
@@ -1091,6 +1483,17 @@
           "default": "USD",
           "type": "string"
         },
+        "emsp": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OcpiParty"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Omit for a private simulator that needs the entire local ledger."
+        },
         "name": {
           "default": "Kilowatt Tycoon",
           "type": "string"
@@ -1123,6 +1526,150 @@
       },
       "type": "object"
     },
+    "OcpiConnector": {
+      "properties": {
+        "format": {
+          "$ref": "#/definitions/OcpiConnectorFormat"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_updated": {
+          "type": "string"
+        },
+        "max_amperage": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "max_electric_power": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "max_voltage": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "power_type": {
+          "$ref": "#/definitions/OcpiPowerType"
+        },
+        "standard": {
+          "$ref": "#/definitions/OcpiConnectorType"
+        },
+        "tariff_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "id",
+        "standard",
+        "format",
+        "power_type",
+        "max_voltage",
+        "max_amperage",
+        "max_electric_power",
+        "last_updated"
+      ],
+      "type": "object"
+    },
+    "OcpiConnectorFormat": {
+      "enum": [
+        "SOCKET",
+        "CABLE"
+      ],
+      "type": "string"
+    },
+    "OcpiConnectorType": {
+      "oneOf": [
+        {
+          "enum": [
+            "SAE_J3400",
+            "MCS"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "IEC_62196_T1",
+          "description": "SAE J1772 (US Level 2)",
+          "type": "string"
+        },
+        {
+          "const": "IEC_62196_T1_COMBO",
+          "description": "CCS1 (US DC fast)",
+          "type": "string"
+        }
+      ]
+    },
+    "OcpiDisplayText": {
+      "properties": {
+        "language": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "language",
+        "text"
+      ],
+      "type": "object"
+    },
+    "OcpiEnergyContract": {
+      "properties": {
+        "contract_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "supplier_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "supplier_name"
+      ],
+      "type": "object"
+    },
+    "OcpiEvse": {
+      "properties": {
+        "capabilities": {
+          "items": {
+            "$ref": "#/definitions/OcpiCapability"
+          },
+          "type": "array"
+        },
+        "connectors": {
+          "items": {
+            "$ref": "#/definitions/OcpiConnector"
+          },
+          "type": "array"
+        },
+        "evse_id": {
+          "type": "string"
+        },
+        "last_updated": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/OcpiEvseStatus"
+        },
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uid",
+        "evse_id",
+        "status",
+        "connectors",
+        "last_updated"
+      ],
+      "type": "object"
+    },
     "OcpiEvseStatus": {
       "enum": [
         "AVAILABLE",
@@ -1136,6 +1683,68 @@
         "REMOVED"
       ],
       "type": "string"
+    },
+    "OcpiLocation": {
+      "properties": {
+        "address": {
+          "type": "string"
+        },
+        "city": {
+          "type": "string"
+        },
+        "coordinates": {
+          "$ref": "#/definitions/GeoLocation"
+        },
+        "country": {
+          "type": "string"
+        },
+        "country_code": {
+          "type": "string"
+        },
+        "evses": {
+          "items": {
+            "$ref": "#/definitions/OcpiEvse"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_updated": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        },
+        "postal_code": {
+          "type": "string"
+        },
+        "publish": {
+          "type": "boolean"
+        },
+        "time_zone": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id",
+        "id",
+        "publish",
+        "time_zone",
+        "name",
+        "address",
+        "city",
+        "postal_code",
+        "country",
+        "coordinates",
+        "evses",
+        "last_updated"
+      ],
+      "type": "object"
     },
     "OcpiMethod": {
       "enum": [
@@ -1170,6 +1779,82 @@
         "body"
       ],
       "type": "object"
+    },
+    "OcpiParty": {
+      "additionalProperties": false,
+      "description": "An authenticated eMSP may see and operate on its own customers' sessions.",
+      "properties": {
+        "country_code": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id"
+      ],
+      "type": "object"
+    },
+    "OcpiPowerType": {
+      "enum": [
+        "AC_1_PHASE",
+        "AC_3_PHASE",
+        "DC"
+      ],
+      "type": "string"
+    },
+    "OcpiPrice": {
+      "properties": {
+        "before_taxes": {
+          "format": "double",
+          "type": "number"
+        },
+        "taxes": {
+          "items": {
+            "$ref": "#/definitions/OcpiTax"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "before_taxes"
+      ],
+      "type": "object"
+    },
+    "OcpiPriceComponent": {
+      "properties": {
+        "price": {
+          "format": "double",
+          "type": "number"
+        },
+        "step_size": {
+          "format": "int32",
+          "type": "integer"
+        },
+        "type": {
+          "$ref": "#/definitions/OcpiTariffDimensionType"
+        }
+      },
+      "required": [
+        "type",
+        "price",
+        "step_size"
+      ],
+      "type": "object"
+    },
+    "OcpiProfileType": {
+      "enum": [
+        "CHEAP",
+        "FAST",
+        "GREEN",
+        "REGULAR"
+      ],
+      "type": "string"
     },
     "OcpiQuery": {
       "additionalProperties": false,
@@ -1323,6 +2008,94 @@
       ],
       "type": "object"
     },
+    "OcpiSession": {
+      "properties": {
+        "auth_method": {
+          "$ref": "#/definitions/OcpiAuthMethod"
+        },
+        "authorization_reference": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cdr_token": {
+          "$ref": "#/definitions/OcpiCdrToken"
+        },
+        "charging_periods": {
+          "items": {
+            "$ref": "#/definitions/OcpiChargingPeriod"
+          },
+          "type": "array"
+        },
+        "connector_id": {
+          "type": "string"
+        },
+        "country_code": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "end_date_time": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evse_uid": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "kwh": {
+          "format": "double",
+          "type": "number"
+        },
+        "last_updated": {
+          "type": "string"
+        },
+        "location_id": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        },
+        "start_date_time": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/definitions/OcpiSessionStatus"
+        },
+        "total_cost": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OcpiPrice"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id",
+        "id",
+        "start_date_time",
+        "kwh",
+        "cdr_token",
+        "auth_method",
+        "location_id",
+        "evse_uid",
+        "connector_id",
+        "currency",
+        "status",
+        "last_updated"
+      ],
+      "type": "object"
+    },
     "OcpiSessionStatus": {
       "enum": [
         "ACTIVE",
@@ -1333,12 +2106,290 @@
       ],
       "type": "string"
     },
+    "OcpiStartSession": {
+      "properties": {
+        "authorization_reference": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "connector_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "evse_uid": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "location_id": {
+          "type": "string"
+        },
+        "response_url": {
+          "type": "string"
+        },
+        "token": {
+          "$ref": "#/definitions/OcpiToken"
+        }
+      },
+      "required": [
+        "response_url",
+        "token",
+        "location_id"
+      ],
+      "type": "object"
+    },
+    "OcpiTariff": {
+      "properties": {
+        "country_code": {
+          "type": "string"
+        },
+        "currency": {
+          "type": "string"
+        },
+        "elements": {
+          "items": {
+            "$ref": "#/definitions/OcpiTariffElement"
+          },
+          "type": "array"
+        },
+        "id": {
+          "type": "string"
+        },
+        "last_updated": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        },
+        "tariff_alt_text": {
+          "items": {
+            "$ref": "#/definitions/OcpiDisplayText"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "tax_included": {
+          "$ref": "#/definitions/OcpiTaxIncluded"
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id",
+        "id",
+        "currency",
+        "elements",
+        "tax_included",
+        "last_updated"
+      ],
+      "type": "object"
+    },
+    "OcpiTariffDimensionType": {
+      "enum": [
+        "ENERGY",
+        "FLAT",
+        "PARKING_TIME",
+        "TIME"
+      ],
+      "type": "string"
+    },
+    "OcpiTariffElement": {
+      "properties": {
+        "price_components": {
+          "items": {
+            "$ref": "#/definitions/OcpiPriceComponent"
+          },
+          "type": "array"
+        },
+        "restrictions": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OcpiTariffRestrictions"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "price_components"
+      ],
+      "type": "object"
+    },
+    "OcpiTariffRestrictions": {
+      "properties": {
+        "end_time": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "start_time": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object"
+    },
+    "OcpiTax": {
+      "properties": {
+        "amount": {
+          "format": "double",
+          "type": "number"
+        },
+        "name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "amount"
+      ],
+      "type": "object"
+    },
+    "OcpiTaxIncluded": {
+      "enum": [
+        "YES",
+        "NO"
+      ],
+      "type": "string"
+    },
+    "OcpiToken": {
+      "properties": {
+        "contract_id": {
+          "type": "string"
+        },
+        "country_code": {
+          "type": "string"
+        },
+        "default_profile_type": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OcpiProfileType"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "energy_contract": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/OcpiEnergyContract"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "group_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "issuer": {
+          "type": "string"
+        },
+        "language": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "last_updated": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/definitions/OcpiTokenType"
+        },
+        "uid": {
+          "type": "string"
+        },
+        "valid": {
+          "type": "boolean"
+        },
+        "visual_number": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "whitelist": {
+          "$ref": "#/definitions/OcpiWhitelistType"
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id",
+        "uid",
+        "type",
+        "contract_id",
+        "issuer",
+        "valid",
+        "whitelist",
+        "last_updated"
+      ],
+      "type": "object"
+    },
+    "OcpiTokenIdentity": {
+      "description": "The reader may only have a UID, a type and the identity of its routed\neMSP. Pin the contract as well when the host already knows it.",
+      "properties": {
+        "contract_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "country_code": {
+          "type": "string"
+        },
+        "party_id": {
+          "type": "string"
+        },
+        "type": {
+          "$ref": "#/definitions/OcpiTokenType"
+        },
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "country_code",
+        "party_id",
+        "uid",
+        "type"
+      ],
+      "type": "object"
+    },
     "OcpiTokenType": {
       "enum": [
         "AD_HOC_USER",
         "APP_USER",
+        "EMAID",
         "OTHER",
         "RFID"
+      ],
+      "type": "string"
+    },
+    "OcpiWhitelistType": {
+      "enum": [
+        "ALWAYS",
+        "ALLOWED",
+        "ALLOWED_OFFLINE",
+        "NEVER"
       ],
       "type": "string"
     },
@@ -1509,6 +2560,43 @@
         },
         {
           "additionalProperties": false,
+          "description": "A delayed write or clear may only affect this open sale.",
+          "properties": {
+            "kind": {
+              "const": "session_constraint",
+              "type": "string"
+            },
+            "kw": {
+              "format": "float",
+              "type": [
+                "number",
+                "null"
+              ]
+            },
+            "session": {
+              "$ref": "#/definitions/SessionId"
+            },
+            "source": {
+              "type": "string"
+            },
+            "until": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "session",
+            "source"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "charger": {
               "$ref": "#/definitions/ChargerId"
@@ -1644,6 +2732,38 @@
             "kind",
             "charger",
             "reservation"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Atomically update a live hold at the same site. An old request\ncannot recreate a cancelled reservation or take a replacement pad.",
+          "properties": {
+            "charger": {
+              "$ref": "#/definitions/ChargerId"
+            },
+            "expected": {
+              "$ref": "#/definitions/Reservation"
+            },
+            "kind": {
+              "const": "replace_reservation",
+              "type": "string"
+            },
+            "target": {
+              "$ref": "#/definitions/ChargerId"
+            },
+            "until": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "charger",
+            "target",
+            "expected",
+            "until"
           ],
           "type": "object"
         },
@@ -2348,7 +3468,7 @@
         },
         "random_faults": {
           "default": false,
-          "description": "Scripted runs only receive explicit faults by default. Enable this\nto sample wear and connector incidents on a separate seeded stream.",
+          "description": "Scripted runs only receive explicit faults by default. Enable this\nto sample wear, connector incidents and radio and internet outages\non separate seeded streams.",
           "type": "boolean"
         },
         "seed": {
@@ -2838,7 +3958,7 @@
         "name": "Canal Street"
       }
     ],
-    "interface": 8,
+    "interface": 9,
     "max_requests": 32,
     "ocpi": {
       "commands": [

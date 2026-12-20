@@ -74,7 +74,19 @@ The game, engine and server share [Bevy 0.20.1](https://github.com/bevyengine/be
 
 ### Native
 
-From the repository root with [stable Rust](https://rustup.rs/) installed, run `cargo run --locked` for 3D or `cargo run --locked -- --2d` for the classic overhead game. The `cargo v2` alias still launches in 3D. Use `cargo v2-dev` for a muted development build. To practice a repair in isolation, run `cargo v2 --garage --mute`.
+Install [stable Rust](https://rustup.rs/). Run `rustc --version` from inside the checkout. A directory override in a previous clone does not carry over. If your stable toolchain is older than the minimum above, run `rustup update stable`.
+
+On Ubuntu, install the compiler and libraries for audio, input, X11 and Wayland before your first build.
+
+```sh
+sudo apt-get update
+sudo apt-get install -y build-essential pkg-config libudev-dev libasound2-dev \
+  libxkbcommon-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev libwayland-dev
+```
+
+From the repository root, run `cargo run --locked` for 3D or `cargo run --locked -- --2d` for the classic overhead game. The `cargo v2` alias also launches in 3D. Use `cargo v2-dev` for a muted development build. To practice a repair in isolation, run `cargo v2 --garage --mute`.
+
+To verify a fresh checkout, run `cargo build --locked`, launch the game and close it after the operator picker appears. Run `cargo test --locked --workspace --all-features` and check that `git status --porcelain` is empty.
 
 ### WASM
 

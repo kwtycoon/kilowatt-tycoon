@@ -4,26 +4,33 @@
 mod billing;
 mod commands;
 mod identity;
+mod preferences;
 mod profiles;
 mod projection;
+mod reservations;
+mod starts;
+mod tokens;
 pub mod types;
 mod wire;
 
 use chrono::{DateTime, SecondsFormat, Utc};
 use commands::{Authorization, Callback, Effect, Grant};
 pub use identity::{evse_uid, session_id};
+use indexmap::IndexMap;
 pub use kwt_server::adapter::{CommandRequest, CommandSource};
 use kwt_server::{
     AttemptId, ChargerId, ChargerStatus, CommandOutcome, CommandStatus, Contact, EnergyRate, HZ,
-    InstalledCharger, LocationId, MeterReading, Network, Operation, Reservation, SessionId,
-    Transition,
+    InstalledCharger, LocationId, MeterReading, Network, Operation, PowerConstraint, Reservation,
+    SessionId, Transition,
     adapter::{Commands, Timeline},
 };
+use preferences::Goal;
 use profiles::Schedule;
 use projection::{Port, Record};
+use reservations::Booking;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use types::*;
 use wire::{Cached, Delivery, valid_url};
 pub use wire::{
@@ -32,7 +39,7 @@ pub use wire::{
 };
 
 pub const VERSION: &str = "2.3.0";
-pub const CHECKPOINT_VERSION: u32 = 3;
+pub const CHECKPOINT_VERSION: u32 = 4;
 
 /// Hosts can give each site its own advertised geography. The default is
 /// explicitly a private simulation fixture with no real-world address.
@@ -62,6 +69,16 @@ impl Default for Address {
     }
 }
 
+/// An authenticated eMSP may see and operate on its own customers' sessions.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcpiParty"))]
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Party {
+    pub country_code: String,
+    pub party_id: String,
+}
+
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[cfg_attr(feature = "schema", schemars(rename = "OcpiConfig"))]
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -73,6 +90,9 @@ pub struct Config {
     /// Omit only when the party has an exclusive identifier space.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub network_code: Option<String>,
+    /// Omit for a private simulator that needs the entire local ledger.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub emsp: Option<Party>,
     pub name: String,
     pub currency: String,
     pub base_url: String,
@@ -87,6 +107,7 @@ impl Default for Config {
             country_code: CPO_COUNTRY_CODE.into(),
             party_id: CPO_PARTY_ID.into(),
             network_code: None,
+            emsp: None,
             name: "Kilowatt Tycoon".into(),
             currency: CURRENCY.into(),
             base_url: "https://example.invalid/ocpi".into(),
@@ -98,7 +119,25 @@ impl Default for Config {
     }
 }
 impl Config {
+    fn permits(&self, country: &str, party: &str) -> bool {
+        self.emsp.as_ref().is_none_or(|p| {
+            p.country_code.eq_ignore_ascii_case(country) && p.party_id.eq_ignore_ascii_case(party)
+        })
+    }
+
+    fn visible(&self, record: &Record) -> bool {
+        let token = &record.value.cdr_token;
+        self.emsp.is_none() || record.roaming && self.permits(&token.country_code, &token.party_id)
+    }
+
     fn validate(&self) -> Result<(), String> {
+        if self
+            .emsp
+            .as_ref()
+            .is_some_and(|p| !tokens::valid_owner(&p.country_code, &p.party_id))
+        {
+            return Err("invalid eMSP identity".into());
+        }
         if self.network_code.as_ref().is_some_and(|code| {
             code.len() != 3
                 || !code
@@ -156,15 +195,20 @@ pub struct Cpo {
     locations: BTreeMap<u32, Location>,
     ports: BTreeMap<String, Port>,
     rate_ids: BTreeMap<u32, String>,
-    tariffs: BTreeMap<String, Tariff>,
-    sessions: BTreeMap<String, Record>,
-    cdrs: BTreeMap<String, Cdr>,
+    // Keep creation order stable as an eMSP walks successive pages.
+    tariffs: IndexMap<String, Tariff>,
+    sessions: IndexMap<String, Record>,
+    cdrs: IndexMap<String, Cdr>,
     tokens: BTreeMap<String, Value>,
-    bindings: BTreeMap<String, String>,
+    offline_denied: BTreeSet<String>,
+    bindings: BTreeMap<String, tokens::Binding>,
+    supervised: BTreeSet<u32>,
+    starts: BTreeMap<String, starts::WaitingStart>,
+    next_booking: u64,
+    bookings: BTreeMap<String, Booking>,
     commands: Commands<Effect>,
     pending: BTreeMap<String, Callback>,
     profiles: BTreeMap<String, Schedule>,
-    applied: BTreeMap<String, f32>,
     outbox: BTreeMap<u64, Delivery>,
     next: u64,
     recent: VecDeque<Cached>,
@@ -185,15 +229,23 @@ impl Cpo {
             locations: BTreeMap::new(),
             ports: BTreeMap::new(),
             rate_ids: BTreeMap::new(),
-            tariffs: BTreeMap::new(),
-            sessions: BTreeMap::new(),
-            cdrs: BTreeMap::new(),
+            tariffs: IndexMap::new(),
+            sessions: IndexMap::new(),
+            cdrs: IndexMap::new(),
             tokens: BTreeMap::new(),
+            offline_denied: BTreeSet::new(),
             bindings: BTreeMap::new(),
+            supervised: network
+                .sites
+                .iter()
+                .filter_map(|(&id, site)| site.config.supervised.then_some(id))
+                .collect(),
+            starts: BTreeMap::new(),
+            next_booking: 1,
+            bookings: BTreeMap::new(),
             commands: Commands::default(),
             pending: BTreeMap::new(),
             profiles: BTreeMap::new(),
-            applied: BTreeMap::new(),
             outbox: BTreeMap::new(),
             next: 0,
             recent: VecDeque::new(),
@@ -222,7 +274,7 @@ impl Cpo {
             cpo.locations.insert(id.0, location);
             cpo.price(id, station.tariff.mode, station.price_per_kwh);
             for o in station.outlets {
-                if o.contact.is_some() || o.constraints.contains_key("ocpi") {
+                if o.contact.is_some() {
                     return Err(
                         "existing contact or profile requires a matching CPO checkpoint".into(),
                     );
@@ -233,7 +285,7 @@ impl Cpo {
                     .get_mut(&cpo.config.evse_uid(o.charger_id))
                     .unwrap();
                 port.reservation = o.reservation.clone();
-                port.other_kw = o.limit;
+                port.observe_limits(o);
             }
             cpo.send_location(id.0);
         }
@@ -249,6 +301,11 @@ impl Cpo {
     }
     pub fn config(&self) -> &Config {
         &self.config
+    }
+    fn peer_record(&self, id: &str) -> Option<&Record> {
+        self.sessions
+            .get(&id.to_ascii_uppercase())
+            .filter(|r| self.config.visible(r))
     }
     pub fn cursor(&self) -> u64 {
         self.clock.cursor
@@ -270,17 +327,21 @@ impl Cpo {
             self.price(station.id, station.tariff.mode, station.price_per_kwh);
             for outlet in station.outlets {
                 if let Some(port) = self.ports.get_mut(&self.config.evse_uid(outlet.charger_id)) {
-                    port.other_kw = outlet
-                        .constraints
-                        .iter()
-                        .filter(|(k, _)| k.as_str() != "ocpi")
-                        .map(|(_, v)| v.kw)
-                        .reduce(f32::min);
+                    port.observe_limits(outlet);
+                    let driver = outlet.contact.as_ref().and_then(|c| {
+                        network.sites[&station.id.0]
+                            .observations()
+                            .active
+                            .get(&c.visit)
+                    });
+                    port.driver_kwh = driver.map(|d| d.target_kwh);
+                    port.driver_kw = driver.and_then(|d| d.max_charge_kw);
                 }
             }
         }
         self.expire_commands();
         self.advance_profiles();
+        self.advance_preferences();
         Ok(())
     }
     fn check(&self, network: &Network) -> Result<(), String> {
@@ -292,10 +353,14 @@ impl Cpo {
                 self.format
             ));
         }
-        if network.equipment().count() != self.ports.len()
+        self.check_tokens()?;
+        self.check_starts()?;
+        if self.next_booking == 0
+            || network.equipment().count() != self.ports.len()
             || !self.locations.keys().eq(network.sites.keys())
             || self.locations.iter().any(|(&site, location)| {
-                location.id != self.config.location_id(LocationId(site))
+                self.supervised.contains(&site) != network.sites[&site].config.supervised
+                    || location.id != self.config.location_id(LocationId(site))
                     || location.country_code != self.config.country_code
                     || location.party_id != self.config.party_id
             })
@@ -313,14 +378,18 @@ impl Cpo {
             {
                 return Err("CPO charger state differs from simulation".into());
             }
-            if o.charging {
-                let record = o
-                    .contact
-                    .as_ref()
-                    .and_then(|c| c.session)
-                    .and_then(|key| self.sessions.get(&self.config.session_id(key)))
-                    .ok_or("missing OCPI session")?;
-                if record.value.status != SessionStatus::Active || record.meter.meter_wh != o.wh {
+            if o.charging != p.session_id.is_some()
+                || !o.charging && (p.preference.is_some() || p.watch.is_some())
+            {
+                return Err("OCPI contact differs from simulation".into());
+            }
+            if let Some(id) = &p.session_id {
+                let record = self.sessions.get(id).ok_or("missing OCPI session")?;
+                let charge = record.charge.as_ref().ok_or("missing OCPI charge")?;
+                if record.value.status != SessionStatus::Active
+                    || charge.meter.meter_wh != o.wh
+                    || Some(charge.key) != o.contact.as_ref().and_then(|c| c.session)
+                {
                     return Err("OCPI meter mismatch".into());
                 }
             }
@@ -328,18 +397,96 @@ impl Cpo {
         if self.cdrs.keys().any(|id| !self.sessions.contains_key(id)) {
             return Err("orphaned OCPI CDR".into());
         }
+        for (uid, b) in &self.bookings {
+            let port = self.ports.get(uid).ok_or("missing reservation EVSE")?;
+            let session = self
+                .session(&self.config.reservation_id(b.serial))
+                .ok_or("missing reservation session")?;
+            if session.status != SessionStatus::Reservation
+                || session.evse_uid != *uid
+                || b.uid != *uid
+                || b.started > self.clock.tick
+                || port
+                    .contact
+                    .as_ref()
+                    .is_some_and(|c| c.connected_tick < b.started)
+                || b.authorized > self.clock.tick
+                || port.reservation.as_ref() != Some(&b.hold)
+                    && !port
+                        .contact
+                        .as_ref()
+                        .is_some_and(|c| c.visit == b.hold.visit && c.session.is_none())
+            {
+                return Err("reservation differs from simulation".into());
+            }
+        }
         for (id, record) in &self.sessions {
-            if *id != self.config.session_id(record.key)
-                || record.value.id != *id
-                || record.meter.session != record.key
-                || record.meter.energy_wh / 1000. != record.value.kwh
-                || !record
+            let session = &record.value;
+            if session.id != *id
+                || record.roaming && !self.config.visible(record)
+                || record.reservation.is_some() && !record.roaming
+                || record.reservation.is_some_and(|n| {
+                    n == 0 || n >= self.next_booking || self.config.reservation_id(n) != *id
+                })
+            {
+                return Err("invalid saved OCPI identity".into());
+            }
+            let Some(charge) = &record.charge else {
+                let held = self
+                    .bookings
+                    .get(&session.evse_uid)
+                    .is_some_and(|b| Some(b.serial) == record.reservation);
+                if record.reservation.is_none()
+                    || session.kwh != 0.
+                    || self.cdrs.contains_key(id)
+                    || !matches!(
+                        session.status,
+                        SessionStatus::Reservation | SessionStatus::Completed
+                    )
+                    || held != (session.status == SessionStatus::Reservation)
+                    || held == session.end_date_time.is_some()
+                {
+                    return Err("invalid saved reservation".into());
+                }
+                continue;
+            };
+            if record.reservation.is_none() && *id != self.config.session_id(charge.key)
+                || charge.meter.session != charge.key
+                || charge.meter.energy_wh / 1000. != session.kwh
+                || !charge
                     .billing
-                    .valid(&record.value, self.clock.tick, self.cdrs.get(id))
-                || (record.value.status == SessionStatus::Completed) != self.cdrs.contains_key(id)
+                    .valid(session, charge.started, &self.clock, self.cdrs.get(id))
+                || !matches!(
+                    session.status,
+                    SessionStatus::Active | SessionStatus::Completed
+                )
+                || (session.status == SessionStatus::Completed) != self.cdrs.contains_key(id)
+                || session.status == SessionStatus::Active
+                    && !self
+                        .ports
+                        .get(&session.evse_uid)
+                        .is_some_and(|p| p.session_id.as_ref() == Some(id))
             {
                 return Err("invalid saved session or CDR".into());
             }
+        }
+        let active = |id: &str| {
+            self.peer_record(id)
+                .is_some_and(|s| s.value.status == SessionStatus::Active)
+        };
+        if self
+            .profiles
+            .iter()
+            .any(|(id, schedule)| !active(id) || !schedule.valid())
+            || self.commands.contexts().any(|effect| match effect {
+                Effect::Preference { session, .. } => !active(session),
+                Effect::Profile { session, next, .. } => {
+                    !active(session) || next.as_ref().is_some_and(|s| !s.valid())
+                }
+                _ => false,
+            })
+        {
+            return Err("invalid OCPI session controls".into());
         }
         Ok(())
     }

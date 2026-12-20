@@ -40,15 +40,28 @@ async function reply(page, id, outcome, expected = true) {
 
 async function observe(page, snapshot, index = 0) {
   const site = snapshot.sites[index]
-  await page.waitForFunction(({ id, kw, energy, day, seconds }) => {
-    const b = window.__kwtycoon_bridge
-    return b?.perspective && b.viewed_site_id === id && Math.abs(b.site_kw - kw) < 0.001 &&
-      Math.abs(b.energy_kwh - energy) < 0.00001 && b.day_number === day &&
-      Math.abs(b.game_time - seconds) < 0.01
-  }, {
-    id: site.id, kw: site.grid.vehicle_kw, energy: snapshot.delivered_wh / 1000,
+  // The meter is f64 Wh. GameState and the bridge serialize f32 kWh with
+  // the shortest round-trip decimal. Beyond 128 kWh its distance from the
+  // meter can exceed 0.00001 kWh. Compare exactly at the HUD precision.
+  const expected = {
+    id: site.id, kw: site.grid.vehicle_kw, energy: Math.fround(snapshot.delivered_wh / 1000),
     day: snapshot.clock.utc_day, seconds: site.local_seconds
-  })
+  }
+  try {
+    await page.waitForFunction(({ id, kw, energy, day, seconds }) => {
+      const b = window.__kwtycoon_bridge
+      return b?.perspective && b.viewed_site_id === id && Math.abs(b.site_kw - kw) < 0.001 &&
+        Math.fround(b.energy_kwh) === energy && b.day_number === day &&
+        Math.abs(b.game_time - seconds) < 0.01
+    }, expected)
+  } catch (cause) {
+    const b = await state(page).catch(() => null)
+    const actual = b && {
+      id: b.viewed_site_id, kw: b.site_kw, energy: b.energy_kwh,
+      day: b.day_number, seconds: b.game_time, perspective: b.perspective,
+    }
+    throw new Error('HUD mismatch ' + JSON.stringify({ tick: snapshot.tick, expected, actual }), { cause })
+  }
 }
 
 async function send(page, snapshot, resync = false, tick = snapshot.tick) {

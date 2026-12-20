@@ -14,7 +14,7 @@ The same charger can be reached from the scene, a fault row, a live notification
 | Technician status | Incident | Read | Routed | Required | Read availability, assigned station, queue and travel or repair time. Mark the active charger only after resolving the correct site’s cabinet. | [Fn.spawn_technician_section](../../src/ui/sidebar/operations_panel.rs) |
 | Walk-in demand by connector | Demand | Read | Routed | Required | Read visits and no matches separately for J1772, CCS1, NACS and MCS. Late joins and restores use the station’s counters. | [Ui.OperationsContent](../../src/ui/sidebar/operations_panel.rs) |
 | Station equipment | Cabinet | Read | Routed | Required | Count the chargers and their average health for this lot. Show covered equipment, canopy benefits and automation tier. | [Fn.spawn_equipment_section](../../src/ui/sidebar/operations_panel.rs), Automation.None, Automation.Detect, Automation.Optimize |
-| Radio and weak link | Cabinet | Read | Routed | Required | Inspect measured signal, noise and interference, SINR, coverage, fault risk and booster count by station. Use lot centre when there are no pads. | [Fn.spawn_rf_stats_section](../../src/ui/sidebar/operations_panel.rs) |
+| Radio and weak link | Cabinet | Read | Routed | Required | Inspect measured signal, noise and interference, SINR, connection state, chargers connected, coverage and booster count by station. Use lot centre when there are no pads. | [Fn.spawn_rf_stats_section](../../src/ui/sidebar/operations_panel.rs) |
 | Cycle traffic | Demand | Write | Routed | Required | At the selected site, Off, Low, Medium and High scale future realistic and custom arrivals. Accelerated waves, scheduled visits and fleet bookings keep their explicit timetables. | Deck.Traffic, Gauge.Traffic, Game.Traffic |
 | Off | Demand | Write | Routed | Required | Stop new unscheduled walk-ins. Keep active visits and explicit schedules. | Usage.Off |
 | Low | Demand | Write | Routed | Required | Use 5% of regular walk-in intensity. Confirm on the next eligible arrival. | Usage.Low |
@@ -32,10 +32,10 @@ The same charger can be reached from the scene, a fault row, a live notification
 | Cable, K | Cabinet | Local | View | Required | Frame the fitted lead and connection. Do not move the actual connector. | Bay.Cable, Zoom.Cable |
 | Close inspector | View | Local | View | Required | Close or use Escape. A changed selection cannot redirect the previous unit’s queued action. | Bay.Close, [Fn.close_radial_menu_on_deselect](../../src/ui/radial_menu.rs), [Fn.handle_dismiss_layer_click](../../src/ui/radial_menu.rs) |
 | State and output | Cabinet | Read | View | Required | Read operational state, measured kW and relative power. Show repair and jam states first. A seated visit awaiting permission must never appear available. Distinguish requested and delivered output, faults and withdrawal. | Detail.Status, Detail.Power, MeterBar.Power, [Fn.status](../../v2/live/inspect/network.rs) |
-| Condition and protection | Cabinet | Read | Partial | Required | Read health, reliability or online module count, coverage and applicable PV protection. Reflect rack and service changes as well as incidents. | Detail.Health, Detail.Reliability, Detail.Coverage |
+| Condition and protection | Cabinet | Read | Routed | Required | Show the selected cabinet’s health, online modules or reliability, coverage and applicable canopy protection. Refresh from the new installation after a refit. | Detail.Health, Detail.Reliability, Detail.Coverage |
 | Active visit | Attempt | Read | Routed | Required | Both tabs inspect the current visit, driver, power, energy and charging status. The active attempt identifies the operation. | Detail.SessionTitle, Detail.Driver, Detail.Progress, Detail.Rate, MeterBar.Charge |
-| Unit history | Cabinet | Read | Partial | Required | Read daily and lifetime sessions and revenue. Preserve counters across day rollover. Replacing a unit starts a new physical identity. | Detail.Today, Detail.Lifetime, Detail.Sessions, Detail.Revenue |
-| Recommended next action | Incident | Read | Partial | Required | Recompute recommendations from current fault, service eligibility, queued work and operator location. Show a reason when unavailable. | Detail.Tech, Detail.Guidance, [Fn.handle_radial_menu_buttons](../../src/ui/radial_menu.rs) |
+| Unit history | Cabinet | Read | Routed | Required | Read today’s and lifetime kWh plus lifetime sessions and revenue for the installed serial. Split the energy of an open visit at midnight. A replacement starts with its own history. | Detail.Today, Detail.Lifetime, Detail.Sessions, Detail.Revenue |
+| Recommended next action | Incident | Read | Routed | Required | Use the current fault, service assignment, actor location, stock and parts quote. Show the reason a job cannot proceed. Keep confirmed work separate from an offer. | Detail.Tech, Detail.Guidance, [Fn.handle_radial_menu_buttons](../../src/ui/radial_menu.rs) |
 | Connector health | Cabinet | Read | View | Required | Show the lead in use, type, wear and recommended inspection. Open the existing workshop for detail. | Detail.Connector |
 
 ## Repair and protect
@@ -47,7 +47,7 @@ The same charger can be reached from the scene, a fault row, a live notification
 | Hard reboot | Incident | Write | Routed | Required | The same button chooses hard reboot for firmware faults. The two cooldowns run independently. | Remote.HardReboot, Fault.FirmwareFault |
 | Book or dispatch technician | Incident | Write | Routed | Required | Dispatch a reported physical fault once. Both tabs show travel, work remaining and the invoice. A returning observer sees the same job. | Service.Dispatch, Game.Dispatch |
 | Ground fault | Incident | Auto | Routed | Required | Settle parts, labour and coverage once for the repair attempt. Charging resumes after recovery. | Fault.GroundFault |
-| Cable damage | Incident | Auto | Partial | Required | Identify the installed lead, mark service needed and preserve the quote and occupied bay constraints. | Fault.CableDamage |
+| Cable damage | Incident | Auto | Routed | Required | Identify the installed lead and spare needed. Show the quote before approval and replace only the damaged lead after service. A busy cabinet retains its current visit. | Fault.CableDamage |
 | Stolen cable | Incident | Auto | Gap | NET-010 | Project the physical theft and missing lead. Use the correct warranty exclusion and repair cost. Threat simulation is absent in the connected company. | Fault.CableTheft |
 | Stuck plug and release | Incident | Auto | Routed | Required | Recheck the release ticket on arrival. One authorized responder frees the driver. Show release and departure from host readings, including when work spans a restore. | Fault.StuckConnector, Remote.ReleaseConnector |
 | Buy or remove cable protection | Cabinet | Write | Guarded | NET-010 | Solo uses the unit-specific price, protection and available cash. Omit both connected actions and reject either request at the host before any change or refund. | Service.UpgradeAntiTheft, Game.CableProtection |
@@ -82,7 +82,7 @@ The same charger can be reached from the scene, a fault row, a live notification
 
 | Control | Object | Access | Today | Release | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| Inspect or exit, I | Cabinet | Local | Partial | Required | Open the connector bench from the inspector or I. Cancel preview or confirmation, then return. Solo pauses here. A connected bench must leave the shared clock running. | Lab.Back, Lab.Cancel, Bench.Title, Bench.Controls, Bench.Mode, Bench.Status, [Fn.control](../../v2/live/workshop.rs) |
+| Inspect or exit, I | Cabinet | Local | View | Required | Open the bench via the inspector or I. Discard temporary wear, scrub position and fitting previews on exit. Solo pauses for inspection. The host and other players continue in connected play. | Lab.Back, Lab.Cancel, Bench.Title, Bench.Controls, Bench.Mode, Bench.Status, [Fn.control](../../v2/live/workshop.rs) |
 | Select the lead | Cabinet | Local | View | Required | Inspect A or B where installed. Rebuild the pin model and compatible inlet when the family changes. | Lab.Head, Bench.Label, Bench.Count |
 | Compare an inlet | Cabinet | Local | View | Required | Choose an inlet family or follow the connected driver. This is an inspection choice. | Lab.Inlet, Bench.Summary, Bench.Detail |
 | Plug or inlet view | View | Local | View | Required | Rotate and zoom the physical model. Preserve the live connection on the station. | Lab.View, Study.Plug, Study.Inlet, Bench.Callout, Bench.Contacts, [Fn.Input.orbit](../../v2/live/workshop.rs) |
@@ -96,9 +96,9 @@ The same charger can be reached from the scene, a fault row, a live notification
 
 | Control | Object | Access | Today | Release | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| Standard labor | Incident | Read | Partial | Required | Use the regular rate if there is no prior hero repair and the hero is away. Quote against current coverage, site and task. | Rate.Standard |
-| Watching the technician | Incident | Read | Partial | Required | The solo rate is 1.5× when a hero is at the charger without prior work. Show this before accepting a dispatch and verify the settlement uses that basis. | Rate.Watching |
-| Prior hero work | Incident | Read | Partial | Required | Earlier hero service takes precedence at 2×. A fresh join must retain the prior work and the applicable quote. | Rate.PriorWork |
+| Standard labor | Incident | Read | Routed | Required | Quote $150/h for a cabinet with no prior hero repair and no guard. Apply the selected plan to the accepted quote. | Rate.Standard |
+| Watching the technician | Incident | Read | Routed | Required | A guard on a cabinet without prior hero work raises labor to 1.5×. Keep the accepted rate through travel, service and restart. | Rate.Watching |
+| Prior hero work | Incident | Read | Routed | Required | Prior hero repair of the same serial takes precedence at 2×. A rejoin shows the same quote and a neighboring or replacement cabinet has independent history. | Rate.PriorWork |
 
 ## What the reported charger state means
 
@@ -110,4 +110,4 @@ The same charger can be reached from the scene, a fault row, a live notification
 | Charging | Attempt | Read | Routed | Required | An open session has its own identity. Read actual kW and Wh and offer Stop only for a matching active session. | Status.Charging |
 | Suspended | Attempt | Read | Routed | Required | Preserve the open session during a zero-power interval. Never count it as a second admission or settlement. | Status.Suspended |
 | Unavailable | Cabinet | Read | Routed | Required | Distinguish withdrawal from completed disablement. Recheck availability after the last fitted vehicle clears. | Status.Unavailable |
-| Faulted | Incident | Read | Partial | Required | Follow detection, diagnosis and repair. Keep a currently jammed lead or active repair visible. Check that the state and detected-fault notice use the intended audience and detection time. | Status.Faulted |
+| Faulted | Incident | Read | Routed | Required | Show active faults and work on the affected hardware. Post a fault card only on reported detection and preserve subsequent recovery in activity, even between polls. | Status.Faulted |

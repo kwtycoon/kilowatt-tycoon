@@ -1,0 +1,331 @@
+{
+  "checkpoints": {
+    "company": 3,
+    "network": 8,
+    "ocpi": 3,
+    "ocpp": 2,
+    "players": 1,
+    "station": 4
+  },
+  "company": "2.0.0-alpha.0",
+  "format": 1,
+  "game": "2.0.0-alpha.0",
+  "interface": 8,
+  "layout_revisions": {
+    "Edison": [
+      171,
+      234,
+      65,
+      177,
+      149,
+      64,
+      155,
+      49,
+      127,
+      114,
+      207,
+      42,
+      204,
+      67,
+      234,
+      173,
+      239,
+      37,
+      160,
+      15,
+      250,
+      246,
+      156,
+      190,
+      246,
+      196,
+      220,
+      153,
+      32,
+      96,
+      23,
+      234
+    ],
+    "EightBay": [
+      13,
+      120,
+      25,
+      99,
+      198,
+      92,
+      88,
+      50,
+      101,
+      217,
+      199,
+      63,
+      177,
+      218,
+      221,
+      224,
+      51,
+      172,
+      64,
+      195,
+      44,
+      141,
+      131,
+      153,
+      54,
+      242,
+      67,
+      17,
+      93,
+      101,
+      46,
+      220
+    ],
+    "Express": [
+      145,
+      37,
+      93,
+      176,
+      152,
+      250,
+      28,
+      162,
+      180,
+      232,
+      74,
+      193,
+      178,
+      149,
+      187,
+      243,
+      108,
+      69,
+      128,
+      31,
+      128,
+      211,
+      196,
+      191,
+      242,
+      5,
+      199,
+      170,
+      43,
+      149,
+      112,
+      118
+    ],
+    "FirstStreet": [
+      241,
+      180,
+      142,
+      230,
+      140,
+      61,
+      237,
+      219,
+      181,
+      173,
+      113,
+      218,
+      107,
+      180,
+      26,
+      101,
+      42,
+      62,
+      205,
+      165,
+      127,
+      116,
+      133,
+      90,
+      8,
+      6,
+      115,
+      36,
+      215,
+      19,
+      132,
+      236
+    ]
+  },
+  "protocols": {
+    "ocpi": "2.3.0",
+    "ocpp": [
+      "ocpp1.6",
+      "ocpp2.0.1"
+    ]
+  },
+  "tick_hz": 30,
+  "bindings": [
+    {
+      "file": "package.json",
+      "bytes": 821,
+      "sha256": "223e07f99c4e5e6a59e4d0ea32cc5650fdcc19dfbd306986a6bd42115415e754"
+    },
+    {
+      "file": "kwt_host.js",
+      "bytes": 76778,
+      "sha256": "231553890447ff0160721c5ae40a7ad33a2195fa81696c5781d35b15aa735e3b"
+    },
+    {
+      "file": "kwt_host_bg.wasm",
+      "bytes": 5118587,
+      "sha256": "49edea5d8709a1f5cd05b6a1303303baf4752c4ba5b015b0820b27b28dda1e5f"
+    },
+    {
+      "file": "kwt_host.d.ts",
+      "bytes": 7795,
+      "sha256": "3f7f5788cbfcb62228b569812cef09f0c4d59ecb47a07733daddee82f32b38db"
+    },
+    {
+      "file": "kwt_host_bg.wasm.d.ts",
+      "bytes": 6828,
+      "sha256": "0e9108a78221e8b11b31468355c1079649638862635a2f6f5549ace4a51d3b20"
+    },
+    {
+      "file": "module.d.ts",
+      "bytes": 65,
+      "sha256": "35ba1809189efbb57c2a44d2ab35ae311139825c289652f8d6bc63012b393d61"
+    },
+    {
+      "file": "api.d.mts",
+      "bytes": 6273,
+      "sha256": "f671f8a81e7af6138642fd20b2cc5b4e9595971aab788680d5875a8525edc5b7"
+    },
+    {
+      "file": "index.mjs",
+      "bytes": 127,
+      "sha256": "8f1b519f8699f6b5cda85d0e70d8178270af32eb1938fdcc3a3f06bb630599c3"
+    },
+    {
+      "file": "index.d.mts",
+      "bytes": 127,
+      "sha256": "8f1b519f8699f6b5cda85d0e70d8178270af32eb1938fdcc3a3f06bb630599c3"
+    },
+    {
+      "file": "contract.mjs",
+      "bytes": 12548,
+      "sha256": "cb0f77c750437db4ae8b759a54f41efe75aee412ed99d18adb7dff31978abd79"
+    },
+    {
+      "file": "contract.d.mts",
+      "bytes": 41523,
+      "sha256": "6b2133cb7443f58b01a918afe3c7891be10b2d4d8e74403839beb705c6a88592"
+    },
+    {
+      "file": "embedding.schema.json",
+      "bytes": 72703,
+      "sha256": "952fa0cd55eb83b3e9af209e012b25fbf4a9c2d6d8d2ef4baeb7cfd2fecc518d"
+    },
+    {
+      "file": "sdk.mjs",
+      "bytes": 3112,
+      "sha256": "ccb4d6bb517198af7999b5a02152b08132fc3d31d156c9fea729a7bd9f7f9a0d"
+    },
+    {
+      "file": "sdk.d.mts",
+      "bytes": 2897,
+      "sha256": "9508bcb0133c1ec1afe997d03cabf2da69db16d400cffb7b7e5368c9d0ed7f75"
+    },
+    {
+      "file": "encode.mjs",
+      "bytes": 549,
+      "sha256": "ca556360bb28c6385452d3f2992d6667c429d3ed44a738211cad6e7e9ed6fff5"
+    },
+    {
+      "file": "examples/scenario.mjs",
+      "bytes": 5332,
+      "sha256": "c6a8a50dceebb4b7863066fce95e8a3eda06046ba6db479ffd8756bdc849d97a"
+    },
+    {
+      "file": "examples/protocol-host.mjs",
+      "bytes": 1872,
+      "sha256": "91d3dbb5d14968b4933904f1482a30a3f3db751e8006ee1d706d0ce2c3cb4e46"
+    },
+    {
+      "file": "examples/node.mjs",
+      "bytes": 483,
+      "sha256": "e3b0ab88e43513ef8e42f9bdb024cb226df74ccc05c84611950d8cc00eaef8b0"
+    },
+    {
+      "file": "examples/node.d.mts",
+      "bytes": 3122,
+      "sha256": "3aff2676195cd12a0761367032350eb74272ee1b5db0960233cf65593d1d3e77"
+    },
+    {
+      "file": "examples/runtime.mjs",
+      "bytes": 316,
+      "sha256": "d73049b072a373249be97e3186b3a1c79bee94c35f418460c4032e0a9e6b4f4b"
+    },
+    {
+      "file": "examples/wasm-host.mjs",
+      "bytes": 2496,
+      "sha256": "a8a88bcc1edb237c4bd4293834bf62235eb6e7eb8ba9cb221c002186d257885f"
+    },
+    {
+      "file": "examples/protocol-group.mjs",
+      "bytes": 6572,
+      "sha256": "c223876a8237cf5a46f12afa379d668dc257ec6844692eaed6f8e1a6d2e02665"
+    },
+    {
+      "file": "examples/protocol-routes.mjs",
+      "bytes": 3657,
+      "sha256": "b54df01bb1226eadd5f83f38e63f3ae84669800687eef8d7c118a422fd63798b"
+    },
+    {
+      "file": "examples/serve.mjs",
+      "bytes": 5678,
+      "sha256": "99fcbfaaec8fabba30dd69f34336fc504bcb6897909bf4add3b2694a63ea3400"
+    },
+    {
+      "file": "examples/serve.d.mts",
+      "bytes": 932,
+      "sha256": "fbcf0a193f36c5b1755683ccf0b694af5dd229796dab670fd6e398c513b545b3"
+    },
+    {
+      "file": "examples/native.mjs",
+      "bytes": 2396,
+      "sha256": "8d773a4c665f7a61414f85f5538396784654c256c720af86b348f6c94a52ac97"
+    },
+    {
+      "file": "examples/connect.js",
+      "bytes": 3068,
+      "sha256": "01f83e68868744cd6ce89026558d37d1bfbc9f3e136b82a6b96fef5af4252368"
+    }
+  ],
+  "browser": [
+    {
+      "file": "index.html",
+      "bytes": 18847,
+      "sha256": "14f70d5c15387896a11e646744f1a05584b3502d423376db5e1a41c1022858a1"
+    },
+    {
+      "file": "kilowatt_tycoon-bf7996fbf578dfd1.d.ts",
+      "bytes": 9846,
+      "sha256": "8ed926e846f1cefc173a9658dbd2cda108aad988b35116265ffcff63bb30f8e2"
+    },
+    {
+      "file": "kilowatt_tycoon-bf7996fbf578dfd1.js",
+      "bytes": 131422,
+      "sha256": "cd685ffd54a01c5475e447b97f78d372f80203d4e013bbc858722683b1d3980f"
+    },
+    {
+      "file": "kilowatt_tycoon-bf7996fbf578dfd1_bg.wasm",
+      "bytes": 91705477,
+      "sha256": "39acf27ac3400b0272d836dafa95a5c5ea47f44cc400eb13962d8053b9d1664d"
+    }
+  ],
+  "packages": [
+    {
+      "file": "kwt-host.tar.gz",
+      "bytes": 1801834,
+      "sha256": "307bb4b23767432e8950c98bb2dff91bedf0067282a25bd92cc95ad5c5551a8d"
+    },
+    {
+      "file": "kwt-game-web.tar.gz",
+      "bytes": 523211799,
+      "sha256": "8cca8e8c3045310808075703cd7c2dabd8abaefca8ee6e6c0c6d4cc6a8e84d07"
+    }
+  ]
+}

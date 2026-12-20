@@ -112,11 +112,11 @@ For example, `{ site: 23, layout: Layout.Edison }` and `{ site: 41, layout: Layo
 
 ## Attach charging protocols in Node
 
-This standalone TypeScript example configures the current cabinets, sets a ceiling before the first tick and reads the OCPI inventory. `ProtocolGroup.attach` creates one station per installed cabinet and one CPO. The embedding application connects peers and drives the [clock and protocol loop](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run).
+This standalone TypeScript example configures the current cabinets, sets a ceiling before the first tick and reads the OCPI inventory. `ProtocolGroup.attach` creates one station per installed cabinet and one CPO. For an eMSP alone, omit `ocpp` and supply `ocpi.emsp` with its country and party ID. To let the eMSP decide admission alongside OCPP, choose `admission: 'ocpi'` and use supervised sites. See [Connect an eMSP](PROTOCOL_INTEGRATION.md#connect-an-emsp) for token import, remote starts and driver preferences. The embedding application connects peers and drives the [clock and protocol loop](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run).
 
 ```ts
 import {
-  CommandStatus, createCompany, handleOcpi, Layout, OcpiMethod, OcpiModule, OcpiStatus,
+  CommandStatus, createCompany, Layout, OcpiModule, readOcpiPage,
   OcppVersion, operate, OperationKind, ProtocolGroup, readEquipment, type SiteConfig,
 } from '@kwt/host/node'
 
@@ -124,7 +124,7 @@ const sites: SiteConfig[] = [{ site: 1, layout: Layout.Express }]
 const company = createCompany({ networkId: 'depot', sites })
 const group = ProtocolGroup.attach(company, {
   ocpp: OcppVersion.V201,
-  ocpi: { network_code: 'DEP' },
+  ocpi: { network_code: 'DEP', emsp: { country_code: 'DE', party_id: 'ABC' } },
 })
 try {
   const [cabinet] = readEquipment(company)
@@ -132,9 +132,8 @@ try {
   const limit = operate(company, { kind: OperationKind.Limit, charger: cabinet.id, kw: 17.25 })
   if (limit.status !== CommandStatus.Applied) throw new Error(limit.reason ?? limit.status)
   group.sync()
-  const reply = handleOcpi(group.cpo, { method: OcpiMethod.Get, path: OcpiModule.Locations })
-  if (reply.body.status_code !== OcpiStatus.Success) throw new Error(reply.body.status_message)
-  console.log(reply.body.data)
+  const { items } = readOcpiPage(group.cpo, OcpiModule.Locations)
+  console.log(items.map(location => location.id))
 } finally {
   group.free()
 }

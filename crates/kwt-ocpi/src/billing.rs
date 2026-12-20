@@ -63,20 +63,66 @@ fn update(period: &mut ChargingPeriod, energy_wh: f64, ticks: u64) {
     period.dimensions[1].volume = if ticks > 0 { kwh / hours(ticks) } else { 0. };
 }
 
+/// Only the metered energy is billed here. Average POWER is a session-only
+/// dimension under OCPI 2.3.0 and must not be copied into the CDR.
+fn energy_periods(session: &Session) -> impl Iterator<Item = ChargingPeriod> + '_ {
+    session
+        .charging_periods
+        .iter()
+        .map(|period| ChargingPeriod {
+            start_date_time: period.start_date_time.clone(),
+            tariff_id: period.tariff_id.clone(),
+            dimensions: period
+                .dimensions
+                .iter()
+                .filter(|d| d.dimension_type == CdrDimensionType::Energy)
+                .cloned()
+                .collect(),
+        })
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Billing {
+    from: u64,
+    reserved_ticks: u64,
     since: u64,
     opening_wh: f64,
     tariffs: Vec<Tariff>,
 }
 
 impl Billing {
-    pub(super) fn new(start: u64) -> Self {
+    pub(super) fn new(start: u64, reservation: Option<(u64, u64)>) -> Self {
+        let (from, contact) = reservation.unwrap_or((start, start));
         Self {
+            from,
+            reserved_ticks: contact - from,
             since: start,
             opening_wh: 0.,
             tariffs: Vec::new(),
         }
+    }
+
+    // The Session clock measures charging. A CDR also includes a prior hold.
+    pub(super) fn start_time(&self, clock: &Timeline) -> String {
+        clock
+            .at(self.from)
+            .to_rfc3339_opts(SecondsFormat::Millis, true)
+    }
+
+    pub(super) fn duration(&self, end: u64) -> f64 {
+        hours(end - self.from)
+    }
+
+    pub(super) fn cdr_periods(&self, session: &Session, clock: &Timeline) -> Vec<ChargingPeriod> {
+        let hold = (self.reserved_ticks > 0).then(|| ChargingPeriod {
+            start_date_time: self.start_time(clock),
+            tariff_id: None,
+            dimensions: vec![CdrDimension {
+                dimension_type: CdrDimensionType::ReservationTime,
+                volume: hours(self.reserved_ticks),
+            }],
+        });
+        hold.into_iter().chain(energy_periods(session)).collect()
     }
 
     pub(super) fn record(
@@ -152,16 +198,37 @@ impl Billing {
         std::mem::take(&mut self.tariffs)
     }
 
-    pub(super) fn valid(&self, session: &Session, tick: u64, cdr: Option<&Cdr>) -> bool {
+    pub(super) fn valid(
+        &self,
+        session: &Session,
+        started: u64,
+        clock: &Timeline,
+        cdr: Option<&Cdr>,
+    ) -> bool {
+        if self.from > started
+            || self.reserved_ticks > started - self.from
+            || self.since < started
+            || self.since > clock.tick
+        {
+            return false;
+        }
         let periods = &session.charging_periods;
         let tariffs = if let Some(bill) = cdr {
+            let Some(end) = wire::timestamp(&bill.end_date_time).map(|t| clock.tick_at(t)) else {
+                return false;
+            };
             if bill.id != session.id
+                || bill.start_date_time != self.start_time(clock)
+                || Some(&bill.end_date_time) != session.end_date_time.as_ref()
+                || end < started
+                || end > clock.tick
+                || bill.total_time != self.duration(end)
                 || bill.session_id.as_ref() != Some(&session.id)
                 || bill.total_energy != session.kwh
                 || bill.currency != session.currency
                 || Some(&bill.total_cost) != session.total_cost.as_ref()
                 || bill.total_energy_cost.as_ref() != session.total_cost.as_ref()
-                || bill.charging_periods != *periods
+                || bill.charging_periods != self.cdr_periods(session, clock)
             {
                 return false;
             }
@@ -170,7 +237,6 @@ impl Billing {
             &self.tariffs
         };
         !periods.is_empty()
-            && self.since <= tick
             && self.opening_wh >= 0.
             && self.opening_wh <= session.kwh * 1000. + 1e-8
             && periods.iter().all(|p| {

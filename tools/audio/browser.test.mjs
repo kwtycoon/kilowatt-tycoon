@@ -86,6 +86,23 @@ test("explicit mute and automation cannot be undone by a saved preference", () =
   }
 });
 
+test("F9 consumes one trusted press during loading and hands the same setting to the game", () => {
+  const x = loader();
+  let stopped = 0;
+  const press = { code: "F9", isTrusted: true, preventDefault() {}, stopImmediatePropagation() { stopped++; } };
+  x.events.keydown({ ...press, isTrusted: false });
+  assert.equal(x.audio.takeLoaderSound(), -1);
+  x.events.keydown(press);
+  x.events.keydown({ ...press, repeat: true });
+  assert.equal(stopped, 2);
+  assert.deepEqual(x.prefs(), { enabled: true, music: "full" });
+  assert.equal(x.audio.takeLoaderSound(), 1);
+  assert.equal(x.audio.takeLoaderSound(), -1);
+  x.events.click();
+  assert.equal(x.audio.takeLoaderSound(), 0);
+  assert.equal(x.prefs().enabled, false);
+});
+
 test("one opening, no padded beat, hold and resume across the canvas handoff", async () => {
   const x = loader();
   assert.equal(x.requests.length, 0);

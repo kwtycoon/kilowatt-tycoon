@@ -9,7 +9,7 @@ publish = false
 # The game opts into Northstar debug drawing separately.
 [features]
 schema = ["dep:schemars"]
-northstar = ["dep:bevy_northstar", "dep:blake3", "dep:xml-rs", "rand/default", "dep:rand_chacha", "dep:getrandom"]
+northstar = ["dep:bevy_northstar", "dep:blake3", "dep:xml-rs", "rand/default", "dep:getrandom"]
 
 [dependencies]
 schemars = { workspace = true, optional = true }
@@ -19,7 +19,7 @@ chrono = { version = "0.4", default-features = false }
 log = "0.4"
 tiled = { version = "0.16", default-features = false }
 rand = { version = "0.9", default-features = false }
-rand_chacha = { version = "0.9", default-features = false, optional = true }
+rand_chacha = { version = "0.9", default-features = false }
 bevy_northstar = { workspace = true, optional = true }
 bevy.workspace = true
 serde = { version = "1", features = ["derive"] }

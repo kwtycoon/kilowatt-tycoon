@@ -12,7 +12,7 @@
     "viewer": "node site-import/host/serve.mjs",
     "viewer:mock": "node site-import/host/serve.mjs",
     "viewer:extension": "node site-import/extension/build.mjs",
-    "test": "node tools/operators/check.mjs && node tools/vehicles.mjs && npm run test:contract",
+    "test": "node tools/operators/check.mjs && node tools/vehicles.mjs && node --test tests/hud-report.test.mjs && npm run test:contract",
     "test:embedded": "node --test tests/embedded-3d.mjs",
     "test:hud": "node --test --test-concurrency=1 tests/hud-3d.mjs tests/manage-3d.mjs tests/feedback-3d.mjs",
     "test:charging": "node --test tests/charging-3d.mjs",

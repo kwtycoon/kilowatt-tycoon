@@ -1,6 +1,8 @@
 # Level 3: Central Fleet Plaza
 
-![Concept](03_central_fleet_plaza_concept.png)
+Original design brief. See the [campaign maps](levels.md#campaign-maps) for current dimensions, equipment limits and rents.
+
+![Overhead view of the original lot](level_03_central_fleet_plaza.png)
 
 ## Site Info
 

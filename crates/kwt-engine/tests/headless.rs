@@ -118,6 +118,13 @@ fn midnight_preserves_open_receipts_and_prices_in_isolated_worlds() {
     assert_eq!(east.periods[0].energy.open, 0.);
     assert!((east.periods[0].energy.settled - before).abs() < 1e-5);
     assert!((east.site().meter.energy.settled + before - 5.).abs() < 1e-5);
+    let daily: f32 = east
+        .world_mut()
+        .query::<&Charger>()
+        .iter(east.world())
+        .map(|c| c.energy_delivered_kwh_today)
+        .sum();
+    assert!((f64::from(daily) - east.site().meter.energy.vehicle).abs() < 1e-5);
     assert!((east.site().revenue - (0.30 * before + 0.60 * (5. - before))).abs() < 1e-4);
 }
 

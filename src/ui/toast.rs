@@ -136,7 +136,7 @@ pub(crate) enum NoticeAction {
     Sell(GridEventType),
     Inspect(Entity),
     #[cfg(feature = "v2")]
-    Admission(Entity, kwt_server::AttemptId),
+    Station(crate::network::StationLink),
     #[cfg(feature = "v2")]
     Review,
     MuteTips,
@@ -158,8 +158,8 @@ impl ToastNotification {
     pub(super) fn headline(&self) -> &str {
         &self.title
     }
-    #[cfg(test)]
-    pub(super) fn action(&self) -> Option<NoticeAction> {
+    #[cfg(any(test, feature = "v2"))]
+    pub(crate) fn action(&self) -> Option<NoticeAction> {
         self.action
     }
 

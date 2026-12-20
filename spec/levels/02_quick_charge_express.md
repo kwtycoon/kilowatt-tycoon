@@ -1,6 +1,8 @@
 # Level 2: Quick Charge Express
 
-![Concept](02_quick_charge_express_concept.png)
+Original design brief. See the [campaign maps](levels.md#campaign-maps) for current dimensions, equipment limits and rents.
+
+![Overhead view of the original lot](level_02_quick_charge_express.png)
 
 ## Site Info
 

@@ -95,7 +95,7 @@ With [network identities, commands and event replay](NETWORK_INTERFACE.md), both
 | [Game company](../examples/wasm_company.rs) | 3,867,677 B | 3,215,059 B | 1,123,176 B | 25,593 B |
 | [Company with OCPP and OCPI](PROTOCOL_INTEGRATION.md) | 5,199,947 B | 4,435,657 B | 1,487,122 B | 58,237 B |
 
-The release package contains the independent host bindings, tests, declarations and manifest. The release manifest records the exact archive size and digest. The game ships separately. The previous Company test linked 9,915,529 bytes after binding. The current build gates graphical game dependencies and makes [Northstar debug drawing](../vendor/bevy_northstar/KWT.md) optional. The build script checks the headless dependency tree on every host build. Both OCPP versions, a remote OCPI stop, checkpoint recovery and a cabinet replacement ran against the compiled module in a disposable local workerd test.
+The release package contains the independent host bindings, tests, declarations and manifest. The release manifest records the exact archive size and digest. The game ships separately. The previous Company test linked 9,915,529 bytes after binding. The [engine](../crates/kwt-engine/Cargo.toml) uses Northstar without its default features. The [game](../Cargo.toml) enables Northstar rendering for graphical builds. The build script checks the headless dependency tree on every host build. Both OCPP versions, a remote OCPI stop, checkpoint recovery and a cabinet replacement ran against the compiled module in a disposable local workerd test.
 
 The earlier navigation comparison below used the smaller asset-only test API in both builds.
 

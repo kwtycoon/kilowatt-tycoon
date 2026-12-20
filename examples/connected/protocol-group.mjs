@@ -35,15 +35,25 @@ export class ProtocolGroup {
     this.#handoffs = new Map(this.endpoints.map(endpoint => [endpoint, new Map()]))
   }
 
-  // Build one station per current cabinet. Leave the caller's company
-  // untouched if provisioning fails partway through.
-  static attach(company, { ocpp, ocpi, ...unknown }) {
+  // The eMSP can operate alone or decide admissions while a CSMS meters
+  // the same visits. Only create OCPP stations when a version is supplied.
+  static attach(company, { ocpp, ocpi, admission = ocpp === undefined ? 'ocpi' : 'ocpp', ...unknown }) {
     if (Object.keys(unknown).length) throw new TypeError('Unknown protocol option: ' + Object.keys(unknown)[0])
-    if (!Object.values(OcppVersion).includes(ocpp)) throw new TypeError('Unsupported OCPP version')
+    if (ocpp === undefined && ocpi === undefined) throw new TypeError('Expected OCPI or OCPP options')
+    if (ocpp !== undefined && !Object.values(OcppVersion).includes(ocpp)) throw new TypeError('Unsupported OCPP version')
+    if (!['ocpi', 'ocpp'].includes(admission) || (admission === 'ocpp' && ocpp === undefined)) {
+      throw new TypeError('Expected an attached admission authority')
+    }
     const stations = []
     let cpo
     try {
-      for (const { id } of readEquipment(company)) stations.push(createStation(company, id, ocpp))
+      if (ocpp !== undefined) {
+        for (const { id } of readEquipment(company)) {
+          const station = createStation(company, id, ocpp)
+          stations.push(station)
+          if (admission === 'ocpi') station.external_admission(true)
+        }
+      }
       cpo = createCpo(company, ocpi)
       return new ProtocolGroup(company, stations, cpo)
     } catch (error) {

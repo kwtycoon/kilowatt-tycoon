@@ -20,7 +20,7 @@ use rand_chacha::ChaCha12Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const VERSION: u32 = 4;
+const VERSION: u32 = 5;
 
 /// The stream cursor counts 32-bit words, including a partially used block.
 #[derive(Serialize, Deserialize)]
@@ -459,6 +459,7 @@ impl Station {
             c.opened_at = unit.opened;
             c.profile_kw = unit.profile;
             c.isolated = unit.isolated;
+            c.link = saved.site.radio.link(Some((x, y)));
             c.connectors.service = unit.service;
             c.connectors.after_visit = unit.after_visit;
             c.connectors.interrupted = unit.interrupted;

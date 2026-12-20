@@ -12,6 +12,8 @@ schema = ["dep:schemars"]
 [dependencies]
 schemars = { workspace = true, optional = true }
 kwt-server = { path = "../kwt-server" }
+indexmap = { version = "2", features = ["serde"] }
+percent-encoding = "2"
 chrono = { version = "0.4", default-features = false, features = ["alloc", "serde"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }

@@ -271,19 +271,6 @@ pub(super) fn install(app: &mut App, every_bay: bool) {
     if !filming && !every_bay && !rescue {
         foliage::install(app);
     }
-    if rescue {
-        app.add_systems(
-            Update,
-            (|mut sites: ResMut<MultiSiteManager>| {
-                if let Some(site) = sites.active_site_mut() {
-                    site.rf_environment.jam_multiplier = 1.;
-                }
-            })
-            .after(GameSystemSet::GridSync)
-            .before(GameSystemSet::ChargingUpdate)
-            .run_if(in_state(AppState::Playing)),
-        );
-    }
     let panels = std::env::args().any(|arg| arg == "--verify-panels");
     if panels && std::env::args().any(|arg| arg == "--verify-preopen") {
         preopen::install(app);

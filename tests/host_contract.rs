@@ -29,6 +29,10 @@ fn contract() -> Value {
     generator.subschema_for::<Operation>();
     generator.subschema_for::<kwt_ocpi::Config>();
     generator.subschema_for::<kwt_ocpi::Request>();
+    generator.subschema_for::<types::StartSessionCommand>();
+    generator.subschema_for::<types::TokenIdentity>();
+    generator.subschema_for::<types::ChargingPreferences>();
+    generator.subschema_for::<types::ActiveChargingProfile>();
     generator.subschema_for::<Version>();
     let mut schema = generator
         .into_root_schema_for::<player::PollRequest>()
@@ -52,7 +56,13 @@ fn contract() -> Value {
     outputs.subschema_for::<types::CommandResponseType>();
     outputs.subschema_for::<types::CommandResultType>();
     outputs.subschema_for::<types::EvseStatus>();
+    outputs.subschema_for::<types::Capability>();
+    outputs.subschema_for::<types::ChargingPreferencesResponse>();
     outputs.subschema_for::<types::SessionStatus>();
+    outputs.subschema_for::<types::Location>();
+    outputs.subschema_for::<types::Tariff>();
+    outputs.subschema_for::<types::Session>();
+    outputs.subschema_for::<types::Cdr>();
     outputs.subschema_for::<kwt_ocpi::Response>();
     outputs.subschema_for::<kwt_ocpi::Outbound>();
     for (name, value) in outputs.take_definitions(true) {

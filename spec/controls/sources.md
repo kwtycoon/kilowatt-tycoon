@@ -18,6 +18,7 @@ In [browser surfaces](browser.md), `Html` names an input or button ID in [index.
 | Solar | [SolarExportPolicy](../../crates/kwt-engine/src/dispatch.rs) |
 | Cover | [WarrantyTier](../../crates/kwt-engine/src/technician/billing.rs) |
 | Energy | [Field](../../v2/live/energy.rs) |
+| PowerReading | [PowerReading](../../src/ui/sidebar/power_panel_inline.rs) |
 | Stats | [Field](../../v2/live/dashboard.rs) |
 | Usage | [TrafficLevel](../../crates/kwt-engine/src/lifecycle/schedule.rs) |
 | Tool | [BuildTool](../../crates/kwt-company/src/resources/build_state.rs) |
@@ -62,6 +63,7 @@ In [browser surfaces](browser.md), `Html` names an input or button ID in [index.
 | Risk | [Incident](../../src/systems/garage.rs) |
 | Notice | [NoticeKind](../../src/ui/toast.rs) |
 | Link | [NoticeAction](../../src/ui/toast.rs) |
+| StationLink | [StationLink](../../src/network/notices.rs) |
 | Toast | [Intent](../../src/ui/toast/view.rs) |
 | Grid | [GridEventType](../../crates/kwt-company/src/resources/site_energy.rs) |
 | Tip | [TipKind](../../src/systems/gameplay_tips.rs) |

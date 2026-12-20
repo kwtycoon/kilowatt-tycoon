@@ -282,11 +282,12 @@ fn admission_feedback_waits_for_the_exact_physical_contact_even_if_reply_is_late
     }
     let mut early = join(&mut host);
     let mut late = join(&mut host);
+    let mut replaced = join(&mut host);
     let frame = early.latest().unwrap();
     let after = frame.event_cursor;
     let contact = frame.sites[0].outlets[0].contact.clone().unwrap();
     let mut command = None;
-    for client in [&mut early, &mut late] {
+    for client in [&mut early, &mut late, &mut replaced] {
         client
             .set_control(Control {
                 revision: 1,
@@ -335,7 +336,14 @@ fn admission_feedback_waits_for_the_exact_physical_contact_even_if_reply_is_late
     let next: Snapshot =
         serde_json::from_value(host.snapshot_since(after, |_| true).unwrap()).unwrap();
     early.push(next.clone()).unwrap();
-    late.push(next).unwrap();
+    late.push(next.clone()).unwrap();
+    replaced.push(next.clone()).unwrap();
+    // The result was observed, but the original receipt is still in flight.
+    let mut replacement = next;
+    replacement.sites[0].outlets[0].attempt += 1;
+    replaced.feedback.frame(&replacement);
+    assert!(!replaced.outcome(1, outcome.clone()));
+    assert!(replaced.feedback.pop().is_none());
     assert!(late.feedback.pop().is_none());
     assert!(late.outcome(1, outcome.clone()));
     for client in [&mut early, &mut late] {
@@ -484,9 +492,14 @@ fn a_late_join_projects_measured_power_demand_and_radio() {
 
     let mut restored = Company::restore(&host.checkpoint().unwrap()).unwrap();
     let source = host.network().sites[&1].site().clone();
-    let frame = join(&mut restored).latest().unwrap().clone();
+    let mut frame = join(&mut restored).latest().unwrap().clone();
+    // A cabinet's link only travels with the site's radio.
+    frame.sites[0].property.radio.internet_down = true;
     let power_history = frame.sites[0].property.power_history.clone();
-    let client = crate::network::tests::client(frame);
+    let mut client = crate::network::tests::client(frame);
+    let mut units = client.world_mut().query::<&crate::components::Charger>();
+    let links: Vec<_> = units.iter(client.world()).map(|c| c.link).collect();
+    assert_eq!(links, [kwt_engine::rf::LinkState::Offline; 2]);
     let view = client
         .world()
         .resource::<MultiSiteManager>()

@@ -424,7 +424,10 @@ fn one_daily_contract_one_vehicle_one_retainer() {
     assert!(n.apply(&command).is_err());
     for tick in 1..=101 * HZ {
         n.step();
-        if tick == 25 * HZ || tick == 101 * HZ {
+        if tick == 100 * HZ {
+            assert_eq!(n.accounts.postings["contract/acme/0/retainer"], 1000);
+        }
+        if tick == 25 * HZ || tick == 100 * HZ || tick == 101 * HZ {
             n = Network::restore(&n.checkpoint().unwrap()).unwrap();
             assert!(n.apply(&command).is_err());
         }

@@ -2,6 +2,8 @@ import type { GameCompany, OcpiCpo, OcppStation } from './api.mjs'
 import type {
   BusinessReport, ChargerId, CommandOutcome, GameCommand, InstalledCharger, NetworkClock,
   NetworkId, OcpiCommand, OcpiConfig, OcpiRequest, OcpiResponse, OcppAction, OcppHostAction,
+  AttemptId, OcpiCdr, OcpiChargingPreferences, OcpiChargingProfile, OcpiLocation, OcpiMethod,
+  OcpiModule, OcpiQuery, OcpiSession, OcpiStartSession, OcpiTariff, OcpiToken, OcpiTokenIdentity,
   OcppMessageType, OcppVersion, Operation, PollRequest, PollResponse, Scenario, SiteConfig,
 } from './contract.mjs'
 
@@ -46,5 +48,46 @@ export function receiveOcpp(station: OcppStation, frame: OcppFrame): void
 export function takeOcpp(station: OcppStation): OcppFrame[]
 
 export function createCpo(company: GameCompany, config?: OcpiConfig): OcpiCpo
-export function ocpiCommand(action: OcpiCommand, requestId: string, body: Record<string, unknown>): OcpiRequest
+type Callback = { response_url: string }
+export type OcpiCommandBody = {
+  [OcpiCommand.StartSession]: OcpiStartSession
+  [OcpiCommand.StopSession]: Callback & { session_id: string }
+  [OcpiCommand.UnlockConnector]: Callback & { location_id: string, evse_uid: string, connector_id: string }
+  [OcpiCommand.ReserveNow]: Callback & {
+    token: OcpiToken, location_id: string, evse_uid?: string, reservation_id: string,
+    expiry_date: string, authorization_reference?: string
+  }
+  [OcpiCommand.CancelReservation]: Callback & { reservation_id: string }
+}
+export function ocpiCommand<C extends OcpiCommand>(action: C, requestId: string, body: OcpiCommandBody[C]): OcpiRequest
 export function handleOcpi(cpo: OcpiCpo, request: OcpiRequest): OcpiResponse
+
+type Collections = {
+  [OcpiModule.Locations]: OcpiLocation
+  [OcpiModule.Tariffs]: OcpiTariff
+  [OcpiModule.Sessions]: OcpiSession
+  [OcpiModule.Cdrs]: OcpiCdr
+}
+/** Read one page locally. A null nextOffset marks the end. */
+export function readOcpiPage<M extends keyof Collections>(cpo: OcpiCpo, module: M,
+  query?: Pick<OcpiQuery, 'offset' | 'limit' | 'date_from' | 'date_to'>):
+  { items: Collections[M][], total: number, limit: number, nextOffset: number | null }
+
+export function ocpiToken(method: typeof OcpiMethod.Get, token: OcpiTokenIdentity): OcpiRequest
+export function ocpiToken(method: typeof OcpiMethod.Put, token: OcpiToken): OcpiRequest
+export function ocpiToken(method: typeof OcpiMethod.Patch, token: OcpiTokenIdentity,
+  patch: Partial<OcpiToken> & { last_updated: string }): OcpiRequest
+export function ocpiChargingPreferences(requestId: string, sessionId: string, body: OcpiChargingPreferences): OcpiRequest
+export function ocpiChargingProfile(method: typeof OcpiMethod.Put, requestId: string, sessionId: string,
+  body: Callback & { charging_profile: OcpiChargingProfile }): OcpiRequest
+export function ocpiChargingProfile(method: typeof OcpiMethod.Get, requestId: string, sessionId: string,
+  query: Callback & { duration: number }): OcpiRequest
+export function ocpiChargingProfile(method: typeof OcpiMethod.Delete, requestId: string, sessionId: string,
+  query: Callback): OcpiRequest
+
+/** Merge an authenticated GET page, returning the number of new or newer records. */
+export function importOcpiTokens(cpo: OcpiCpo, owner: Pick<OcpiTokenIdentity, 'country_code' | 'party_id'>,
+  page: readonly OcpiToken[]): number
+/** Pass null to drop the association. */
+export function bindOcpiToken(cpo: OcpiCpo, token: OcpiTokenIdentity, visit: string | null): void
+export function authorizeOcpi(cpo: OcpiCpo, attempt: AttemptId, token: OcpiTokenIdentity): void

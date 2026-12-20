@@ -3,18 +3,21 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { button, click, feedback, key, mesa, paint, shown, state, tap } from './game-page.mjs'
 import { installedCompany } from './installed-company.mjs'
-import { companyLoader, gameTabs, observe, reply, send, take, withEvents } from './company-page.mjs'
+import { reply } from './company-page.mjs'
 
 test('one drag edits two cabinets against successive confirmed installations', {
   timeout: mesa ? 600_000 : 180_000,
 }, async t => {
-  const Trial = await companyLoader(t)()
-  const host = Trial.live('edits', Date.parse('2027-05-02T12:00:00Z'), JSON.stringify([{
-    layout: 'Express', site: 1, seed: 42, utc_offset_seconds: 0, random_faults: false, arrivals_until: 0,
-  }]))
-  t.after(() => host.free())
-  let frame = JSON.parse(host.advance(30))
-  const { a, b, tabs, errors } = await gameTabs(t, frame)
+  const app = await installedCompany(t, {
+    networkId: 'edits', nowMs: Date.parse('2027-05-02T12:00:00Z'),
+    viewport: { width: 1600, height: 900 },
+    sites: [{
+      layout: 'Express', site: 1, seed: 42, utc_offset_seconds: 0, random_faults: false, arrivals_until: 0,
+    }],
+  })
+  let frame = app.step(30)
+  const a = await app.join()
+  const b = await app.join()
   const pads = frame.sites[0].outlets.slice(0, 2).map(o => o.pad)
   const name = pad => 'Cabinet_' + pad.join('_')
   async function drag(page) {
@@ -35,41 +38,36 @@ test('one drag edits two cabinets against successive confirmed installations', {
     await paint(page)
   }
   await drag(b)
-  assert.equal(await take(b), null, 'observers cannot sell')
+  assert.deepEqual(app.writes, [], 'observers cannot sell')
   await key(b, 'Escape')
-  await drag(a)
+  const sell = trigger => app.command(a, trigger, 'applied', { defer: true })
+  let receipt = await sell(() => drag(a))
   for (const [revision, pad] of pads.entries()) {
-    const batch = await take(a)
-    assert.equal(batch?.requests.length, 1)
-    const { id, intent: { command } } = batch.requests[0]
+    const { command, id, outcome } = receipt
     assert.equal(command.installation, revision)
     assert.equal(command.action.tool, 'Sell')
     assert.deepEqual(command.action.tile, pad)
-    assert.equal(await take(a), null, 'do not guess the result of a sale')
-    const sale = JSON.parse(host.execute(JSON.stringify(command)))
-    assert.equal(sale.status, 'applied', sale.reason)
-    const stale = JSON.parse(host.execute(JSON.stringify(command)))
+    const stale = app.sdk.executeGame(app.company, command)
     assert.equal(stale.status, 'rejected')
     assert.equal(stale.reason, 'station equipment changed')
     const before = frame.cash_cents
-    frame = withEvents(host, frame, JSON.parse(host.advance(1)))
+    frame = await app.advance()
     assert.equal(frame.sites[0].installation, revision + 1)
     assert.ok(frame.cash_cents > before)
-    for (const p of tabs) {
-      await send(p, frame)
-      await observe(p, frame)
+    for (const p of app.tabs) {
       await p.waitForFunction(({ cash, name }) => {
         const game = window.__kwtycoon_bridge
         return game.cash === cash && !game.elements[name]
       }, { cash: frame.company.game.cash, name: name(pad) })
     }
-    assert.equal(await take(a), null, 'a snapshot alone cannot acknowledge this request')
-    await reply(a, id, sale)
-    await reply(a, id, sale, false)
+    assert.equal(app.writes.length, revision + 1, 'a snapshot alone cannot acknowledge this sale')
+    if (revision + 1 < pads.length) receipt = await sell(() => receipt.deliver())
+    else await receipt.deliver()
+    await reply(a, id, outcome, false)
   }
-  assert.equal(await take(a), null, 'the repeated cell was already sold')
-  assert.equal(await take(b), null)
-  assert.deepEqual(errors, [])
+  await app.advance()
+  assert.equal(app.writes.length, pads.length, 'the repeated cell was already sold')
+  app.check()
 })
 
 test('touch purchase retries one lost HTTP response across restart and station change', {

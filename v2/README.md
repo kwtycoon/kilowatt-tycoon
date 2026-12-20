@@ -106,7 +106,7 @@ From the map, choose **Hero** or press **H** and pick a destination. **Shift + c
 
 Press **F8** and then **C** to follow a detail in motion. Protection begins when your operator reaches that cabinet and ends when you send them elsewhere. A guard can turn back thieves or charger-targeted hackers. Other chargers and site-wide attacks still need their own defenses.
 
-Open **Manage → Operations** or select the charger counts in the 3D top bar. The radio section shows the charger with the lowest signal quality, or the lot centre before you install a charger. Buildings can block the signal. Select a booster under **Build → Security & RF** and point at a free paved tile to preview the weakest link and how many chargers would clear 20 dB.
+Open **Manage → Operations** or select the charger counts in the 3D top bar. The radio section shows the charger with the lowest signal quality, or the lot centre before you install a charger. Buildings and parked trucks can block the signal. An offline charger keeps charging, but you can’t reboot it until its link returns. Select a booster under **Build → Security & RF** and point at a free paved tile to preview the weakest link and how many chargers would clear 20 dB.
 
 With Doc Volt, press **C** twice in a solo portrait to see his multimeter. The digits show local received signal power in **dBm**. Closer to zero means stronger reception. The bars show how far the signal rises above interference and noise. The backlight turns amber at 20 dB and red at 10 dB. Doc samples the signal at his wrist, so his reading can differ from the one in Operations. See the [RF model and test results](../spec/RF.md).
 

@@ -56,8 +56,10 @@ fn scorched_pad(b: &mut Block, x: f32, z: f32, width: f32) {
 }
 
 pub(in crate::live::terrain) fn wreck(b: &mut Block, x: f32, z: f32, kva: f32) {
-    let count = power::transformer_blocks(kva);
-    let (width, top) = transformer_size(kva);
+    let count = transformer_blocks(kva);
+    let Vec3 {
+        x: width, y: top, ..
+    } = transformer_size_m(kva);
     scorched_pad(b, x, z, width);
     let f = &mut b.fixtures;
     let half = width * 0.5;

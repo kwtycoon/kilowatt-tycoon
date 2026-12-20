@@ -1,5 +1,6 @@
 use bevy::prelude::*;
 
+use crate::components::charger::FaultType;
 use crate::events::AchievementUnlockedEvent;
 use crate::resources::achievements::{AchievementContext, AchievementKind};
 
@@ -248,27 +249,17 @@ pub fn prepare_day_end_report(
 
     // Snapshot charger online/total counts
     let chargers_total = chargers.iter().count() as i32;
-    let chargers_online = chargers
-        .iter()
-        .filter(|c| {
-            !matches!(
-                c.state(),
-                crate::components::charger::ChargerState::Offline
-                    | crate::components::charger::ChargerState::Disabled
-            )
-        })
-        .count() as i32;
+    // A warning still prevents a new session, even with a live connection.
+    let chargers_online = chargers.iter().filter(|c| c.can_deliver_power()).count() as i32;
 
-    let pending_cable_thefts: u32 = chargers
+    // Quote the same hardware as Garage. Post labour and warranty recovery
+    // when the repair is completed.
+    let (pending_cable_thefts, pending_cable_cost) = chargers
         .iter()
-        .filter(|c| {
-            matches!(
-                c.current_fault,
-                Some(crate::components::charger::FaultType::CableTheft)
-            )
-        })
-        .count() as u32;
-    let pending_cable_cost = pending_cable_thefts as f32 * 2000.0;
+        .filter(|c| c.current_fault == Some(FaultType::CableTheft))
+        .fold((0, 0.), |(count, cost), c| {
+            (count + 1, cost + FaultType::CableTheft.parts_price(c))
+        });
 
     let destroyed_transformers = transformers.iter().filter(|t| t.destroyed).count() as i32;
 
@@ -542,14 +533,12 @@ mod tests {
         ActiveFleetContract, FleetContractManager, GameState, MultiSiteManager, SiteId, SiteState,
         builtin_fleet_contracts,
     };
+    use bevy::ecs::system::RunSystemOnce;
 
-    #[test]
-    fn settlement_earns_badges_on_the_correct_day_without_duplicate_events() {
+    fn report_app() -> App {
         use crate::resources::{
             AchievementState, CarbonCreditMarket, GameClock, ImageAssets, PlayerProfile,
-            SiteArchetype,
         };
-        use bevy::ecs::system::RunSystemOnce;
 
         let mut app = App::new();
         app.init_resource::<GameClock>()
@@ -561,6 +550,80 @@ mod tests {
             .init_resource::<ImageAssets>()
             .init_resource::<AchievementState>()
             .add_message::<AchievementUnlockedEvent>();
+        app
+    }
+
+    #[test]
+    fn pending_cables_use_each_model_parts_price_without_posting_a_repair() {
+        use crate::components::charger::Charger;
+        use kwt_engine::grid::ChargerPadType::*;
+
+        let mut app = report_app();
+        let world = app.world_mut();
+        for (index, model) in [L2, DCFC50, DCFC100, DCFC150, DCFC350, MCS1000, L2, DCFC150]
+            .into_iter()
+            .enumerate()
+        {
+            let mut unit = Charger::from_pad((index as i32, 1), model, index as u64 + 1);
+            unit.current_fault = match index {
+                6 => Some(FaultType::CableDamage),
+                7 => None,
+                _ => Some(FaultType::CableTheft),
+            };
+            world.spawn(unit);
+        }
+        let cash = world.resource::<GameState>().cash;
+        world.run_system_once(prepare_day_end_report).unwrap();
+        let report = world.resource::<DayEndReport>();
+        assert_eq!(report.pending_cable_thefts, 6);
+        assert_eq!(
+            report.pending_cable_cost,
+            300. + 1000. + 1500. + 1750. + 3000. + 8000.
+        );
+        assert_eq!(report.cable_theft_cost, 0.);
+        assert_eq!(world.resource::<GameState>().cash, cash);
+    }
+
+    #[test]
+    fn summary_counts_only_cabinets_that_can_supply_a_driver() {
+        use crate::components::charger::Charger;
+
+        let mut app = report_app();
+        let world = app.world_mut();
+        for fault in [
+            FaultType::CommunicationError,
+            FaultType::PaymentError,
+            FaultType::FirmwareFault,
+            FaultType::GroundFault,
+        ] {
+            world.spawn(Charger {
+                current_fault: Some(fault),
+                ..default()
+            });
+        }
+        world.spawn(Charger {
+            is_disabled: true,
+            ..default()
+        });
+        world.spawn(Charger {
+            isolated: true,
+            ..default()
+        });
+        world.spawn(Charger {
+            is_charging: true,
+            ..default()
+        });
+        world.spawn(Charger::default());
+        world.run_system_once(prepare_day_end_report).unwrap();
+        let report = world.resource::<DayEndReport>();
+        assert_eq!((report.chargers_online, report.chargers_total), (2, 8));
+    }
+
+    #[test]
+    fn settlement_earns_badges_on_the_correct_day_without_duplicate_events() {
+        use crate::resources::{AchievementState, SiteArchetype};
+
+        let mut app = report_app();
         let world = app.world_mut();
         let id = SiteId(1);
         let mut site = SiteState::new(

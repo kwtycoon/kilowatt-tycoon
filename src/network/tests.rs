@@ -304,6 +304,25 @@ fn malformed_or_mismatched_frames_leave_the_last_valid_world_intact() {
 }
 
 #[test]
+fn a_fault_card_follows_its_cabinet_until_another_fault_or_replacement() {
+    let mut snapshot = frame(&mut fixture());
+    let site = &mut snapshot.sites[0];
+    let outlet = &mut site.outlets[1];
+    outlet.active_fault = Some(kwt_server::FaultType::GroundFault);
+    outlet.fault_revision = 1;
+    outlet.fault_reported = true;
+    let link = StationLink::Fault(outlet.charger_id, outlet.fault_revision);
+    assert_eq!(link.index(site), Some(1));
+    site.outlets.remove(0);
+    assert_eq!(link.index(site), Some(0));
+    site.outlets[0].fault_revision += 1;
+    assert_eq!(link.index(site), None);
+    site.outlets[0].fault_revision = 1;
+    site.outlets[0].charger_id.serial += 100;
+    assert_eq!(link.index(site), None);
+}
+
+#[test]
 fn a_fire_on_a_starter_lot_survives_rejoin_without_a_second_warning() {
     use crate::ui::{NoticeHistory, NoticeKind, ToastContainer};
     let mut host = fixture();
@@ -662,6 +681,67 @@ fn a_company_frame_requires_the_version_and_complete_station_state() {
     let mut station_only = Network::new(vec![Config::new(1, Layout::Express)]).unwrap();
     assert!(serde_json::from_value::<Snapshot>(station_only.snapshot_for(|_| true)).is_err());
     assert_eq!(client.latest().unwrap().tick, 1);
+}
+
+#[test]
+fn reboot_refusal_can_arrive_with_the_new_fault_but_cannot_confirm_it() {
+    use crate::ui::feedback::Phase;
+    use kwt_server::{CommandOutcome, CommandStatus as Status};
+
+    let mut company = fixture();
+    let first = frame(&mut company);
+    let revision = first.sites[0].outlets[0].fault_revision;
+    let mut session = Session::default();
+    session.resync(first).unwrap();
+    session.set_control(grant(1, true)).unwrap();
+    for _ in 0..5 {
+        session
+            .act(
+                1,
+                Action::Reboot {
+                    outlet: 0,
+                    fault_revision: revision,
+                },
+            )
+            .unwrap();
+    }
+    let batch = session.take_batch().unwrap();
+    let ids: Vec<_> = batch.requests.iter().map(|request| request.id).collect();
+    for _ in &ids {
+        assert_eq!(session.feedback.pop().unwrap().phase, Phase::Waiting);
+    }
+
+    company.step();
+    let mut replacement = frame(&mut company);
+    replacement.sites[0].outlets[0].fault_revision += 1;
+    session.feedback.frame(&replacement);
+    let mut reply = CommandOutcome {
+        tick: replacement.tick,
+        event_cursor: replacement.event_cursor,
+        status: Status::Rejected,
+        reason: Some("fault changed".into()),
+    };
+    assert!(session.outcome(ids[0], reply.clone()));
+    let refusal = session.feedback.pop().unwrap();
+    assert_eq!(refusal.phase, Phase::Rejected);
+    assert_eq!(refusal.detail, "fault changed");
+    assert!(!session.outcome(ids[0], reply.clone()));
+    for (id, status) in [(ids[1], Status::Applied), (ids[2], Status::Pending)] {
+        assert!(!session.outcome(
+            id,
+            CommandOutcome {
+                status,
+                ..reply.clone()
+            }
+        ));
+    }
+    reply.tick -= 1;
+    assert!(!session.outcome(ids[3], reply.clone()));
+    replacement.tick += 1;
+    session.feedback.frame(&replacement);
+    reply.tick = replacement.tick;
+    assert!(!session.outcome(ids[4], reply));
+    assert!(session.feedback.pop().is_none());
 }
 
 #[test]

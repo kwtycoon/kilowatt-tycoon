@@ -1043,10 +1043,39 @@ fn new_day_continues_occupied_visit_and_posts_each_sale_once() {
     for _ in 0..720 {
         host.step();
     }
+    let check_cabinet = |host: &mut Company| {
+        let state = frame(host);
+        let site = &state.sites[0];
+        let today: f64 = site
+            .property
+            .cabinets
+            .iter()
+            .map(|c| f64::from(c.energy_delivered_kwh_today))
+            .sum();
+        assert!(
+            (today - site.property.meter.energy.vehicle).abs() < 1e-5,
+            "tick {} cabinet {today} station {}",
+            state.tick,
+            site.property.meter.energy.vehicle
+        );
+        for (unit, outlet) in site.property.cabinets.iter().zip(&site.outlets) {
+            assert!((f64::from(unit.total_energy_delivered_kwh) - outlet.wh / 1000.).abs() < 1e-5);
+        }
+        today
+    };
+    assert!(check_cabinet(&mut host) > 0.);
     let mut twin = Company::restore(&host.checkpoint().unwrap()).unwrap();
-    for _ in 0..1800 {
+    for n in 1..=1800 {
         host.step();
         twin.step();
+        if matches!(n, 120 | 121 | 1800) {
+            let delivered = check_cabinet(&mut host);
+            assert_eq!(delivered, check_cabinet(&mut twin));
+            if n == 121 {
+                assert!(delivered > 0. && delivered < 0.01);
+                twin = Company::restore(&twin.checkpoint().unwrap()).unwrap();
+            }
+        }
     }
     assert_eq!(host.campaign.day, 2);
     assert_eq!(host.campaign.game.daily_history.records.len(), 1);
@@ -2530,4 +2559,108 @@ fn a_rejected_refit_keeps_the_meter_ledger_and_active_visit() {
         .unwrap();
     assert_eq!(outlet.contact.as_ref().unwrap().session, session);
     assert_eq!(host.business_report(), twin.business_report());
+}
+
+#[test]
+fn contract_retainer_and_missed_visit_are_separate_from_charging_across_day_close() {
+    use kwt_engine::{driver::VehicleType, fleet::FleetTimeWindow};
+
+    let mut terms = serde_json::from_str::<kwt_server::FleetContractDef>(include_str!(
+        "../../../../assets/data/fleets/grabfood_saigon.fleet.json"
+    ))
+    .unwrap();
+    terms.id = "acme".into();
+    terms.site_archetype = "GasStation".into();
+    terms.vehicle_types = vec![VehicleType::Sedan];
+    terms.vehicles_per_day = 1;
+    terms.time_windows = vec![FleetTimeWindow {
+        start_hour: 23,
+        end_hour: 24,
+        vehicle_count: 1,
+    }];
+    terms.daily_payment = 10.;
+    terms.contracted_price_per_kwh = 0.25;
+    terms.penalty_per_miss = 40.;
+    terms.termination_fine = 500.;
+    terms.company_name = "Acme".into();
+
+    for (missed, terminates, retainer, penalty, expected_cash) in [
+        (false, false, 10., 0., 100_001_042),
+        (true, false, 10., 40., 99_997_000),
+        (true, true, 0., 540., 99_946_000),
+    ] {
+        terms.max_breaches_before_termination = if terminates { 1 } else { 2 };
+        let contract = Command::Contract {
+            definition: Box::new(terms.clone()),
+            kwh: 1.,
+        };
+        let mut host = Company::new(vec![Config {
+            utc_start: 86_300,
+            supervised: missed,
+            admission_timeout_ticks: missed.then_some(1),
+            ..station(1, kwt_server::Layout::Express)
+        }])
+        .unwrap();
+        host.apply(&contract).unwrap();
+        for tick in 1..=101 * HZ {
+            host.step();
+            if tick == 25 * HZ || tick == 100 * HZ {
+                host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+                assert!(host.apply(&contract).is_err());
+            }
+        }
+        let snapshot = frame(&mut host);
+        let game = &snapshot.company.game;
+        let [day] = game.daily_history.records.as_slice() else {
+            panic!("expected one closed reporting day")
+        };
+        let ended: Vec<_> = snapshot
+            .company
+            .activity
+            .iter()
+            .filter_map(|a| {
+                if let Fact::ContractEnded {
+                    ref company,
+                    breaches,
+                    fine,
+                } = a.event
+                {
+                    Some((company.as_str(), breaches, fine))
+                } else {
+                    None
+                }
+            })
+            .collect();
+        if terminates {
+            assert_eq!(ended, [("Acme", 1, 500.)]);
+        } else {
+            assert!(ended.is_empty());
+        }
+        assert_eq!(day.financials.fleet_contract_revenue, retainer);
+        let idle: f32 = snapshot
+            .company
+            .activity
+            .iter()
+            .filter_map(|a| {
+                if let Fact::IdleFee { fee, .. } = a.event {
+                    Some(fee)
+                } else {
+                    None
+                }
+            })
+            .sum();
+        assert_eq!(idle, if missed { 0. } else { 0.02 });
+        let sale = if missed { 0. } else { 0.25 };
+        assert_eq!(day.financials.charging_revenue, sale + idle);
+        assert_eq!(
+            day.financials.carbon_credits,
+            if missed { 0. } else { 0.15 }
+        );
+        assert_eq!(day.financials.fleet_penalty, penalty);
+        let today = game.ledger.daily_totals(game.ledger.current_date);
+        assert_eq!(today.fleet_contract_revenue, 0.);
+        assert_eq!(today.fleet_penalty, 0.);
+        assert!(game.ledger.is_balanced());
+        assert_eq!(snapshot.cash_cents, expected_cash);
+    }
 }

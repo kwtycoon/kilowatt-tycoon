@@ -386,13 +386,8 @@ pub fn charging_system(
 
             if delivery.complete {
                 // Check for connector jam BEFORE completing the session
-                let rf_jam = site_state.rf_environment.jam_multiplier;
-                let jammed = check_connector_jam(
-                    charger,
-                    game_clock.total_game_time,
-                    tutorial_fix_active,
-                    rf_jam,
-                );
+                let jammed =
+                    check_connector_jam(charger, game_clock.total_game_time, tutorial_fix_active);
 
                 let completion = driver.complete_visit(charger, jammed);
                 if jammed && completion == Completion::Assisted {
@@ -435,12 +430,7 @@ pub fn charging_system(
                 // its jam roll above. Preserve the classic post-session event
                 // for stations without the physical connection controller.
                 if charger.connectors.engaged.is_none()
-                    && check_connector_jam(
-                        charger,
-                        game_clock.total_game_time,
-                        tutorial_fix_active,
-                        site_state.rf_environment.jam_multiplier,
-                    )
+                    && check_connector_jam(charger, game_clock.total_game_time, tutorial_fix_active)
                 {
                     info!(
                         "Connector jammed on {} after {} session",

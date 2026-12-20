@@ -248,7 +248,11 @@ pub(super) fn mount(
                 .with_child(label(&title, 12., PAPER));
             }
         });
-        q.spawn((Summary, label("", 12.5, DIM)));
+        q.spawn((
+            Summary,
+            Name::new("Reading/Build/Kit"),
+            label("", 12.5, DIM),
+        ));
     });
 }
 

@@ -19,6 +19,7 @@ use crate::resources::{
     SelectedChargerEntity, TechnicianState,
 };
 use crate::systems::build_input::PlacementCursor;
+use kwt_engine::rf::LinkState;
 
 // ============ Constants ============
 
@@ -306,7 +307,11 @@ pub fn spawn_radial_menu(
                 enabled(RadialMenuAction::Reboot),
                 reboot_recommended,
                 images.icon_action_soft_reboot.clone(),
-                "Reboot",
+                if charger.link == LinkState::Offline {
+                    "No connection"
+                } else {
+                    "Reboot"
+                },
             );
 
             // === Right Button: Dispatch ===
@@ -730,6 +735,7 @@ pub fn is_action_enabled(
             ) && charger
                 .current_fault
                 .is_some_and(|f| !f.requires_technician())
+                && charger.link != LinkState::Offline
                 && !charger.is_on_cooldown(charger.reboot_action())
         }
         RadialMenuAction::Dispatch => {
@@ -752,6 +758,7 @@ pub fn is_action_recommended(action: RadialMenuAction, charger: &Charger) -> boo
     match action {
         RadialMenuAction::Reboot => {
             charger.state() == ChargerState::Warning
+                && charger.link != LinkState::Offline
                 && charger
                     .current_fault
                     .map(|f| !f.requires_technician())

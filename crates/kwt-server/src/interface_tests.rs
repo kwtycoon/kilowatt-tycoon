@@ -929,6 +929,30 @@ fn a_reset_recovers_a_remote_fault_once_and_obeys_the_physical_cooldown() {
 }
 
 #[test]
+fn an_offline_charger_rejects_every_reset_until_its_link_returns() {
+    let mut n = network(false);
+    step_until(&mut n, |n| first(n).kw > 60.);
+    let charger = first(&n).charger_id;
+    let station = n.sites.get_mut(&1).unwrap();
+    let id = station.entity(0).unwrap();
+    let mut unit = station.world_mut().get_mut::<Charger>(id).unwrap();
+    unit.link = kwt_engine::rf::LinkState::Offline;
+    use ResetMode::*;
+    for mode in [Immediate, Soft, OnIdle, EvseImmediate, EvseOnIdle] {
+        let outcome = issue(&mut n, Operation::PowerCycle { charger, mode });
+        assert_eq!(outcome.reason.as_deref(), Some("charger offline"));
+    }
+    assert!(first(&n).kw > 60.);
+    // The next scan finds a clear signal again.
+    n.step();
+    let reset = Operation::PowerCycle {
+        charger,
+        mode: OnIdle,
+    };
+    assert_eq!(issue(&mut n, reset).status, Pending);
+}
+
+#[test]
 fn availability_waits_for_departure_and_limits_expire_without_a_client() {
     let mut n = network(false);
     step_until(&mut n, |n| first(n).kw > 60.);

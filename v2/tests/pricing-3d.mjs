@@ -3,10 +3,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { installedCompany } from './installed-company.mjs'
-import { button, click, mesa, shown, state } from './game-page.mjs'
-import {
-  bindingsLoader, gameTabs, grant, observe, reply, request, send, take, withEvents,
-} from './company-page.mjs'
+import { button, click, mesa, readings as expectReadings, shown, state, tap } from './game-page.mjs'
+import { observe, withEvents } from './company-page.mjs'
 
 const near = (actual, expected, tolerance) =>
   assert.ok(Math.abs(actual - expected) < tolerance, actual + ' vs ' + expected)
@@ -172,7 +170,10 @@ test('both inspectors agree with the power limits, time of use boundary and ledg
   near(bill.total_energy * 1000, expectedWh, 0.001)
   assert.deepEqual(bill.total_cost, { before_taxes: cents / 100 })
   const record = read('sessions/' + bill.session_id)
-  assert.deepEqual(bill.charging_periods, record.charging_periods)
+  assert.deepEqual(bill.charging_periods, record.charging_periods.map(period => {
+    assert.deepEqual(period.dimensions.map(d => d.type), ['ENERGY', 'POWER'])
+    return { ...period, dimensions: [period.dimensions[0]] }
+  }))
   const prices = new Map(bill.tariffs.map(t => [t.id, t.elements[0].price_components[0].price]))
   assert.deepEqual(bill.charging_periods.map(p => prices.get(p.tariff_id)), [0.45, 0.30, 0.55, 0.84, 0.35, 0.45])
   const dollars = bill.charging_periods.reduce((sum, p) =>
@@ -188,28 +189,25 @@ test('both inspectors agree with the power limits, time of use boundary and ledg
 test('solar follows the engine forecast in both tabs after restore', {
   timeout: mesa ? 600_000 : 180_000,
 }, async t => {
-  const fresh = bindingsLoader(t)
-  const { GameCompany } = await fresh()
-  const sites = [1, 2].map(site => ({
-    site, layout: 'FirstStreet', seed: 42, utc_offset_seconds: site === 1 ? 0 : -28800,
-    arrivals_until: 0, random_faults: false,
-  }))
-  let host = GameCompany.live('sky', Date.parse('2027-05-02T15:59:56Z'), JSON.stringify(sites))
-  t.after(() => host.free())
-  const step = () => JSON.parse(host.advance(30))
-  step()
-  function apply(installation, action) {
-    const outcome = JSON.parse(host.execute(JSON.stringify({ network_id: 'sky', site: 1, installation, action })))
-    assert.equal(outcome.status, 'applied', outcome.reason)
-  }
+  const app = await installedCompany(t, {
+    networkId: 'sky', nowMs: Date.parse('2027-05-02T15:59:56Z'),
+    viewport: { width: 1600, height: 900 },
+    sites: [1, 2].map(site => ({
+      site, layout: 'FirstStreet', seed: 42, utc_offset_seconds: site === 1 ? 0 : -28800,
+      arrivals_until: 0, random_faults: false,
+    })),
+  })
+  app.step(30)
   const kit = { finish: 0, swivel: false }
-  apply(0, { kind: 'build', tool: 'SolarCanopy', tile: [0, 0], kit })
-  apply(1, { kind: 'build', tool: 'BatteryStorage', tile: [0, 2], kit })
-  apply(2, { kind: 'upgrade', id: 'AdvancedPowerManagement' })
+  app.arrange({ kind: 'build', tool: 'SolarCanopy', tile: [0, 0], kit })
+  app.arrange({ kind: 'build', tool: 'BatteryStorage', tile: [0, 2], kit })
+  app.arrange({ kind: 'upgrade', id: 'AdvancedPowerManagement' })
   const policy = { kind: 'strategy', control: 'SolarExportPolicy', decrease: false }
-  apply(2, policy)
-  let frame = step()
-  const { a, b, tabs, errors } = await gameTabs(t, frame)
+  app.arrange(policy)
+  let frame = app.step(60 - app.frame.tick)
+  const a = await app.join()
+  const b = await app.join()
+  const { tabs } = app
   const site = () => frame.sites[0]
   async function verify(page, index = 0) {
     await observe(page, frame, index)
@@ -219,7 +217,6 @@ test('solar follows the engine forecast in both tabs after restore', {
     near(game.solar_kw, expected.property.solar.current_generation_kw, 1e-5)
     near(game.battery_kwh, expected.property.battery.soc_kwh, 1e-5)
     near(game.export_kw, expected.grid.export_kw, 1e-5)
-    assert.equal(await take(page), null)
   }
   async function checkWeatherControl(page, solarPct) {
     await page.bringToFront()
@@ -232,29 +229,36 @@ test('solar follows the engine forecast in both tabs after restore', {
     const { weather_details: details } = await state(page)
     assert.ok(details.startsWith(game.weather.current_weather))
     assert.ok(details.includes(game.weather.forecast.join(' then ')))
-    assert.equal(await take(page), null)
   }
   async function publish() {
-    frame = withEvents(host, frame, step())
-    for (const page of tabs) {
-      await send(page, frame)
-      await verify(page)
-    }
+    frame = await app.advance(30)
+    for (const page of tabs) await verify(page)
   }
   const charge = site().property.battery.soc_kwh
   assert.ok(charge > 0)
   assert.equal(site().grid.export_kw, 0)
   for (const page of tabs) await verify(page)
-  apply(2, policy)
+  await tap(b, 'Show energy use')
+  await expectReadings(b, {
+    'Energy/SolarRating': '25 kW', 'Energy/Supply(1)': '6.3', 'Energy/Use(2)': '6.3',
+    'Energy/Use(1)': '—', 'Energy/Battery': 'Charging', 'Energy/Charge': '0%   0.0 / 200 kWh',
+  })
+  await button(a, 'Manage station')
+  await button(a, 'Power controls')
+  const { command } = await app.command(a, 'Increase SolarExportPolicy')
+  assert.deepEqual(command.action, policy)
   await publish()
+  await button(a, 'Close station panel')
   assert.equal(site().weather.current_weather, 'Sunny')
   assert.equal(site().weather.forecast[0], 'Overcast')
   near(site().grid.export_kw, 6.25, 0.01)
+  await expectReadings(b, {
+    'Energy/Supply(1)': '6.3', 'Energy/Use(1)': '6.3', 'Energy/Use(2)': '—',
+    'Energy/Battery': 'At reserve',
+  })
   await checkWeatherControl(a, 100)
   const earnings = site().property.meter.total_export_revenue
-  const restored = (await fresh()).GameCompany.restore(host.checkpoint())
-  host.free()
-  host = restored
+  app.restart()
   await publish()
   // At 16:00 a 25 kW array has a quarter of its noon sun. Cloud cover
   // reduces that to 60%, including the power the utility actually buys.
@@ -264,36 +268,46 @@ test('solar follows the engine forecast in both tabs after restore', {
   assert.ok(site().property.meter.total_export_revenue > earnings)
   assert.equal(site().property.battery.soc_kwh, charge)
   assert.equal(frame.sites[1].weather.current_weather, 'Sunny')
+  await expectReadings(b, {
+    'Energy/Supply(1)': '3.7', 'Energy/Use(1)': '3.7', 'Energy/Total': '3.7 kW',
+    'Energy/Charge': '0%   0.0 / 200 kWh',
+  })
+  await tap(b, 'Close Energy')
+  await button(a, 'Manage station')
+  await button(a, 'Reports')
+  await click(a, 'SubTab_Grid & tariffs')
+  await expectReadings(a, { 'Solar output': '4/25 kW', 'Battery charge': '0/200 kWh (0%) | idle' })
+  await button(a, 'Close station panel')
   for (const page of tabs) await checkWeatherControl(page, 60)
-  await button(b, 'Choose station')
-  await click(b, 'VisitSite_2')
+  await app.visit(b, 1)
   await verify(b, 1)
   await checkWeatherControl(b, 100)
   await verify(a)
-  assert.deepEqual(errors, [])
+  assert.equal(app.writes.length, 1, 'weather and station navigation are local')
+  app.check()
 })
 
 test('grid import preserves the utility ceiling when the operator changes after restore', {
   timeout: mesa ? 750_000 : 240_000,
 }, async t => {
-  const fresh = bindingsLoader(t)
-  const { GameCompany } = await fresh()
   const network_id = 'grid'
-  let host = GameCompany.live(network_id, Date.parse('2027-05-02T08:00:00Z'), JSON.stringify([{
-    site: 1, layout: 'Express', seed: 42, utc_offset_seconds: 0, arrivals_until: 0, random_faults: false,
-  }]))
-  t.after(() => host.free())
-  host.configure_scenario(JSON.stringify({ arrivals: [{
+  const app = await installedCompany(t, {
+    networkId: network_id, nowMs: Date.parse('2027-05-02T08:00:00Z'),
+    viewport: { width: 1600, height: 900 },
+    sites: [{
+      site: 1, layout: 'Express', seed: 42, utc_offset_seconds: 0, arrivals_until: 0, random_faults: false,
+    }],
+  })
+  app.sdk.configureScenario(app.company, { arrivals: [{
     location: 1, tick: 2, visit: 'tour', energy_kwh: 20, patience: 'high', vehicle: 'sedan', inlet: 'Ccs1',
-  }] }))
-  const step = () => JSON.parse(host.advance(30))
-  for (let i = 0; i < 30; i++) step()
-  const imposed = JSON.parse(host.operate(JSON.stringify({
-    type: 'operate', network_id, operation: { kind: 'import', location: 1, kw: 45, until: 990 },
-  })))
+  }] })
+  await app.advance(900)
+  const imposed = app.sdk.operate(app.company, { kind: 'import', location: 1, kw: 45, until: 990 })
   assert.equal(imposed.status, 'applied', imposed.reason)
-  let frame = step()
-  const { a, b, tabs, errors } = await gameTabs(t, frame)
+  let frame = app.step(30)
+  const a = await app.join()
+  const b = await app.join()
+  const { tabs } = app
   for (const page of tabs) {
     await button(page, 'Manage station')
     await button(page, 'Power controls')
@@ -310,56 +324,48 @@ test('grid import preserves the utility ceiling when the operator changes after 
         const text = window.__kwtycoon_bridge.grid_limits
         return text && expected.every(part => text.includes(part))
       }, lines)
-      assert.equal(await take(page), null)
     }
   }
-  async function apply(page, revision, kw) {
+  async function apply(page, kw) {
     const label = kw == null ? 'Clear' : kw + ' kW'
-    const { id, intent: { command } } = await request(page, 'Grid import ' + label, revision)
+    const { command } = await app.command(page, 'Grid import ' + label)
     assert.deepEqual(command, {
       network_id, site: 1, installation: 0,
       action: { kind: 'operate', input: { kind: 'import', kw, until: kw == null ? null : frame.tick + 27000 } },
     })
-    const result = JSON.parse(host.execute(JSON.stringify(command)))
-    assert.equal(result.status, 'applied', result.reason)
-    await reply(page, id, result)
   }
   async function publish() {
-    frame = withEvents(host, frame, step())
-    for (const page of tabs) await send(page, frame)
+    frame = await app.advance(30)
   }
 
   await readings(45, '45 kW   0:02 left', 'None')
   await shown(b, 'Grid import 50 kW', false)
   await shown(a, 'Grid import Clear', false)
-  await apply(a, 1, 50)
+  await apply(a, 50)
   assert.match((await state(a)).grid_limits, /Operator   None/)
-  const resumed = (await fresh()).GameCompany.restore(host.checkpoint())
-  host.free()
-  host = resumed
+  app.restart()
   await publish()
   await readings(45, '45 kW   0:01 left', '50 kW   14:59 left')
-  await grant(a, 2, 'B', false)
-  await grant(b, 2, 'B', true)
+  await button(b, 'Network control')
+  await shown(a, 'Network control')
+  await button(a, 'Network control')
+  await shown(b, 'Release control')
   await shown(a, 'Grid import Clear', false)
-  await apply(b, 2, null)
+  await apply(b, null)
   await publish()
   await readings(45, '45 kW   0:00 left', 'None')
   await publish()
   await readings(150, 'None', 'None')
-  await apply(b, 2, 25)
+  await apply(b, 25)
   await publish()
   await readings(25, 'None', '25 kW   14:59 left')
   for (const open of [true, false]) {
     const label = open ? 'Open main breaker' : 'Close main breaker'
     await shown(a, label, false)
-    const { id, intent: { command } } = await request(b, label, 2)
+    const { command } = await app.command(b, label)
     assert.deepEqual(command, { network_id, site: 1, installation: 0,
       action: { kind: 'operate', input: { kind: 'main_breaker', open } },
     })
-    const result = JSON.parse(host.execute(JSON.stringify(command)))
-    assert.equal(result.status, 'applied', result.reason)
-    await reply(b, id, result)
     await publish()
     const site = frame.sites[0]
     assert.equal(site.main_breaker_open, open)
@@ -370,5 +376,6 @@ test('grid import preserves the utility ceiling when the operator changes after 
         'Main breaker   ' + (open ? 'Open' : 'Closed'))
     }
   }
-  assert.deepEqual(errors, [])
+  assert.equal(app.writes.length, 5)
+  app.check()
 })

@@ -24,16 +24,31 @@ pub(super) struct Port {
     pub grant: Option<Grant>,
     pub reservation: Option<Reservation>,
     pub vehicle: Option<String>,
-    pub other_kw: Option<f32>,
+    pub session_id: Option<String>,
+    pub other_limits: Vec<PowerConstraint>,
+    pub profile_limit: Option<PowerConstraint>,
+    pub watch: Option<profiles::Watch>,
+    pub driver_kw: Option<f32>,
+    pub driver_kwh: Option<f32>,
+    pub preference: Option<Goal>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) struct Record {
+    pub value: Session,
+    // A single party can have both roles. Local customers never acquire
+    // roaming visibility just by sharing the CPO's party identifier.
+    pub roaming: bool,
+    pub reservation: Option<u64>,
+    pub charge: Option<Box<Charge>>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(super) struct Charge {
     pub key: SessionId,
     pub attempt: AttemptId,
     pub started: u64,
     pub last_push: u64,
-    pub value: Session,
     pub location: CdrLocation,
     pub meter: MeterReading,
     pub billing: billing::Billing,
@@ -49,7 +64,11 @@ impl Cpo {
             .map(|s| &s.value)
     }
     pub fn meter(&self, id: &str) -> Option<MeterReading> {
-        self.sessions.get(&id.to_ascii_uppercase()).map(|s| s.meter)
+        self.sessions
+            .get(&id.to_ascii_uppercase())?
+            .charge
+            .as_ref()
+            .map(|c| c.meter)
     }
     pub fn cdr(&self, id: &str) -> Option<&Cdr> {
         self.cdrs.get(&id.to_ascii_uppercase())
@@ -83,6 +102,15 @@ impl Cpo {
                 last_updated: at.clone(),
             })
             .collect();
+        let mut capabilities = vec![
+            Capability::ChargingPreferencesCapable,
+            Capability::ChargingProfileCapable,
+            Capability::Reservable,
+            Capability::UnlockCapable,
+        ];
+        if self.supervised.contains(&id.location.0) {
+            capabilities.extend([Capability::RemoteStartStopCapable, Capability::RfidReader]);
+        }
         let evse = Evse {
             evse_id: format!(
                 "{}*{}*E{}",
@@ -92,6 +120,7 @@ impl Cpo {
             ),
             uid: uid.clone(),
             status: status.into(),
+            capabilities,
             connectors,
             last_updated: at.clone(),
         };
@@ -108,7 +137,13 @@ impl Cpo {
                 grant: None,
                 reservation: None,
                 vehicle: None,
-                other_kw: None,
+                session_id: None,
+                other_limits: Vec::new(),
+                profile_limit: None,
+                watch: None,
+                driver_kw: None,
+                driver_kwh: None,
+                preference: None,
             },
         );
     }
@@ -168,38 +203,59 @@ impl Cpo {
                 }
             }
             self.send_location(site.0);
-            self.tariffs.remove(&old);
+            self.tariffs.shift_remove(&old);
             self.push(Method::Delete, module::TARIFFS, &old, Value::Null);
         }
     }
     fn open_session(&mut self, session: SessionId, attempt: AttemptId, opening: f64) {
         let uid = self.config.evse_uid(session.charger);
-        let id = self.config.session_id(session);
+        let hold = self.bookings.remove(&uid);
+        let reservation = hold.as_ref().map(|b| b.serial);
+        let id = reservation.map_or_else(
+            || self.config.session_id(session),
+            |n| self.config.reservation_id(n),
+        );
         let port = self.ports.get_mut(&uid).unwrap();
+        let reserved = hold.as_ref().map(|b| {
+            let connected = port
+                .contact
+                .as_ref()
+                .map_or(self.clock.tick, |c| c.connected_tick);
+            (b.started, connected)
+        });
         if let Some(contact) = port.contact.as_mut() {
             contact.session = Some(session);
         }
         port.awaiting = false;
-        let grant = port.grant.take().unwrap_or_else(|| {
-            // Local game visits do not borrow a partner's token identity.
-            let uid = port
-                .vehicle
-                .as_ref()
-                .filter(|v| v.is_ascii() && v.len() <= 36)
-                .cloned()
-                .unwrap_or_else(|| id.clone());
-            Grant {
-                method: AuthMethod::Whitelist,
-                reference: None,
-                token: CdrToken {
-                    country_code: self.config.country_code.clone(),
-                    party_id: self.config.party_id.clone(),
-                    uid: uid.clone(),
-                    token_type: TokenType::Other,
-                    contract_id: uid,
-                },
-            }
-        });
+        port.session_id = Some(id.clone());
+        let roaming = port.grant.is_some() || hold.is_some();
+        let mut grant = port
+            .grant
+            .take()
+            .or_else(|| hold.as_ref().map(|b| b.grant.clone()))
+            .unwrap_or_else(|| {
+                // Local game visits do not borrow a partner's token identity.
+                let uid = port
+                    .vehicle
+                    .as_ref()
+                    .filter(|v| v.is_ascii() && v.len() <= 36)
+                    .cloned()
+                    .unwrap_or_else(|| id.clone());
+                Grant {
+                    method: AuthMethod::Whitelist,
+                    reference: None,
+                    token: CdrToken {
+                        country_code: self.config.country_code.clone(),
+                        party_id: self.config.party_id.clone(),
+                        uid: uid.clone(),
+                        token_type: TokenType::Other,
+                        contract_id: uid,
+                    },
+                }
+            });
+        if grant.reference.is_none() {
+            grant.reference = hold.and_then(|b| b.grant.reference);
+        }
         let loc = &self.locations[&session.charger.location.0];
         let evse = loc.evses.iter().find(|e| e.uid == uid).unwrap();
         let connector = &evse.connectors[usize::from(attempt.connector.number) - 1];
@@ -241,31 +297,43 @@ impl Cpo {
             status: SessionStatus::Active,
             last_updated: now,
         };
-        self.push(Method::Put, module::SESSIONS, &id, json!(value));
         self.sessions.insert(
-            id,
+            id.clone(),
             Record {
-                key: session,
-                attempt,
-                started: self.clock.tick,
-                billing: billing::Billing::new(self.clock.tick),
-                last_push: self.clock.tick,
                 value,
-                location: frozen,
-                meter: MeterReading {
-                    session,
+                roaming,
+                reservation,
+                charge: Some(Box::new(Charge {
+                    key: session,
                     attempt,
-                    meter_wh: opening,
-                    rate: None,
-                    power_kw: 0.,
-                    energy_wh: 0.,
-                },
+                    started: self.clock.tick,
+                    billing: billing::Billing::new(self.clock.tick, reserved),
+                    last_push: self.clock.tick,
+                    location: frozen,
+                    meter: MeterReading {
+                        session,
+                        attempt,
+                        meter_wh: opening,
+                        rate: None,
+                        power_kw: 0.,
+                        energy_wh: 0.,
+                    },
+                })),
             },
+        );
+        self.push(
+            Method::Put,
+            module::SESSIONS,
+            &id,
+            json!(self.sessions[&id].value),
         );
     }
 
     fn read(&mut self, meter: MeterReading, close: Option<Option<f32>>) {
-        let id = self.config.session_id(meter.session);
+        let uid = self.config.evse_uid(meter.session.charger);
+        let Some(id) = self.ports.get(&uid).and_then(|p| p.session_id.clone()) else {
+            return;
+        };
         let now = self.time();
         let Some(record) = self
             .sessions
@@ -274,16 +342,18 @@ impl Cpo {
         else {
             return;
         };
-        record.billing.record(
+        let Some(charge) = record.charge.as_mut().filter(|c| c.key == meter.session) else {
+            return;
+        };
+        charge.billing.record(
             &self.config,
             &self.clock,
             &mut record.value,
             meter,
-            record.meter.energy_wh,
+            charge.meter.energy_wh,
         );
-        record.meter = meter;
+        charge.meter = meter;
         let session = &mut record.value;
-        let duration = (self.clock.tick - record.started) as f64 / (HZ as f64 * 3600.);
         session.kwh = meter.energy_wh / 1000.;
         session.last_updated = now.clone();
         if let Some(sale) = close {
@@ -294,7 +364,7 @@ impl Cpo {
             session.status = SessionStatus::Completed;
             session.end_date_time = Some(now.clone());
             session.total_cost = Some(cost.clone());
-            let tariffs = record.billing.close(
+            let tariffs = charge.billing.close(
                 &self.config,
                 meter.session.charger.location,
                 session,
@@ -305,31 +375,35 @@ impl Cpo {
                 country_code: session.country_code.clone(),
                 party_id: session.party_id.clone(),
                 id: id.clone(),
-                start_date_time: session.start_date_time.clone(),
+                start_date_time: charge.billing.start_time(&self.clock),
                 end_date_time: now.clone(),
                 session_id: Some(id.clone()),
                 cdr_token: session.cdr_token.clone(),
                 auth_method: session.auth_method,
                 authorization_reference: session.authorization_reference.clone(),
-                cdr_location: record.location.clone(),
+                cdr_location: charge.location.clone(),
                 currency: session.currency.clone(),
-                charging_periods: session.charging_periods.clone(),
+                charging_periods: charge.billing.cdr_periods(session, &self.clock),
                 total_cost: cost.clone(),
                 total_energy: session.kwh,
                 total_energy_cost: Some(cost),
-                total_time: duration,
+                total_time: charge.billing.duration(self.clock.tick),
                 total_time_cost: None,
                 last_updated: now,
             };
             let body = json!(session);
             self.push(Method::Put, module::SESSIONS, &id, body);
-            self.push(Method::Post, module::CDRS, "", json!(cdr));
+            self.push(Method::Post, module::CDRS, &id, json!(cdr));
             self.cdrs.insert(id.clone(), cdr);
             self.retire_profile(&id);
+            let port = self.ports.get_mut(&uid).unwrap();
+            port.preference = None;
+            port.watch = None;
+            port.session_id = None;
         } else if self.config.push
-            && self.clock.tick - record.last_push >= self.config.push_every_seconds * HZ
+            && self.clock.tick - charge.last_push >= self.config.push_every_seconds * HZ
         {
-            record.last_push = self.clock.tick;
+            charge.last_push = self.clock.tick;
             // A replacement avoids appending the same cumulative period
             // again on every PATCH.
             let body = json!(session);
@@ -375,6 +449,7 @@ impl Cpo {
                 }
             }
             VehicleDisconnected(_) => {
+                self.close_unused(&uid);
                 if let Some(p) = self.ports.get_mut(&uid) {
                     p.contact = None;
                     p.awaiting = false;
@@ -382,10 +457,11 @@ impl Cpo {
                     p.grant = None;
                 }
             }
-            AuthorizationRequested { .. } => {
+            AuthorizationRequested { attempt, visit } => {
                 if let Some(p) = self.ports.get_mut(&uid) {
                     p.awaiting = true;
                 }
+                self.start_on_connection(*attempt, visit);
             }
             AuthorizationDecided { .. } => {
                 if let Some(p) = self.ports.get_mut(&uid) {
@@ -398,9 +474,11 @@ impl Cpo {
                 opening_wh,
                 ..
             } => self.open_session(*session, *attempt, *opening_wh),
-            ChargingSuspended { session } => {
-                if let Some(s) = self.sessions.get_mut(&self.config.session_id(*session)) {
-                    s.meter.power_kw = 0.;
+            ChargingSuspended { .. } => {
+                if let Some(id) = self.ports[&uid].session_id.as_ref()
+                    && let Some(charge) = self.sessions.get_mut(id).and_then(|s| s.charge.as_mut())
+                {
+                    charge.meter.power_kw = 0.;
                 }
             }
             MeterUpdated(meter) => self.read(*meter, None),
@@ -408,11 +486,20 @@ impl Cpo {
                 reading, revenue, ..
             } => self.read(*reading, Some(*revenue)),
             ReservationCreated { reservation, .. } => {
+                self.observe_booking(&uid, reservation);
                 if let Some(p) = self.ports.get_mut(&uid) {
                     p.reservation = Some(reservation.clone());
                 }
             }
-            ReservationEnded { .. } => {
+            ReservationEnded { id, reason, .. } => {
+                if *reason != kwt_server::ReservationEnd::Used
+                    && self.bookings.get(&uid).is_some_and(|b| b.hold.id == *id)
+                {
+                    if *reason == kwt_server::ReservationEnd::Cancelled {
+                        self.reservation_cancelled(&uid);
+                    }
+                    self.close_unused(&uid);
+                }
                 if let Some(p) = self.ports.get_mut(&uid) {
                     p.reservation = None;
                 }

@@ -35,7 +35,6 @@ mod utilities;
 pub(super) use transformers::Housing;
 mod water;
 pub(super) const FAR_QUAY: f32 = 8. + water::WIDTH;
-pub(super) use utilities::transformer_size;
 
 /// Reuse the placed equipment at its normal scale, with the footprint
 /// centred on the product photographer's turntable instead of a lot cell.

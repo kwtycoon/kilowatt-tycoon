@@ -2,12 +2,24 @@
 
 Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. The release goal is a tested 3D game, a clean checkout and reusable Rust and Wasm components that let another application run a company and connect the browser game, charging management systems and roaming partners to it.
 
+## Current priorities
+
+**Connected play comes first.** The character picker, [two-hour soak](evidence/perf-002/README.md), [shared HUD](#hud-001-verify-the-shared-game-hud) and [Manage station](#hud-002-verify-manage-station) passed. Three tasks remain in this milestone.
+
+| Open task | What remains |
+| --- | --- |
+| [HUD-003](#hud-003-verify-command-feedback-and-notifications) | Verify in two live tabs that the controller sees a refused reboot even when another fault replaces the first one. The Rust regression passed. |
+| [HUD-004](#hud-004-account-for-every-control) | The [index](HUD_EVIDENCE.md) covers all 354 required controls. Confirm that the inspector shows the fault and cart instructions together. |
+| [NET-007](#net-007-audit-connected-controls-and-verify-the-packaged-host) | Complete the installed game checks in Chromium and Firefox. At 13:18 UTC on 20 December, 52 of 64 browser cases had passed, including successful retries. The two HUD checks above overlap this work. |
+
+**After connected play**, finish the clean checkout, save and repair checks. Review the 3D screenshots and test on real hardware. The remaining release work covers CI, candidate builds, tagged examples, packaging and publication. See the milestone totals below for the full scope.
+
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 4 / 5 | A new contributor can build, test and launch from a clean checkout. |
-| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 16 / 17 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
+| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 15 / 17 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 8 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
-| [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 1 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
+| [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 2 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 1 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
@@ -15,16 +27,16 @@ Thirty-one of 50 tasks have passed every check. All six milestones remain open. 
 
 ## Release assessment
 
-**2026-12-20 · [Game and host `7d3d2df`](https://github.com/kwtycoon/kilowatt-tycoon/commit/7d3d2df651b83cbf72d9608f48063a43d0094d2f) · Hold the release.** The [solo campaign](levels/levels.md) now has one starter station, seven rentals and 102 bays. [Connected play](CONNECTED_PLAY.md) supports four layouts (Express, Edison, FirstStreet and EightBay). For example, players can rent Canal Street or try it in Explore. A shared Company cannot host it yet.
+**2026-12-20 · Working tree over [`2176a26`](https://github.com/kwtycoon/kilowatt-tycoon/commit/2176a2658663f55d5224a7734becbb145b5e9531) · Hold the release.** The [solo campaign](levels/levels.md) now has one starter station, seven rentals and 102 bays. [Connected play](CONNECTED_PLAY.md) supports four layouts (Express, Edison, FirstStreet and EightBay). For example, players can rent Canal Street or try it in Explore. A shared Company cannot host it yet.
 
 | Next decision | Evidence and action |
 | --- | --- |
 | Can we close M1? | The [root guide](../README.md) covers players and integrators. The Linux and macOS builds passed. [First-party licensing](#repo-004-resolve-first-party-licensing) is settled. Complete the [contributor walkthrough](#doc-001-verify-the-clean-checkout). |
 | Can another application run the game? | [Rust embedding examples](../tools/network/README.md#embed-the-simulation-in-rust) run independently. [The installed example](CONNECTED_PLAY.md#try-the-installed-host) served the regular game to two tabs. The [handoff and recovery checks](#net-003-verify-two-tab-control-and-recovery) passed. The [local workerd test](#sdk-005-verify-the-installed-host-in-workerd) restored both adapters mid-charge. The [SDK catalog](EMBEDDING.md#campaign-locations-and-installed-layouts) exposes all eight properties and the layouts each can host. [Verify all five Rust examples](#srv-002-exercise-external-rust-consumers) against the candidate tag. |
 | Can an external system operate the network? | The installed host passed [independent tests](../tools/network/interop/README.md#m2-trace) with EVerest for OCPP 1.6J and 2.0.1 and ocpi-kit for OCPI 2.3.0. Repeat the [interoperability gate](#protocol-interoperability-gate) for the candidate. |
-| Is the shared HUD ready? | The [shared HUD walkthrough](#hud-001-verify-the-shared-game-hud) passed on equivalent lots in all three roles. [Manage station](#hud-002-verify-manage-station) passed all 18 settings and reconciled both ledgers over a restart. Verify feedback during recovery. The [visual comparison](#3d-002-verify-rendering-and-interaction) remains open. |
-| Which connected controls still need work? | [Connected scope](#connected-scope-for-v20) covers operating an existing company. The [inventory](controls/README.md) has a host path for each required player change. Check the visible result in both roles, automatic outcomes, touch input, stale requests and shortcuts to deferred actions before the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host). |
-| Can we ship the 3D build? | The [solo checks](#qa-001-play-a-solo-company-through-multiple-days) cover all eight properties. The [service-shift recovery test](#qa-002-verify-repairs-and-persistence) now passes. Verify mid-shift view switching, frame budgets, two-hour soak and [platform matrix](#platform-matrix). |
+| Is the shared HUD ready? | The [shared HUD walkthrough](#hud-001-verify-the-shared-game-hud) passed on equivalent lots in all three roles. [Manage station](#hud-002-verify-manage-station) passed all 18 settings and reconciled both ledgers over a restart. [Command feedback](#hud-003-verify-command-feedback-and-notifications) passed handoff, storage failure, retry and late replies. Verify the reboot refusal delivered alongside a new fault. The [visual comparison](#3d-002-verify-rendering-and-interaction) remains open. |
+| Which connected controls still need work? | [Connected scope](#connected-scope-for-v20) covers operating an existing company. The [evidence index](HUD_EVIDENCE.md) maps all 354 required controls to checks. Chromium passed the shortcut checks. In the inspector, confirm that the cart instructions leave the fault name visible. Finish the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host) in both browsers. |
+| Can we ship the 3D build? | The [solo checks](#qa-001-play-a-solo-company-through-multiple-days) cover all eight properties. The [service-shift recovery test](#qa-002-verify-repairs-and-persistence) now passes. The [two-hour soak](evidence/perf-002/README.md) passed. Verify remaining HUD comparisons, hardware frame budgets and the [platform matrix](#platform-matrix). |
 
 The [Bevy 0.20.1 architecture review](ARCHITECTURE_REVIEW.md) covers the original five crates and the new company library, records the replay and autosave fixes, and gives test cases for host retries, atomic construction and Company extraction.
 
@@ -114,11 +126,13 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### DOC-001 Verify the clean checkout
 
-- [ ] **Open** · Unassigned · Needs REPO-001, REPO-002, REPO-003
+- [ ] **In progress** · Codex · `v2` · 2026-12-20 · Needs REPO-001, REPO-002, REPO-003
   - [x] Give players, contributors and embedders clear entry points in the [README](../README.md). Link the campaign, headless simulation, connected play and public and private build outputs.
   - [ ] Correct any setup issues found in the walkthrough and label production and development tools consistently across the guides.
   - [x] Use a fresh clone to install the web dependencies, build the pair with `make web`, launch the game and test the offline host package. Check that `git status --porcelain` stays empty.
   - [ ] Have a contributor follow only the setup guide on a clean machine, including native build, tests and launch. Record the commands and check the tree again.
+  - [x] Check local links in the release, map, architecture, contributor and embedding guides. Verify the Ubuntu build prerequisites.
+  - Evidence — A local scan found four obsolete concept image paths and a reference to the removed Northstar fork. The [original briefs](levels/levels.md#original-level-notes) now use the existing lot views. The [network notes](NETWORK_BENCHMARK.md) link the current Cargo features. Ubuntu 24.04 had the development packages in the [native setup](../README.md#native). A fresh checkout selected Rust 1.93.1, which Bevy rejected. The guide now checks the toolchain in the new directory. A second scan resolved 2,717 local references in 93 documents, including the [site import kit](../v2/site-import/extension/package.mjs) at its packaged paths.
   - Evidence — Verified the README’s local links and anchors. The [deployment diagram](../artwork/connected-play.svg) shows an example host. The repository provides the game and adapters. The integrator provides the Worker or other hosting environment.
   - Evidence — Linux x86_64, `d66e4c4`, Rust 1.100.0, Trunk 0.21.14 and Node 22.24.0. A fresh clone ran `npm ci --prefix v2`, `npm test --prefix v2`, `make web` and `sh tools/network/test-package.sh` with an empty build directory and cached registry downloads. Both archives passed the [manifest check](#rel-001-check-the-existing-web-package-manifest). The clone remained clean.
   - Evidence — Fresh local clone, macOS arm64, Rust 1.100.0, Trunk 0.21.14, Node 24.16.0, cached Cargo dependencies. `npm ci --prefix v2`, `make web`, `sh tools/network/test-package.sh` and six browser cases passed. The clone remained clean. See [REL-001](#rel-001-check-the-existing-web-package-manifest).
@@ -235,7 +249,8 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### PROTO-002 Verify independent peers
 
-- [x] **Done** · Codex · `v2` · 2026-12-19 · Needs PROTO-001, SDK-001
+- [ ] **In progress** · Codex (OCPI 2.3.0 eMSP) · `v2` · 2026-12-20 · Needs PROTO-001, SDK-001
+  - [ ] Exercise OCPI 2.3.0 from the eMSP side beyond the two-site trace. Check wire shapes, how commands affect real visits, failure responses, retries and recovery against the installed package. Document the supported operations and limits.
   - [x] Run the [two-site test](NETWORK_SIMULATOR.md#two-site-integration-test) through the installed package with an independent CSMS for each OCPP version. Exercise registration, heartbeat, accepted and denied admission, metering, profile changes, remote stop and reconnect. Match the CSMS-issued 1.6J transaction number or station-issued 2.0.1 ID and sequence to the physical session.
   - [x] Connect the same Company to an independent OCPI 2.3.0 eMSP. Verify discovery, host-mediated credentials, paged inventory, tariffs, tokens, active sessions, charging profiles, asynchronous command callbacks and final charge detail records (CDRs).
   - [x] Correlate each peer's messages with the same network, cabinet, connector, attempt and session. Confirm another site's traffic remains independent. Complete the M2 column of the [interoperability table](#protocol-interoperability-gate) for all three rows.
@@ -378,22 +393,31 @@ For [deferred features](#deferred-work), hide the action or disable it with a re
 
 ### HUD-003 Verify command feedback and notifications
 
-- [ ] **Review** · Unassigned
+- [ ] **In progress** · Codex · `v2` · 2026-12-20
   - [x] Show applied, pending and rejected results in the requesting tab. Keep a rejection private, ignore a duplicate reply and wait for the actual charging or repair event before announcing completion.
   - [x] Test late replies, handoff and resync in Rust. Count detected incidents once between frames, keep unread state per tab and fill a late joiner's history without replaying cards.
-  - [ ] In two browser tabs, deliver replies before and after observations. Disconnect or hand off during a pending command. Ensure an old reply cannot confirm work on a new visit, repair or grant.
-  - [ ] Dismiss a card in one tab, resync both tabs and verify independent read state and site visibility. Follow [notification shortcuts](controls/notifications.md) after a site change, refit or expired power offer. Prevent stale writes and duplicate cards.
+  - [x] In two browser tabs, deliver replies before and after observations. Disconnect or hand off during a pending command. Ensure an old reply cannot confirm work on a new visit, repair or grant.
+  - [x] Dismiss a card in one tab, resync both tabs and verify independent read state and site visibility. Follow [notification shortcuts](controls/notifications.md) after a site change, refit or expired power offer. Prevent stale writes and duplicate cards.
   - [x] Repeat a full resync after dismissing a single card, then transfer control before delivering the admission response.
+  - [x] Keep earlier repair receipts in history when a later incident is already being serviced. Verify storage and reservation state through a host restart.
+  - [ ] Show a private rejection if a new fault and the reason the previous reboot was refused arrive in the same poll. Drop earlier approvals, pending completions and duplicate results.
+  - Handoff — Codex · `v2` · 2026-12-20 · The [reboot race](../v2/tests/service-3d.mjs) failed on Chromium at tick 1440. The host correctly refused the old communication reset when a firmware issue replaced it, but the tab discarded the explanation along with the old target.
+  - [x] Check refusal, success, pending, duplicate and stale responses against a single replacement tick in Rust.
+  - Evidence — The [reboot regression](../src/network/tests.rs) passed. The old target accepts only one host refusal at the tick that replaced it. It cannot report success, enter pending work or display an older refusal. All 28 network, feedback and notification tests passed together. The installed page still needs the same race on the corrected build.
+  - Evidence — 2026-12-20 · [Installed page](../examples/connected/connect.js) on Linux Mesa with Chromium 149. Receipts follow the original charger, visit, fault and authority grant. [Shared activity](CONNECTED_PLAY.md#feedback-and-activity) preserves completed work through subsequent visits. The [network tests](../src/network/company_tests.rs) and inventory passed with 21 network cases and 1,186 source bindings.
+  - Evidence — Both roles followed Review visit after removing the other charger moved the waiting driver from outlet 1 to 0. The [shortcut tests](../v2/tests/feedback-3d.mjs) also held a grid export request across a local billing rollover. Neither its refusal nor the retry after restore changed the export policy. The [network tests](../src/network/tests.rs) check that replacing the cabinet or its reported fault retires the link.
+  - Evidence — [Feedback](../v2/tests/feedback-3d.mjs) and [charging](../v2/tests/charging-3d.mjs) passed in Chromium. With the same grant and charger, the second driver remained at Awaiting admission after the delayed first approval. Both tabs recorded one earlier session. Replaying the old 22 kW session ceiling and clearing it were both refused.
+  - Evidence — Chromium 149 passed the [installed two-tab checks](../v2/tests/feedback-3d.mjs). A delayed dispatch reply left the second repair on site. The two invoices debited $201.04 and $200.83 exactly once. The same game showed one host failure, retry and recovery, then kept the reasons for three ended reservations across resync. A stale extension could neither extend nor recreate a hold.
   - Evidence — [Two-tab notifications](../v2/tests/feedback-3d.mjs) passed this case in Chromium 149 on the installed HTTP host. The original driver charged once. Neither player saw a confirmation from the previous grant. The second visit opened at #41 from its own card while the other tab stayed at #24. The [charging controls](../v2/tests/charging-3d.mjs) also passed a late Stop and an occupied replacement attempt.
   - Evidence — [Client tests](../src/network/tests.rs) and [Company tests](../crates/kwt-company/src/company/tests.rs) cover correlation, late admission, activity recovery and expired offers. [NET-003](#net-003-verify-two-tab-control-and-recovery) checked independent unread counts, a private price refusal and pending admission and dispatch. Follow the [feedback contract](CONNECTED_PLAY.md#feedback-and-activity) for the embedding page.
 
 ### HUD-004 Account for every control
 
-- [ ] **Open** · Unassigned
+- [ ] **In progress** · Codex · `v2` · 2026-12-20
   - [x] Check that the inventory accounts for all registered controls and bindings.
   - [x] Mark each [inventory](controls/README.md) entry required for v2.0, intentionally solo-only or deferred with a task ID. Keep scope separate from access and implementation status. Preserve host and internal boundaries.
   - [ ] Link each required behavior to a passing test or recorded walkthrough for the applicable roles. Include readings, automatic outcomes, shortcuts and aliases. Review every Partial, Gap and Local risk entry and close gaps in required behavior.
-  - [ ] Hide unsupported actions or disable them with a reason across buttons, keys, touch and notices. Verify that none can mutate a local copy or show false success. Keep Garage access, inspection and technician dispatch in scope.
+  - [x] Hide unsupported actions or disable them with a reason across buttons, keys, touch and notices. Verify that none can mutate a local copy or show false success. Keep Garage access, inspection and technician dispatch in scope.
   - [x] Verify stuck-connector assistance from a connected tab. Check the same visit in another tab, observer refusal, competing responders, handoff and restore. Require one release and no duplicate bill.
   - [x] Test the connected and solo catalogs. Refuse direct connected commands for site security, cable protection, Cyber Firewall and Agentic SOC before a debit, refund or refit.
   - [x] Exercise each offered construction tool and upgrade on a compatible lot. Check prerequisites, charge, restore, stale retries and resale where applicable.
@@ -404,7 +428,7 @@ For [deferred features](#deferred-work), hide the action or disable it with a re
   - [x] Check Low and High patience drivers together. For each amenity, verify that waiting costs, hourly expenses and removal match the advertised effect. Compare RF booster coverage with its preview.
   - [x] Buy solar and storage. Verify curtailment, charging from excess solar, export revenue and the energy balance. Retain charge across a refit and restore.
   - [x] Verify sustained overload trips the affected property, reports one fire, preserves damage and costs through restore and requires replacement to reconnect power.
-  - [ ] Verify all advertised benefits from the HUD and the matching cash and equipment in another tab. Include a lost HTTP response, touch placement and a stale purchase after changing stations.
+  - [x] Verify all advertised benefits from the HUD and the matching cash and equipment in another tab. Include a lost HTTP response, touch placement and a stale purchase after changing stations.
   - [x] Miss a [cart drop](controls/hero.md), park at a charger, restore, repair and return to the locker. Require one kit and one charge.
   - [x] Verify [ground solar and charger canopies](controls/building.md) under all five engine weather conditions and at night. Restore one tick before a forecast change. Match production to local daylight on the next tick.
   - [x] Keep [grid import](controls/operations.md) limits independent of charging density and cabinet ceilings. Clear and expire utility and operator limits in both orders through a restore.
@@ -413,6 +437,26 @@ For [deferred features](#deferred-work), hide the action or disable it with a re
   - [x] Hand off a grid limit and verify actual kW, expiry and the observer's controls.
   - [x] Read each posting, running cash and balanced account totals in the installed game after a lost reply, handoff and host restore. Keep the selected ledger tab and dismissal local.
   - [x] Count unserved departures across sites. Keep the lifetime count and credit the correct reporting day through a restart.
+  - [x] Check held keys and a right drag through a real control transfer. Recheck conflicting responses to a stuck driver through the installed host.
+  - [x] Compare cabinet energy to the physical meter during an open visit, after midnight and on settlement. Preserve the split and lifetime total through a restore.
+  - [x] Reconcile a metered sale and the utility day across Energy, Reports, the cabinet and both journals. Test event expiry and restored solar and storage readings.
+  - [x] Use Manage → Garage and the inspector to compare leads, inlets, fit, cutaway, playback and wear samples. Keep connected hardware and time independent of local inspection.
+  - [x] Price, install and revisit all 18 construction tools and five connected upgrades in the two-player HUD.
+  - [x] Verify the H shortcut, observer refusal, parts, guard, recall and technician quote for each physical cabinet.
+  - [x] Reconcile the host’s fleet retainer, miss penalty and sale on the correct reporting day.
+  - [x] Protect the [evidence index](HUD_EVIDENCE.md) against missed, duplicate and stale rows and missing test links.
+  - [x] Exercise Shift+H, guard, recall and the R restock shortcut on two different cabinets.
+  - Evidence — `135e3f4699203117…` with installed host `df7b931ecfeab2d7…` · The [repair scenario](../v2/tests/repairs-3d.mjs) passed in Chromium 149 in 392 seconds. Shift+H submitted nothing. The first repair changed only lead A and charged $350 once after a restart. A viewer could neither order nor restock. H recalled the second guard. R replenished the cart and did nothing when it was full.
+  - Evidence — The [shared HUD](../v2/tests/hud-3d.mjs) isolates saves and controls. [Entry](../v2/tests/entry-3d.mjs) tests camera, debug and classic-view keys without changing shared state. [Garage](../v2/tests/inspection-3d.mjs) preserves connected inspection, [dispatch and field work](../v2/tests/service-3d.mjs) through Manage while J remains solo. [Notice actions](../src/ui/toast/feed.rs) can open review without editing a connected copy.
+  - Evidence — Chromium 149 passed [every setting](../v2/tests/manage-3d.mjs) from the saved solo lot and the installed two-tab host, including the two larger upgrade purchases, active fields, help, lock reasons, handoff-safe denials, debits and the closing journal. [Placement](../v2/tests/placement-3d.mjs), [hardware](../v2/tests/catalog-3d.mjs) and [remaining upgrades](../v2/tests/upgrades-3d.mjs) cover the other offers. [Retry through handoff](../crates/kwt-company/src/player/tests.rs) preserved one debit and refused a stale sale.
+  - Evidence — The [inventory check](../tests/control_inventory.rs) passed for the full catalog with every required write routed. Five deliberate errors in a temporary copy failed as expected, including a required row marked Partial. The [installed camera checks](../v2/tests/entry-3d.mjs) passed in Chromium, and 45 client, notice and advice checks passed, including hidden and hovered card timing and local mute.
+  - Evidence — A [company regression](../crates/kwt-company/src/company/tests.rs) reproduced the $10 retainer landing one tick late. The [server](../crates/kwt-server/src/contracts.rs) settles after the last visit and before the midnight checkpoint. Both results passed after restoring mid-visit and at close. A completed visit yielded $0.25 charging, $0.02 idle and $0.15 carbon in addition to the retainer. An authorization timeout cost $40 once. Player offers remain in NET-008.
+  - Evidence — [Repair rates and dispatch](../v2/tests/repairs-3d.mjs) passed on the installed HTTP host in Chromium. A $350 lead replacement used one part across a restart. A fresh observer saw $300/h at the repaired cabinet and $225/h with a guard at its neighbor. The two invoices were $200.50 and $200.19. The second charged no additional travel.
+  - Evidence — The [catalog checks](../v2/tests/catalog-3d.mjs) verified six charger models, options and wiring, a sale and replacement on the same pad, four transformer ratings, generation, storage, amenities and radio. The [upgrade checks](../v2/tests/upgrades-3d.mjs) compared prerequisite locks, 75°C protection and 100%, 110% and 220% demand through a restart and rejoin. Chromium 149, installed HTTP host.
+  - Evidence — The [installed inspection tests](../v2/tests/inspection-3d.mjs) passed in Chromium 149. The solo bench paused and restored normal speed. Both connected roles stayed live, one viewed lead B while the other wore a sample to 100%, and neither changed the installed leads or cash through restart.
+  - Evidence — Chromium 149 passed [readings](../v2/tests/readings-3d.mjs), [event expiry](../v2/tests/feedback-3d.mjs) and [solar output](../v2/tests/pricing-3d.mjs). Both tabs posted $3.70 for demand, $0.26 for electricity and $0.50 for maintenance against $1.22 of prior-day income. Today reset to zero, lifetime stayed at 2.0 kWh and both ledgers balanced at $999,996.76 cash.
+  - Evidence — The [company boundary test](../crates/kwt-company/src/company/tests.rs), [engine rollover](../crates/kwt-engine/tests/headless.rs) and [two-midnight test](../crates/kwt-engine/src/period.rs) passed. Snapshots include open delivery. A 10 kWh lifetime meter with 5 kWh carried into a final 8 kWh sale showed 3 kWh for the new day.
+  - Evidence — The [installed service tests](../v2/tests/service-3d.mjs) passed in Chromium 149. Steering stopped after handoff and restore. The observer could Watch, took control, dispatched once and saw the same release. Competing hero work and a duplicate dispatch were rejected. The [installed pricing tests](../v2/tests/pricing-3d.mjs) also passed the solar forecast and grid ceiling checks across restore and handoff.
   - Evidence — `unserved_exits_count_once_across_sites_midnight_and_restore` passed in the [company tests](../crates/kwt-company/src/company/tests.rs). A first-site-only view reported the second station’s unanswered visit once after physical exit. It remained on the May 2 record after restore and May 3 started at zero.
   - Evidence — `586f4dd` · [Installed power and ledger](../v2/tests/installed-power-3d.mjs) passed in Chromium 149 on Linux Mesa. Both tabs showed a single $0.03 charge on May 2 and $1,000,000.03 in cash. The observer kept the journal open while the controller inspected balances.
   - Evidence — [Inventory check](../tests/control_inventory.rs) prints totals by scope and status and names the outstanding controls with `cargo test --locked --test control_inventory -- --nocapture`. A routed command still needs the applicable [acceptance checks](HUD_PARITY.md#acceptance-scenarios).
@@ -426,13 +470,17 @@ For [deferred features](#deferred-work), hide the action or disable it with a re
   - Evidence — The [pricing and power tests](../v2/tests/pricing-3d.mjs) in Chromium kept the utility’s 45 kW cap across a restore, handoff and operator reset. Both tabs showed 150 kW after expiry and 25 kW after the new controller applied a preset. Only the controller could edit the limit. Across the 09:00 tariff boundary both inspectors, the ledger and the OCPI receipt agreed on $2.32.
   - Evidence — `sh tools/network/test-package.sh` passed offline. The [installed SDK check](../tools/network/test-contract.mjs) verified the forecast at the period boundary and rejected a negative operator limit without changing either ceiling. The [native utility tests](../tools/network/test_network.py) verified cancellation and preserved an operator-only limit.
   - Evidence — Interface 6 · Company checkpoint 3 · station checkpoint 4 · game Wasm SHA-256 `99be0060faa4016dcac65e7af7f2c2ebfb288375962b7c50ff299b4daf792654` · host archive SHA-256 `822d230e34b4cc7f1a88a024973c2535fbffde3e16aa8fb792b9f860d31d188b`. All 53 offline package tests passed. Chromium 149 on Linux Mesa repeated the [two-tab solar and grid handoff checks](../v2/tests/pricing-3d.mjs) across restore.
-  - Handoff — Codex · `v2` · 2026-12-20 · working tree over `8eae828`. The 128 targeted Rust tests, standalone engine build, Clippy and browser checks passed. Start a new company for earlier save formats. Next verify the [outstanding readings](controls/README.md#maintaining-the-inventory), especially ledger totals, equipment history and notices. Check both roles, deferred shortcuts, touch placement, lost HTTP replies and stale site changes before [NET-007](#net-007-audit-connected-controls-and-verify-the-packaged-host).
+  - Handoff — Codex · `v2` · 2026-12-20 · All shortcut checks passed in Chromium. The native [management run](../v2/live/management_test.rs) caught the parts cart replacing the ground fault diagnosis. Verify both labels together in the inspector.
 
 ### NET-007 Audit connected controls and verify the packaged host
 
-- [ ] **Open** · Unassigned · Needs NET-002, NET-003, NET-004, NET-005, NET-006, HUD-001, HUD-002, HUD-003, HUD-004
+- [ ] **In progress** · Codex · `v2` · 2026-12-20 · Needs NET-002, NET-003, NET-004, NET-005, NET-006, HUD-001, HUD-002, HUD-003, HUD-004
   - [x] Run the existing two-tab scenario with the installed package in place of the test guest.
   - [x] Use the installed HTTP host for admission, pause, handoff, resume, charger and main breakers. Lose the charger breaker reply, restore the host and retry. Check for one receipt and uninterrupted service at the other site.
+  - [x] Verify the installed archive offline and confirm browser coverage and branch job count.
+  - [x] Transfer control while a viewer is holding a price button. Reject the original press and preserve the saved solo company.
+  - Evidence — On the [First Street pair](evidence/hud-review.md), Chromium 149 passed with two mouse inputs. Firefox 151 routed both mouse presses to the capturing canvas. The [handoff test](../v2/tests/hud-3d.mjs) now uses touch on the granting tab. After the change, Chromium passed in 683 seconds and Firefox in 940 seconds. There were no price changes, host commands or save changes. Seeding the [saved company](../v2/tests/installed-company.mjs) on the first navigation also avoids cancelling the welcome page’s protocol download.
+  - Evidence — The offline [package check](../tools/network/test-package.sh) passed 55 tests plus standalone host scenarios. All eight [runner checks](../tools/network/test_check_game.py) passed, including discovery of installed-page cases, the six branch jobs and release verification before the browser starts.
   - Evidence — `7d3d2df` · Chromium 149 passed the [two-tab recovery scenario](../v2/tests/installed-power-3d.mjs) on the installed host. Both tabs saw the interrupted sale once. Cycling the main preserved the open charger breaker. The [pricing and power tests](../v2/tests/pricing-3d.mjs) passed in Chromium and the [charging controls](../v2/tests/charging-3d.mjs) passed in Firefox.
   - [ ] Automate the installed package run through the NET-002 embedding page. Repeat NET-004 through NET-006 and the connected HUD scenarios. Check the results against the [required controls](#hud-004-account-for-every-control).
   - Evidence — A second local run of [the same browser assertions](../v2/tests/network-3d.mjs) passed against the offline-installed archive from [REL-001](#rel-001-check-the-existing-web-package-manifest). Only the fixture loader changed in memory. Each guest used a fresh `initSync` instance of the installed Wasm and its `GameCompany` export. Keep this distinction when adding the repeatable packaged test and the embedding page.
@@ -455,43 +503,68 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 
 ### 3D-002 Verify rendering and interaction
 
-- [ ] **Review** · Unassigned
+- [ ] **In progress** · Codex · `v2` · 2026-12-20
   - [x] Check walking and service access on every campaign map, including the two Canal Street crossings. Verify the branch, row and main breakers.
   - [x] Check that the Pricing plus and minus signs remain visible at desktop and compact widths in the connected game.
-  - [ ] Capture the [shared HUD](#hud-001-verify-the-shared-game-hud) in solo, controller and observer views at both desktop and compact sizes. Match the lot, equipment, hero, time, camera, scale and graphics settings. Include the dock, inspector, six Manage panels, notification history and command feedback.
+  - [x] Capture the [shared HUD](#hud-001-verify-the-shared-game-hud) in solo, controller and observer views at both desktop and compact sizes. Match the lot, equipment, hero, time, camera, scale and graphics settings. Include the dock, inspector, six Manage panels, notification history and command feedback.
   - [ ] Compare each capture with its approved baseline and review the three modes side by side. Record expected differences in ownership, time controls and action availability. Flag missing controls, clipping, overlap and unreadable values. Attach the build, inputs, images and diffs to the review.
   - [ ] Exercise every production map, operator and equipment family. Check models, materials, lighting, character motion, cable contact, camera movement, occlusion, clipping and picking. Save comparable captures.
   - [ ] Exercise keyboard, mouse and touch, resize, display scaling, focus, long labels, overlays and hidden HUD. Confirm one action per input and no click through a menu. Start with `v2/tools/verify-live.sh --list`.
+  - [x] Switch operator cards by touch, keyboard and mouse. Turn the selected operator automatically, preserve all three portraits while loading and let the player proceed during a download.
+  - [x] Exercise both viewports for each role and check the report generator with a controlled visual change.
+  - [x] Inspect the operator portraits, selection and rotation, then review each model’s face, hands, grip and footwear.
+  - [x] Recheck a saved gallery without launching either browser. Require a new output directory and preserve the originals.
+  - [x] Check the guided opening, pointer zoom, free orbit, redirecting the operator and selecting them through the charger.
+  - Evidence — Linux Vulkan on Mesa · The [guided game](../v2/live/onboarding_test.rs) reached 138 kW on frame 252 and confirmed revenue on frame 291. The [navigation check](../v2/live/navigation_test.rs) passed the sidewalk and lawn crossing, held run, reversal, arrival at the charger and a full orbit. The camera cleared the cabinet and clicking Doc returned to the open aisle. Reviewed 12 guided and 13 navigation captures.
+  - Evidence — The [offline comparison](../v2/tools/compare-hud.mjs) reproduced the [trial result](evidence/hud-review.md#trial-comparison) in 8.5 seconds. The JSON and all 198 PNGs matched byte for byte. Comparing the same 66 images with their extracted copies passed in 7.6 seconds. Five [report tests](../v2/tests/hud-report.test.mjs) passed, including a single-pixel change and refusal to write to either input.
+  - Evidence — Linux Vulkan with Mesa · The [operator check](../v2/live/operator_test.rs) rendered all three picker views and twelve detail views. Ant, Mallard and Doc had 26, 24 and 18 complete materials respectively, each with colour, normal and roughness maps. The face, prop and shoe details were visible. Separate blink captures showed Ant’s eyelids and Mallard’s expression.
+  - Evidence — 2026-12-20 · The [First Street comparison](evidence/hud-review.md) produced 66 images in Chromium 149. Each of the three roles reached all 11 screens at both sizes with zero host commands. The review records the role differences and a trial comparison against an earlier capture. Approval remains open.
+  - Evidence — The first [HUD run](../v2/tests/hud-review-3d.mjs) passed in Chromium 149 with 66 captures in 570 seconds. It showed the solo cable workshop and the connected service queue for Garage. The [comparison tests](../v2/tests/hud-report.test.mjs) rejected a changed pixel, incorrect browser, missing screens and a reference pointing to the output. Wait for staged scenery in both browser runs before selecting a baseline.
+  - Evidence — 2026-12-20 · `2176a26` · Chromium 149 passed the [844 × 390 picker test](../tests/e2e/specs/gameplay-flow.spec.ts) with a delayed Antonia download. No card went blank in 89 frames sampled across four selections at 1280 × 720. Only the selected portrait changed while turning. The [native Vulkan test](../v2/live/operator_test.rs) passed all three selections, both blinks and twelve zoom views at 1600 × 900 on Mesa. Reproduce with `cargo v2 --verify-3d --verify-operators --mute`.
   - Evidence — `c4f66db` · The [menu regression](../v2/live/menu.rs) reproduces a page marker overwriting the selected page in Bevy 0.20. After separating them, Chromium opened Controls and displayed Back with mouse and touch.
   - Evidence — The [walking tests](../v2/live/host/orders.rs) reached all 102 pad positions. The [native panel tour](../v2/live/sites_test/panels.rs) operated 130 breakers across eight properties, applied and released 130 locks and tags and rejected eight wrong feeds. The visual and input review remains open.
   - Evidence — The [Chromium test](../v2/tests/network-3d.mjs) checked price signs at 1600 × 900, 844 × 450 and 844 × 390. Set `KWT_HUD_CAPTURES="$PWD/target/hud"` on the NET-003 browser command to save the six panels per tab. These captures pair a desktop controller with a compact observer. Matched captures for all three modes remain open.
 
 ### QA-001 Play a solo company through multiple days
 
-- [ ] **Review** · Unassigned
+- [ ] **In progress** · Codex · `v2` · 2026-12-20
   - [x] Rent seven properties, reload and revisit all eight in one company. Check site identity, cash and the active view.
   - [x] Run one scripted day per property and a separate tour with ordinary demand. Check paid visits, overnight cleanup and return to First Street.
   - [x] Play all 224 weekly combinations with their own cash and power budgets.
-  - [ ] Complete one player-led run through operator choice, tutorial, build, rotate, cable, cancel, sell and rebuild. Trace a driver through traffic, parking, charging, release and departure.
+  - [x] Complete one player-led run through operator choice, tutorial, build, rotate, cable, cancel, sell and rebuild. Trace a driver through traffic, parking, charging, release and departure.
   - [ ] Check transformers, phase balance, caps, batteries, solar, utility bills, pricing, expenses and ledger totals. Close the day, expand to another lot and verify bookings, fleet work and challenges.
+  - [x] Check the build quote, cancellation, sale and rebuild through the production tutorial.
+  - [x] Reconcile charging, idle fees, repairs, maintenance, utility charges, carbon credits and expansion across two closes in one company.
+  - [x] Exercise AC phase loads and DC input limits, storage, solar, utility settlement, fleet bookings and all eight sites under slow frames.
+  - Evidence — Working tree over `2176a26` · 24 focused tests passed. [Power dispatch](../src/systems/power_dispatch/protection_tests.rs) covered the three phase readings, DC limits, overload protection and isolated paths. [Storage](../src/systems/power_dispatch/storage.rs) checked solar priority and reserve. [Fleet](../src/systems/fleet.rs) verified separate bays and one departure across a resume. The [weekly runs](../src/weekly/tests.rs) used the actual properties, budgets and payment messages, including 4–20 FPS with both connector modes.
+  - Evidence — 2026-12-20 · [First Street walkthrough and journal](evidence/first-street.md) · Chromium 149, 1280 × 720. The pickup in bay 04 received 216.626 kWh. The day-two loss was $2,075.15. The $80,750 equipment purchase stayed outside profit. Rented Canal Street for $8,000 on day three and continued there with $690,884.85.
+  - Evidence — The [daily report](../src/states/day_end/report.rs) counted warning states that block charging as online. The regression exposed five online cabinets instead of two. All 27 targeted library tests and 12 game tests passed after the count switched to the same hardware rule as charging. The 3D report now shows closing cash from the ledger to the cent.
   - Evidence — The [station picker](../tests/e2e/specs/gameplay-flow.spec.ts) passed on desktop Chromium and at 844 × 390 with touch emulation. The company retained $826,000 of its starting $1,000,000 after all seven rents.
   - Evidence — Pre-commit native runs for `5186dca` · `v2/tools/verify-live.sh --quick --logs-only sites open-days panels` selects the three scenarios. [Scripted play](../v2/live/sites_test.rs) settled 21 visits across 102 installed bays. [Default demand](../v2/live/open_days.rs) settled 58 sessions for $1,767.60. The separate `cargo v2-check -- --ignored weekly::tests::all_weekly_rotations_are_playable` run passed.
 
 ### QA-002 Verify repairs and persistence
 
-- [ ] **Review** · Unassigned
-  - [ ] Resume Ant's authorized Marina repair before opening, pay once and leave a verified bay from the closed panel without a purchase in the [browser flows](../tests/e2e/specs/gameplay-flow.spec.ts).
+- [ ] **In progress** · Codex · `v2` · 2026-12-20
+  - [x] Resume Ant's authorized Marina repair before opening, pay once and leave a verified bay from the closed panel without a purchase in the [browser flows](../tests/e2e/specs/gameplay-flow.spec.ts).
   - [ ] Direct the hero, trigger faults, dispatch a technician and complete a Garage repair. Test tools, component replacement, cancellation and recovery with correct parts and cost.
   - [x] Load [current company fixtures](../src/save/tests/recovery.rs), recover a damaged head from backup and reject unsupported formats. Confirm a restored company can rent Canal Street without an automatic purchase.
   - [x] On a full browser store, preserve both saves through a failed write, retry and a practice run.
   - [ ] Exercise manual save, morning checkpoint, mid-shift restart and next-day Continue using disposable saves. Verify the recovery prompts protect the original data.
+  - [x] Quote stolen cable parts by model in both daily reports. Check the crew invoice separately.
+  - [x] Protect both company copies when cancelling a replacement by touch with the mouse over Start new game.
+  - [x] Dismiss the work order, settle one technician invoice, resume charging and preserve the company in each practice scenario.
+  - Evidence — Chromium 149 · `fee5a3d7c4c44a24…` · 844 × 390 touch emulation. The [four service scenarios](../tests/e2e/specs/gameplay-flow.spec.ts#L610) charged $475 normally, $537.50 with Doc watching, $515 with Ant watching and $600 after Mallard’s prior repair. Each saw two paid visits and at least 18.9 kWh without a second charge or a changed company save. Reusing the cleaned filter and leaving a verified bay also passed.
+  - Evidence — Chromium 149 · 844 × 390 phone emulation. Both [single-tap scenarios](../tests/e2e/specs/gameplay-flow.spec.ts) failed with game archive `135e3f4699203117…`. With `fee5a3d7c4c44a24…` they passed in 1.4 minutes. Keep company preserved both saves, Ant completed one $200 job and the picker switched to Mallard with the mouse over Doc. The [navigation tests](../v2/live/navigation/tests.rs) cover the inactive lot camera and restore the old mouse position after the UI pass.
+  - Evidence — Day one originally quoted $2,000 for the missing NACS lead on the 150 kW cabinet. [The summary regression](../src/states/day_end/report.rs) exposed a second discrepancy across all six charger models ($12,000 against $15,550). Both reports now use the Garage parts calculation. All 18 targeted day-end and technician tests passed. In the browser, booking before opening left cash unchanged. Day two charged $1,750 for the lead and $110 for travel and labour once. The repaired cabinet came back online.
+  - Evidence — 2026-12-20 · Chromium 149, 844 × 390 iPhone 14 landscape emulation. The [three repair flows](../tests/e2e/specs/gameplay-flow.spec.ts) resumed Ant at 37%, settled $200 once, verified the repaired charger on Continue, cleaned and reused the filter, stopped the exit sequence and left the verified bay from the closed panel without buying another part.
   - Evidence — `cargo v2-check` passed 474 library and 422 game tests, with three ignored by default. [Save tests](../src/save/tests.rs) include the full portfolio, backup recovery and [repairs in progress](../src/save/tests/shifts.rs).
   - Evidence — 108 save and Garage tests passed on Linux. All 18 closed-station strategy settings trigger an independent save and Continue. The current writer recovered a partially completed repair and rejected previous company formats without automatic replacement. The Company and server suites passed 64 and 48 tests with the migration paths removed.
   - Evidence — `58b0f95` · All 43 save tests passed, including changing only the peak-shaving threshold with the station closed and recovering it with Continue.
-  - [x] Verify the [cold-start service shift](../tests/e2e/specs/gameplay-flow.spec.ts#L648) through cart delivery, isolation, reload and the hired crew invoice.
+  - [x] Verify the [cold-start service shift](../tests/e2e/specs/gameplay-flow.spec.ts#L662) through cart delivery, isolation, reload and the hired crew invoice.
   - Evidence — `a4dab5d` · Chromium with `iphone-14-landscape` against the merged Bevy 0.20.1 build. The test now brings the parts cart to Bay 04 when offered. It passed through the breaker and filter checks, a morning reload, a contractor dispatch and payment without buying the site twice.
   - Evidence — `3be95ea` · A phone trace caught a missed Leave repair press when the panel finished moving. One of three single-press reruns also failed. The [overlay regression](../v2/live/garage/overlay.rs) now holds the same pressed entity through that change. The [browser checks](../tests/e2e/specs/gameplay-flow.spec.ts) read operating expenses separately from charging and idle fees.
-  - Handoff — Codex · `v2` · 2026-12-20 · Running the same single-press test, all four technician invoices and the mobile suite on the new web build. Keep the save and service checks open until verified.
+  - [x] Manually save two properties, cancel the replacement prompt and Continue at the saved location. Verify the rent posting and balance in the [journal](evidence/first-street.md#day-three-and-recovery).
+  - Handoff — Codex · `v2` · 2026-12-20 · The seven phone repair cases passed, including a cold start with $760,000 and a hired crew. Check the manual Garage work and the two-launch return scenario.
 
 ### PERF-001 Resolve startup latency and meet frame budgets
 
@@ -502,11 +575,12 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 
 ### PERF-002 Run a two-hour gameplay soak
 
-- [ ] **Open** · Unassigned
-  - [ ] Exercise repeated arrivals, site changes, operations and repairs for two hours on a release build. Record memory over time, frame times and simulation totals.
-  - [ ] Investigate any crash, unbounded growth, lost or duplicated transaction, inconsistent meter or corrupt state. Attach a passing run and reproduction steps for any fixes.
-  - Evidence — The opt-in [runner](CONNECTED_PLAY.md#verification) passed a five-minute Chromium trial. A fast installed-host replay found a one-cent repair discrepancy on the fifth dispatch. After switching to itemized rounding, six repairs, six restores and 24 sales reconciled to the cent. The two-hour run is deferred until the overnight session.
-  - Handoff — Run `python3 tools/network/check_game.py --browser chromium --soak` against a verified release pair. Attach the JSONL report, machine details and manifest. The short checks do not complete this gate.
+- [x] **Done** · Codex · `v2` · 2026-12-20
+  - [x] Exercise repeated arrivals, site changes, operations and repairs for two hours on a release build. Record memory over time, frame times and simulation totals.
+  - [x] Investigate any crash, unbounded growth, lost or duplicated transaction, inconsistent meter or corrupt state. Attach a passing run and reproduction steps for any fixes.
+  - Evidence — 2026-12-20 · `2176a26` · [Chromium on Linux Mesa](evidence/perf-002/README.md) passed 120 minutes and 216,000 ticks. All 96 receipts, 192 kWh, $88.32 gross, 24 repairs and 24 restores matched. Closing cash was $985,263.36. See the [raw readings](evidence/perf-002/soak.jsonl) and [verified manifest](evidence/perf-002/kwt-web-release.json). Measure frame budgets on hardware separately.
+  - Evidence — The opt-in [runner](CONNECTED_PLAY.md#verification) passed a five-minute Chromium trial. A fast installed-host replay found a one-cent repair discrepancy on the fifth dispatch. After switching to itemized rounding, six repairs, six restores and 24 sales reconciled to the cent.
+  - Evidence — The first run timed out in round 17 at the [HUD comparison](../v2/tests/company-page.mjs). At tick 144,810 a replay showed 128,247.88887798786 Wh on the meter and 128.2479 kWh in the HUD. Both give the same single-precision reading. Chromium accepted three reproduced readings and rejected each deliberate +1 Wh error after the fix. Money, receipt and whole-session energy checks remain exact.
 
 ### QA-003 Complete the platform matrix
 

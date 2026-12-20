@@ -129,6 +129,11 @@ async function run(t, version) {
     await step(208)
     await gameTabs?.inspect(frame())
     const rows = await reconcile({ group, links, roaming, events, epoch, frame: frame() })
+    for (const link of links) {
+      for (const frame of link.frames.filter(f => f.error)) {
+        t.diagnostic([link.name, frame.action, frame.error].join(' '))
+      }
+    }
 
     // Replay the host's stop after restoring the whole protocol group.
     // The original OCPI response should survive with no new command or income.

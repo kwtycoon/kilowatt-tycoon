@@ -106,9 +106,14 @@ fn make_roaming_token(evcc_id: &str, ts_iso: &str) -> Token {
         uid: evcc_id.to_string(),
         token_type: TokenType::AppUser,
         contract_id: format!("US-EVC-{evcc_id}"),
+        visual_number: None,
         issuer: EMSP_ISSUER.to_string(),
+        group_id: None,
         valid: true,
         whitelist: WhitelistType::Never,
+        language: None,
+        default_profile_type: None,
+        energy_contract: None,
         last_updated: ts_iso.to_string(),
     }
 }
@@ -207,6 +212,7 @@ pub fn ocpi_location_system(
                 evse_id: make_evse_id(geo.country_code, &charger_id),
                 uid: charger_id,
                 status: charger_state_to_evse_status(charger.state()),
+                capabilities: Vec::new(),
                 connectors: (0..leads.count())
                     .map(|head| Connector {
                         id: (head + 1).to_string(),

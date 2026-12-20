@@ -18,15 +18,28 @@ BROWSERS = ("chromium", "firefox")
 DESKTOP_GROUPS = {
     "network": ("network", "installed-power"),
     "hud": ("hud",),
+    "hud-review": ("hud-review",),
     "feedback": ("feedback",),
     "manage": ("manage",),
     "service": ("service",),
     "pricing": ("pricing",),
+    "readings": ("readings", "inspection"),
+    "repairs": ("repairs",),
     "hosts": ("solo", "embedded"),
     "explore": ("explore", "frostpeak"),
     "charging": ("charging",),
     "placement": ("placement",),
+    "catalog": ("catalog",),
+    "upgrades": ("upgrades",),
+    "entry": ("entry",),
 }
+# One local release check for the installed package and embedding page.
+# Keep the focused bridge tests and the time-based soak separate.
+CONNECTED_CASES = (
+    "entry", "embedded", "installed-power", "charging", "pricing", "service",
+    "hud", "manage", "placement", "catalog", "upgrades", "feedback", "readings", "inspection",
+    "repairs", "hud-review",
+)
 FULL_MOBILE = tuple(f"mobile-{i}" for i in range(1, 8))
 BRANCH_MOBILE = tuple(f"mobile-branch-{i}" for i in range(1, 5))
 MOBILE_GROUPS = FULL_MOBILE + BRANCH_MOBILE
@@ -151,6 +164,7 @@ def main():
     mode.add_argument("--group", choices=(*DESKTOP_GROUPS, *MOBILE_GROUPS), help="one CI browser group")
     mode.add_argument("--mobile", action="store_true", help="only the CI phone and tablet projects")
     mode.add_argument("--smoke", action="store_true", help="only solo and installed two-tab Manage")
+    mode.add_argument("--connected", action="store_true", help="all installed HTTP host and HUD checks")
     mode.add_argument(
         "--soak", type=int, nargs="?", const=120, metavar="MINUTES", choices=range(5, 121, 5),
         help="sustain repairs and charging for 5 to 120 minutes per browser, default 120",
@@ -176,6 +190,8 @@ def main():
     cases = [case for group in DESKTOP_GROUPS.values() for case in group]
     if args.soak:
         cases = ["soak"]
+    elif args.connected:
+        cases = CONNECTED_CASES
     elif args.smoke or args.group in DESKTOP_GROUPS:
         cases = DESKTOP_GROUPS[args.group or "hosts"]
     browsers = BROWSERS if args.browser in (None, "both") else (args.browser,)

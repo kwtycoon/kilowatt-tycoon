@@ -5,32 +5,39 @@ use kwt_engine::{
     faults::{
         ChargerOperations, FaultConditions, FaultDepartures, Inspection, Monitoring, StationFaults,
     },
-    rf::RadioSources,
+    rf::{RadioConditions, RadioSources},
 };
 use rand::Rng;
 
 use crate::components::charger::{Charger, FaultType};
 use crate::data::LoadedChargers;
 use crate::events::{ChargerFaultEvent, DriverLeftEvent};
+use crate::resources::game_clock::DAY_LENGTH_SECONDS;
 use crate::resources::{
     CharacterKind, EnvironmentState, GameClock, GameState, MultiSiteManager, OemTier, SiteConfig,
     TutorialState, TutorialStep,
 };
 
 pub fn rf_environment_system(
-    sources: RadioSources<CharacterKind>,
+    mut sources: RadioSources<CharacterKind>,
     mut multi_site: ResMut<MultiSiteManager>,
     environment: Res<EnvironmentState>,
     game_clock: Res<GameClock>,
+    mut seed: Local<Option<[u8; 32]>>,
 ) {
+    let now = game_clock.total_game_time;
+    // The tutorial teaches the remote reboot on the first day. No random
+    // outage should get in its way.
+    let seed = (now > DAY_LENGTH_SECONDS).then(|| *seed.get_or_insert_with(rand::random));
     for site in multi_site.owned_sites.values_mut() {
-        site.driver_count = sources.scan(
-            site.id,
-            &site.grid,
-            &mut site.rf_environment,
-            environment.temperature_for_site(site.archetype),
-            game_clock.hour(),
-        );
+        let conditions = RadioConditions {
+            location: site.archetype.location(),
+            temperature_f: environment.temperature_for_site(site.archetype),
+            hour: game_clock.hour(),
+            now,
+            seed,
+        };
+        site.driver_count = sources.scan(site.id, &site.grid, &mut site.rf_environment, conditions);
     }
 }
 
@@ -195,13 +202,8 @@ pub fn scripted_fault_system(
     }
 }
 
-pub fn check_connector_jam(
-    charger: &mut Charger,
-    game_time: f32,
-    tutorial_active: bool,
-    rf_jam_multiplier: f32,
-) -> bool {
-    !tutorial_active && charger.check_connector_jam(game_time, rf_jam_multiplier, &mut rand::rng())
+pub fn check_connector_jam(charger: &mut Charger, game_time: f32, tutorial_active: bool) -> bool {
+    !tutorial_active && charger.check_connector_jam(game_time, &mut rand::rng())
 }
 
 pub fn stochastic_fault_system(
@@ -219,25 +221,24 @@ pub fn stochastic_fault_system(
     {
         return;
     }
-    units.wear(time.delta_secs()*game_clock.speed.multiplier(), game_clock.total_game_time,
+    units.wear(
+        time.delta_secs() * game_clock.speed.multiplier(),
+        game_clock.total_game_time,
         Some(&mut rand::rng()),
-        |id| multi_site.get_site(id).map(|s|FaultConditions {
-            maintenance_investment:s.service_strategy.maintenance_investment,
-            grid:&s.grid, radio:&s.rf_environment,
-        }),
-        |id,charger,fault| {
-            if fault == FaultType::CommunicationError {
-                if let Some(site) = multi_site.get_site(id) {
-                    let link = site.rf_environment.charger(charger.grid_position);
-                    info!("RF comm fault on {} (signal {:.1} dBm, noise {:.1} dBm, SINR {:.1} dB)",
-                        charger.id,link.signal_dbm,link.noise_dbm,link.sinr_db());
-                }
-            } else {
-                info!("Hardware fault on {} (tier {:?}, {:.0} operating hours): {:?} (detection pending)",
-                    charger.id,charger.tier,charger.operating_hours,fault);
-            }
+        |id| {
+            multi_site.get_site(id).map(|s| FaultConditions {
+                maintenance_investment: s.service_strategy.maintenance_investment,
+                grid: &s.grid,
+            })
+        },
+        |_, charger, fault| {
+            info!(
+                "Random fault on {} (tier {:?}, {:.0} operating hours): {:?} (detection pending)",
+                charger.id, charger.tier, charger.operating_hours, fault
+            );
             game_state.first_fault_seen = true;
-        });
+        },
+    );
 }
 
 /// Guaranteed Day 1 technician fault - ensures players experience the technician dispatch mechanic.
@@ -377,10 +378,7 @@ pub fn fault_detection_system(
             multi_site
                 .get_site(id)
                 .map_or_else(Monitoring::default, |site| {
-                    monitoring(
-                        site.site_upgrades.oem_tier,
-                        site.rf_environment.staff_detection_bonus,
-                    )
+                    monitoring(site.site_upgrades.oem_tier, site.grid.restaurants() > 0)
                 })
         },
         |id, event| {
@@ -482,12 +480,13 @@ mod tests {
     use kwt_engine::faults::{charger_canopy_fault_multiplier, stochastic_fault_probabilities};
 
     #[test]
-    fn rf_sources_follow_power_vehicle_positions_and_site_ownership() {
-        use crate::components::BelongsToSite;
+    fn radio_scan_covers_every_lot_and_spares_the_tutorial_from_outages() {
+        use crate::components::{BelongsToSite, VehicleMovement, VehicleType};
         use crate::resources::{SiteArchetype, SiteGrid, SiteId, SiteState};
+        use kwt_engine::{driver::MovementPhase, rf::LinkState};
+
+        let (here, other) = (SiteId(3), SiteId(7));
         let mut sites = MultiSiteManager::default();
-        let here = SiteId(3);
-        let other = SiteId(7);
         for id in [here, other] {
             let mut site = SiteState::new(
                 id,
@@ -508,85 +507,68 @@ mod tests {
             .init_resource::<GameClock>()
             .add_systems(Update, rf_environment_system);
         let pad = (12, 6);
-        let near = (1, 6);
-        let unit = app
-            .world_mut()
-            .spawn((
-                Charger {
-                    grid_position: Some(pad),
-                    rated_power_kw: 150.,
-                    current_power_kw: 150.,
-                    is_charging: true,
-                    ..default()
-                },
-                BelongsToSite::new(here),
-            ))
-            .id();
-        app.world_mut().spawn((
-            Charger {
-                grid_position: Some(near),
+        let units = [here, other].map(|site| {
+            let unit = Charger {
+                grid_position: Some(pad),
                 ..default()
-            },
-            BelongsToSite::new(here),
-        ));
+            };
+            app.world_mut().spawn((unit, BelongsToSite::new(site))).id()
+        });
+        // A semi parked across the signal path, on one of the two lots.
         let driver = app
             .world_mut()
             .spawn((
-                Driver::default(),
+                Driver {
+                    vehicle_type: VehicleType::Semi,
+                    ..default()
+                },
+                VehicleMovement {
+                    phase: MovementPhase::Parked,
+                    ..default()
+                },
                 BelongsToSite::new(other),
-                Transform::from_translation(SiteGrid::grid_to_world(12, 6).extend(0.)),
+                Transform::from_translation(SiteGrid::grid_to_world(10, 6).extend(0.)),
             ))
             .id();
-        let read = |app: &App, id, pad| {
-            app.world()
-                .resource::<MultiSiteManager>()
-                .get_site(id)
-                .unwrap()
-                .rf_environment
-                .charger(Some(pad))
+        let read = |app: &App, id| {
+            let site = app.world().resource::<MultiSiteManager>().get_site(id);
+            let site = site.unwrap();
+            (
+                site.rf_environment.charger(Some(pad)),
+                site.driver_count,
+                site.rf_environment.internet_down,
+            )
         };
         app.update();
-        let active = read(&app, here, pad);
-        let vehicle = read(&app, other, pad);
-        assert_eq!(active.bars(), 1);
-        assert_eq!(vehicle.bars(), 2);
-        let site = app
-            .world()
-            .resource::<MultiSiteManager>()
-            .get_site(here)
-            .unwrap();
-        assert_eq!(site.driver_count, 0);
-        let coverage = site.rf_environment.coverage();
-        assert_eq!((coverage.pad, coverage.weakest), (Some(pad), active));
-        let prob = |link: crate::resources::RfReading| {
-            stochastic_fault_probabilities(0.01, link.comm_fault_multiplier(), 1., 1., 1.)
-        };
-        let (busy_comm, busy_hw) = prob(active);
-        let (quiet_comm, quiet_hw) = prob(read(&app, here, near));
-        assert!(busy_comm > quiet_comm);
-        assert_eq!(busy_hw, quiet_hw);
+        let (clear, count, _) = read(&app, here);
+        let (blocked, parked, _) = read(&app, other);
+        assert_eq!((count, parked), (0, 1));
+        assert_eq!(clear.blocked_db, 0.);
+        assert!(blocked.blocked_db > 10.);
+        assert!(blocked.signal_dbm < clear.signal_dbm - 10.);
 
-        app.world_mut()
-            .get_mut::<Charger>(unit)
-            .unwrap()
-            .is_disabled = true;
+        // The truck stops counting as soon as it pulls out.
         app.world_mut().get_mut::<Driver>(driver).unwrap().state = DriverState::Leaving;
         app.update();
-        let quiet = read(&app, here, pad);
-        assert_eq!(quiet, read(&app, other, pad));
-        assert_eq!(quiet.signal_dbm, active.signal_dbm);
-        assert!(quiet.noise_dbm < vehicle.noise_dbm);
-        assert_eq!(quiet.bars(), 3);
+        assert_eq!(read(&app, other), (clear, 0, false));
 
-        app.world_mut().entity_mut(unit).despawn();
-        app.update();
-        let rf = &app
-            .world()
-            .resource::<MultiSiteManager>()
-            .get_site(here)
-            .unwrap()
-            .rf_environment;
-        assert_eq!(rf.coverage().pad, Some(near));
+        // Nothing drops at random on the tutorial's day. Over the following
+        // year each lot loses its internet now and then.
+        let mut down = [0; 2];
+        for hour in 0..24 * 400 {
+            app.world_mut().resource_mut::<GameClock>().total_game_time = hour as f32 * 3600.;
+            app.update();
+            for (i, id) in [here, other].into_iter().enumerate() {
+                let (.., internet_down) = read(&app, id);
+                assert!(!(internet_down && hour <= 24));
+                down[i] += u32::from(internet_down);
+                if internet_down {
+                    let unit = app.world().get::<Charger>(units[i]).unwrap();
+                    assert_eq!(unit.link, LinkState::Offline);
+                }
+            }
+        }
+        assert!(down.iter().all(|&hours| hours > 10), "{down:?}");
     }
 
     #[test]

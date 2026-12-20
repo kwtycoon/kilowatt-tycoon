@@ -5,25 +5,10 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { button, click, feedback, key, mesa, paint, shown, state, tap } from './game-page.mjs'
 import { installedCompany } from './installed-company.mjs'
+import { cabinet, firstStreet } from './first-street.mjs'
 
-const pad = [6, 5]
-const cabinet = 'Cabinet_' + pad.join('_')
 const copies = page => page.evaluate(() => ['a', 'b'].map(k => localStorage.getItem('kwtycoon.company.' + k)))
 const visible = (b, name) => !!b.elements['Button_' + name]?.width
-
-// Refit the network starter to match the saved solo cabinet and parking
-// geometry. Both views use Doc and a 500 kVA transformer at the entrance.
-function matchFirstStreet(app) {
-  const site = app.step().sites[0]
-  const build = (tool, tile) => app.arrange({ kind: 'build', tool, tile, kit: { finish: 0, swivel: false } })
-  for (const charger of site.outlets) build('Sell', charger.pad)
-  const lot = build('ChargerL2', pad).sites[0]
-  assert.equal(lot.name, 'First Street Station')
-  assert.equal(lot.property.hero.kind, 'Raccoon')
-  assert.deepEqual(lot.property.transformers.map(t => [t.grid_pos, t.rating_kva]), [[[13, 1], 500]])
-  assert.deepEqual(lot.outlets.map(c => c.pad), [pad])
-  assert.equal(lot.property.cabinets[0].max_power_kw, 11.5)
-}
 
 async function capture(page, role, panel) {
   const output = process.env.KWT_HUD_CAPTURES
@@ -81,6 +66,7 @@ async function route(app, page, role) {
   }
   await select(page, 'Reports')
   await shown(page, 'Back to Manage')
+  await shown(page, 'Leaderboard', solo)
   await select(page, 'Back to Manage')
   await shown(page, 'Close Manage')
   await key(page, 'Escape')
@@ -131,15 +117,7 @@ test('saved solo, controller and observer navigate First Street and hand off dur
   timeout: mesa ? 1_800_000 : 480_000,
 }, async t => {
   const app = await installedCompany(t, { networkId: 'hud' })
-  matchFirstStreet(app)
-  const solo = await app.solo()
-  await key(solo, 'Digit5')
-  await click(solo, 'BuildTarget_13_1', true)
-  await solo.waitForFunction(() => window.__kwtycoon_bridge.cash === 947000)
-  await key(solo, 'Escape')
-  await shown(solo, 'Close station panel')
-  await key(solo, 'Escape')
-  await shown(solo, 'Close station panel', false)
+  const solo = await firstStreet(app)
   await route(app, solo, 'solo')
   const saves = await copies(solo)
   assert.ok(saves[0] && saves[1], 'Save now must keep a previous copy')
@@ -172,8 +150,12 @@ test('saved solo, controller and observer navigate First Street and hand off dur
   await paint(b)
   await b.mouse.down()
   await feedback(b, 'View only')
-  await button(a, 'Network control')
+  // The observer has captured the mouse. Firefox sends another mouse
+  // click to that canvas even after focusing the controller's tab. Give
+  // the controller an independent pointer and keep the original press.
+  await tap(a, 'Network control')
   await shown(b, 'Release control')
+  await shown(a, 'Release control', false)
   await b.mouse.up()
   await paint(b)
   const prices = app.frame.sites.map(s => s.price)

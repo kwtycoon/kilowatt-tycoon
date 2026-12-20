@@ -9,6 +9,8 @@ import {
   ActionKind, CommandStatus, ControlRequest, createCompany, createCpo, createStation, executeGame, handleOcpi,
   CampaignLocation, Host, HostSaveState, Layout, LOCATION_INFO, OcpiMethod, OcpiModule, OcpiVersion, OcppAction, OcppVersion,
   OcpiCommand, ocpiCommand, OcpiStatus, OcppMessageType, receiveOcpp, sendOcpp, takeOcpp,
+  importOcpiTokens, bindOcpiToken, authorizeOcpi, ocpiChargingPreferences, ocpiChargingProfile,
+  ocpiToken, readOcpiPage, OcpiTokenType, OcpiWhitelistType, OcpiProfileType, OcpiChargingRateUnit,
   operate, OperationKind, ProtocolGroup, readClock, readEquipment, readReport,
   release_manifest, StrategyControl, TICK_HZ, TrafficProfile,
 } from '@kwt/host/node'
@@ -300,3 +302,118 @@ for (const ocpp of Object.values(OcppVersion)) {
     assert.equal(response.body.data.length, 1)
   })
 }
+
+test('typed OCPI reads, named token policy and charging controls use one physical sale', () => {
+  const company = createCompany({ ...options, sites: [
+    { ...site, supervised: true, arrivals_until: 1, random_faults: false },
+    { ...site, site: 2, arrivals_until: 0, random_faults: false },
+  ] })
+  assert.throws(() => ProtocolGroup.attach(company, { ocpi: {}, admission: 'ocpp' }))
+  const group = ProtocolGroup.attach(company, { ocpi: {} })
+  const { cpo } = group
+  assert.equal(group.stations.length, 0)
+  const port = () => JSON.parse(company.advance(0)).sites[0].outlets[0]
+  const accept = request => {
+    check('OcpiRequest', request)
+    const { body } = handleOcpi(cpo, request)
+    assert.equal(body.status_code, OcpiStatus.Success, body.status_message)
+    return body.data
+  }
+  const service = () => {
+    group.sync()
+    for (const { id } of group.take(cpo)) {
+      assert.notEqual(group.execute(cpo, id, true).status, CommandStatus.Rejected)
+      group.complete(cpo, id)
+    }
+    group.sync()
+    const batch = JSON.parse(cpo.take_outbound())
+    for (const { id, path } of batch) {
+      assert.ok(!path.startsWith('tokens/'))
+      cpo.receive_response(BigInt(id), '{"status_code":1000}')
+    }
+    return batch
+  }
+  const until = predicate => {
+    for (let i = 0; i < 90 && !predicate(port()); i++) {
+      company.step(TICK_HZ)
+      service()
+    }
+    assert.ok(predicate(port()), predicate.toString())
+  }
+  try {
+    company.step(1)
+    service()
+    const page = readOcpiPage(cpo, OcpiModule.Locations, { limit: 1 })
+    assert.deepEqual([page.limit, page.total, page.nextOffset], [1, 2, 1])
+    check('OcpiLocation', page.items[0])
+    const next = readOcpiPage(cpo, OcpiModule.Locations, { limit: 1, offset: page.nextOffset })
+    assert.equal(next.nextOffset, null)
+    assert.notEqual(next.items[0].id, page.items[0].id)
+    assert.throws(() => readOcpiPage(cpo, OcpiModule.Commands))
+    assert.throws(() => readOcpiPage(cpo, OcpiModule.Locations, { limit: 0 }))
+    check('OcpiTariff', readOcpiPage(cpo, OcpiModule.Tariffs).items[0])
+    const owner = { country_code: 'DE', party_id: 'ABC' }
+    const tag = { ...owner, uid: 'A /B?C#%', type: OcpiTokenType.Rfid }
+    const card = { ...tag, contract_id: 'DE-ABC-000000001', issuer: 'Test', valid: true,
+      whitelist: OcpiWhitelistType.Always, last_updated: '2028-01-01T00:00:00Z' }
+    check('OcpiTokenIdentity', tag)
+    check('OcpiToken', card)
+    assert.throws(() => importOcpiTokens(cpo, owner, [card, { ...card, country_code: 'FR' }]))
+    const get = ocpiToken(OcpiMethod.Get, tag)
+    assert.equal(get.path, 'tokens/DE/ABC/A%20%2FB%3FC%23%25')
+    assert.equal(handleOcpi(cpo, get).body.status_code, OcpiStatus.UnknownToken)
+    assert.equal(importOcpiTokens(cpo, owner, [card]), 1)
+    assert.equal(importOcpiTokens(cpo, owner, [card]), 0)
+    const patch = { language: 'nl', last_updated: '2028-01-01T00:00:01Z' }
+    accept(ocpiToken(OcpiMethod.Patch, tag, patch))
+    assert.deepEqual(accept(get), { ...card, ...patch })
+    assert.throws(() => ocpiToken(OcpiMethod.Patch, tag, { valid: false }))
+    assert.throws(() => ocpiToken(OcpiMethod.Get, { ...tag, uid: '..' }))
+    const latest = { ...card, last_updated: '2028-01-01T00:00:02Z' }
+    accept(ocpiToken(OcpiMethod.Put, latest))
+    assert.deepEqual(accept(get), latest)
+    until(p => p.awaiting_admission)
+    const { attempt, visit } = port().contact
+    bindOcpiToken(cpo, tag, 'someone-else')
+    assert.throws(() => authorizeOcpi(cpo, attempt, tag))
+    bindOcpiToken(cpo, tag, visit)
+    authorizeOcpi(cpo, attempt, tag)
+    service()
+    until(p => p.kw > 0)
+    bindOcpiToken(cpo, tag, null)
+    const [active] = readOcpiPage(cpo, OcpiModule.Sessions).items
+    check('OcpiSession', active)
+    assert.equal(active.auth_method, contract.OcpiAuthMethod.Whitelist)
+    assert.equal(active.cdr_token.uid, tag.uid)
+    const callback = { response_url: 'https://peer.invalid/result' }
+    const preference = { profile_type: OcpiProfileType.Fast }
+    assert.equal(accept(ocpiChargingPreferences('pref', active.id, preference)),
+      contract.OcpiChargingPreferencesResponse.Accepted)
+    const charging_profile = { charging_rate_unit: OcpiChargingRateUnit.W,
+      charging_profile_period: [{ start_period: 0, limit: 5000 }] }
+    check('OcpiChargingProfile', charging_profile)
+    const set = ocpiChargingProfile(OcpiMethod.Put, 'set', active.id, { ...callback, charging_profile })
+    assert.equal(accept(set).result, 'ACCEPTED')
+    const messages = service()
+    const update = messages.find(m => m.path === 'chargingprofiles/' + active.id)
+    check('OcpiActiveChargingProfile', update.body)
+    assert.equal(update.body.charging_profile.charging_profile_period[0].limit, 5000)
+    until(p => p.kw === 5)
+    assert.equal(accept(ocpiChargingProfile(OcpiMethod.Get, 'read', active.id, { ...callback, duration: 10 })).result,
+      'ACCEPTED')
+    assert.equal(service().find(m => m.path === callback.response_url).body.profile.charging_profile.duration, 10)
+    assert.equal(accept(ocpiChargingProfile(OcpiMethod.Delete, 'clear', active.id, callback)).result, 'ACCEPTED')
+    service()
+    until(p => p.kw > 5)
+    assert.equal(accept(ocpiCommand(OcpiCommand.StopSession, 'stop', { ...callback, session_id: active.id })).result,
+      'ACCEPTED')
+    service()
+    until(p => !p.contact)
+    const [cdr] = readOcpiPage(cpo, OcpiModule.Cdrs).items
+    check('OcpiCdr', cdr)
+    assert.equal(cdr.session_id, active.id)
+    assert.equal(cdr.total_energy, readOcpiPage(cpo, OcpiModule.Sessions).items[0].kwh)
+  } finally {
+    group.free()
+  }
+})

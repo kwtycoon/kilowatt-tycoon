@@ -1,7 +1,7 @@
 //! Turn company facts into the existing game cards and local bell history.
-//! The same log entry can survive a refit. Its live action never does.
+//! Resolve shortcuts by the physical cabinet and visit or fault, even after a refit.
 use super::{
-    Cabinet, NetworkId, SaveState, Session, Site, Snapshot, Transition,
+    NetworkId, SaveState, Session, Site, Snapshot, Transition,
     company::{Activity, Fact, HISTORY},
 };
 use crate::{
@@ -14,7 +14,34 @@ use crate::{
     },
 };
 use bevy::prelude::*;
-use kwt_server::{ChargerId, operations::Status};
+use kwt_server::{AttemptId, ChargerId, operations::Status};
+
+/// Local Bevy entities and outlet indices can both change on a refit.
+#[derive(Component, Clone, Copy, Debug, PartialEq)]
+pub(crate) enum StationLink {
+    Admission(AttemptId),
+    Fault(ChargerId, u64),
+}
+
+impl StationLink {
+    pub(crate) fn index(self, site: &Site) -> Option<usize> {
+        site.outlets.iter().position(|o| match self {
+            Self::Admission(attempt) => {
+                o.awaiting_admission && o.contact.as_ref().is_some_and(|c| c.attempt == attempt)
+            }
+            Self::Fault(id, revision) => {
+                o.charger_id == id
+                    && o.fault_revision == revision
+                    && o.fault_reported
+                    && o.active_fault.is_some()
+            }
+        })
+    }
+
+    pub(crate) fn current(self, frame: &Snapshot) -> bool {
+        frame.sites.iter().any(|s| self.index(s).is_some())
+    }
+}
 
 pub(super) fn validate(frame: &Snapshot) -> Result<(), String> {
     let company = &frame.company;
@@ -61,11 +88,7 @@ fn limit(kw: Option<f32>) -> String {
     kw.map_or_else(|| "Limit cleared".into(), |v| format!("{v:.0} kW ceiling"))
 }
 
-fn station_notice(
-    event: &Transition,
-    site: &Site,
-    cabinets: &Query<(Entity, &Cabinet)>,
-) -> Option<(ToastNotification, bool)> {
+fn station_notice(event: &Transition, site: &Site) -> Option<(ToastNotification, bool)> {
     use Transition::*;
     let label = event
         .charger()
@@ -78,11 +101,9 @@ fn station_notice(
         AuthorizationRequested { attempt, .. } => {
             let mut msg =
                 ToastNotification::new(NoticeKind::Activity, label, "Waiting for admission");
-            if let Some(i) = site.outlets.iter().position(|o| {
-                o.awaiting_admission && o.contact.as_ref().is_some_and(|c| c.attempt == *attempt)
-            }) && let Some((entity, _)) = cabinets.iter().find(|(_, c)| c.0 == i)
-            {
-                msg = msg.with(NoticeAction::Admission(entity, *attempt));
+            let link = StationLink::Admission(*attempt);
+            if link.index(site).is_some() {
+                msg = msg.with(NoticeAction::Station(link));
                 return Some((msg, true));
             }
             // Admission was already handled between two observations.
@@ -128,11 +149,13 @@ fn station_notice(
                 format!("{label} offline"),
                 fault.display_name(),
             );
-            if let Some(i) = site.outlets.iter().position(|o| {
+            if let Some(o) = site.outlets.iter().find(|o| {
                 o.charger_id == *charger && o.fault_reported && o.active_fault == Some(*fault)
-            }) && let Some((entity, _)) = cabinets.iter().find(|(_, c)| c.0 == i)
-            {
-                msg = msg.with(NoticeAction::Inspect(entity));
+            }) {
+                msg = msg.with(NoticeAction::Station(StationLink::Fault(
+                    *charger,
+                    o.fault_revision,
+                )));
             }
             return Some((msg, true));
         }
@@ -196,11 +219,7 @@ fn station_notice(
     ))
 }
 
-fn format_notice(
-    item: &Activity,
-    site: Option<&Site>,
-    cabinets: &Query<(Entity, &Cabinet)>,
-) -> Option<(ToastNotification, bool)> {
+fn format_notice(item: &Activity, site: Option<&Site>) -> Option<(ToastNotification, bool)> {
     let activity = |name: &str, detail: &str| {
         (
             ToastNotification::new(NoticeKind::Activity, name, detail),
@@ -208,7 +227,7 @@ fn format_notice(
         )
     };
     Some(match &item.event {
-        Fact::Station(event) => station_notice(event, site?, cabinets)?,
+        Fact::Station(event) => station_notice(event, site?)?,
         Fact::Achievement(kind) => (
             ToastNotification::new(NoticeKind::Badge(*kind), kind.name(), kind.earned()),
             true,
@@ -316,13 +335,15 @@ fn format_notice(
             let mut msg =
                 ToastNotification::new(NoticeKind::Fault, station_label(*charger, site), detail);
             if alert
-                && let Some(i) = site
+                && let Some(o) = site
                     .outlets
                     .iter()
-                    .position(|o| o.charger_id == *charger && o.fault_reported)
-                && let Some((entity, _)) = cabinets.iter().find(|(_, c)| c.0 == i)
+                    .find(|o| o.charger_id == *charger && o.fault_reported)
             {
-                msg = msg.with(NoticeAction::Inspect(entity));
+                msg = msg.with(NoticeAction::Station(StationLink::Fault(
+                    *charger,
+                    o.fault_revision,
+                )));
             }
             (msg, alert)
         }
@@ -372,7 +393,6 @@ pub(super) fn post_activity(
     session: Res<Session>,
     mut cursor: Local<Cursor>,
     mut container: Single<(Entity, &mut NoticeHistory), With<ToastContainer>>,
-    cabinets: Query<(Entity, &Cabinet)>,
     existing: Query<(Entity, &ToastNotification, Option<&Alert>)>,
     mut tips: Option<ResMut<crate::systems::gameplay_tips::GameplayTipsState>>,
     modal: Option<Res<AchievementModalState>>,
@@ -410,6 +430,16 @@ pub(super) fn post_activity(
             save: if same_network { cursor.save } else { None },
         };
     }
+    if !joining && session.is_changed() {
+        // History remains readable after a visit ends. Its action does not.
+        for (e, msg, _) in &existing {
+            if let Some(NoticeAction::Station(link)) = msg.action()
+                && !link.current(frame)
+            {
+                commands.entity(e).try_despawn();
+            }
+        }
+    }
     let reading = modal.is_some_and(|m| m.is_open && m.page == RecordsPage::Notifications);
     let company = &frame.company;
     if !joining
@@ -432,7 +462,7 @@ pub(super) fn post_activity(
         let site = item
             .site
             .and_then(|id| frame.sites.iter().find(|s| s.id == id));
-        let Some((mut msg, alert)) = format_notice(item, site, &cabinets) else {
+        let Some((mut msg, alert)) = format_notice(item, site) else {
             continue;
         };
         if let Some(s) = site {
