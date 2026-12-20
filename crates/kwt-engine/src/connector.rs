@@ -149,7 +149,7 @@ impl ConnectorStandard {
 }
 
 /// Leads A and B share one channel. B is absent on a single-lead dispenser.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, Deserialize)]
 pub struct LeadSet {
     pub a: ConnectorStandard,
     pub b: Option<ConnectorStandard>,

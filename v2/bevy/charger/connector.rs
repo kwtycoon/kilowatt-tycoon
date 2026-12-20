@@ -15,8 +15,13 @@ struct Plug {
 // A plug variant is used only for the removable head. Cabinet dimensions,
 // suspension, the hand anchors and the cable path use the base model.
 const NACS_NOSE: usize = 1 << 8;
-pub(crate) fn plug_model(cabinet: usize, nacs: bool) -> usize {
-    if nacs { cabinet | NACS_NOSE } else { cabinet }
+pub(crate) fn plug_model(cabinet: usize, standard: ConnectorStandard) -> usize {
+    match standard {
+        ConnectorStandard::Nacs => cabinet | NACS_NOSE,
+        ConnectorStandard::J1772 => 1,
+        ConnectorStandard::Mcs => MCS,
+        ConnectorStandard::Ccs1 => cabinet,
+    }
 }
 fn is_nacs(model: usize) -> bool {
     model & NACS_NOSE != 0
@@ -232,7 +237,13 @@ impl Parts {
 
     /// Fixed portions only. Use the
     /// matching plug and loop meshes below, including when stored.
-    pub(super) fn dock(&mut self, model: usize, side: f32) {
+    pub(super) fn docks(&mut self, model: usize, leads: LeadSet) {
+        for (i, side) in [1., -1.].into_iter().take(leads.count()).enumerate() {
+            self.dock(model, side, leads.standard(i), leads.b.is_some());
+        }
+    }
+
+    fn dock(&mut self, model: usize, side: f32, standard: ConnectorStandard, paired: bool) {
         let ac = model == 1;
         let plane = if side > 0. { Plane::Side } else { Plane::Left };
         let out = outlet(model) * vec3(side, 1., 1.);
@@ -273,11 +284,12 @@ impl Parts {
 
         // The plug seats against a compression ring 19 mm behind its nose.
         let seat = holster(model, side);
-        if dual(model) {
+        if paired {
             self.lead_badge(seat, side, plane);
         }
         let m = |x, y, z| seat.transform_point(vec3(x, y, z));
-        let dy = if ac { 0. } else { -0.024 };
+        let compact = matches!(standard, ConnectorStandard::J1772 | ConnectorStandard::Nacs);
+        let dy = if compact { 0. } else { -0.024 };
         let h = if ac { 0.161 } else { 0.218 };
         self.steel.case(
             plane,
@@ -293,7 +305,7 @@ impl Parts {
             0.038,
             BLACK,
         );
-        let height = if ac { 0.088 } else { 0.141 };
+        let height = if compact { 0.088 } else { 0.141 };
         self.rubber.case(
             plane,
             m(0., dy, 0.010),
@@ -303,17 +315,7 @@ impl Parts {
         );
         // The weather seal remains on the empty holster when the driver
         // takes the connector. A hollow lip leaves the dark socket visible.
-        self.rubber.bore(
-            seat.translation,
-            seat.rotation * Vec3::Z,
-            &[
-                (0.013, 0.044),
-                (0.018, 0.042),
-                (0.019, 0.035),
-                (0.013, 0.034),
-            ],
-            0x45484b,
-        );
+        self.rubber.dock_seal(seat, standard);
         for i in [-1., 1.] {
             self.steel
                 .screw(plane, m(i * 0.046, dy + h * 0.33, 0.015), 0.0061);
@@ -366,6 +368,41 @@ impl Parts {
 }
 
 impl Batch {
+    // The empty holster has one continuous rim, including around both
+    // sections of a CCS1 nose. Reuse the support points of the mating faces.
+    fn dock_seal(&mut self, seat: Transform, standard: ConnectorStandard) {
+        use ConnectorStandard::*;
+        let clearance = match standard {
+            J1772 => 0.034,
+            Ccs1 => 0.037,
+            Nacs => 0.016,
+            Mcs => 0.023,
+        };
+        let profile = [(0.013, 0.010), (0.018, 0.008), (0.019, 0.001), (0.013, 0.)];
+        const STEPS: u32 = 24;
+        for (i, &(z, r)) in profile.iter().enumerate() {
+            let a = profile[i.saturating_sub(1)];
+            let b = profile[(i + 1).min(profile.len() - 1)];
+            let slope = vec2(b.0 - a.0, b.1 - a.1).normalize();
+            for j in 0..STEPS {
+                let (y, x) = ops::sin_cos(TAU * (j as f32 + 0.5) / STEPS as f32);
+                let normal = vec2(x, y);
+                let corner = match standard {
+                    J1772 => Vec2::ZERO,
+                    Ccs1 => normal.signum() * vec2(0.0065, 0.022) - vec2(0., 0.025),
+                    Nacs => nacs_corner(normal),
+                    Mcs => mcs_corner(normal),
+                };
+                let p = (corner + normal * (clearance + r)).extend(z);
+                let n = (normal * slope.x).extend(-slope.y);
+                self.vertex(seat.transform_point(p), seat.rotation * n, tint(0x45484b));
+            }
+            if i > 0 {
+                self.join(STEPS);
+            }
+        }
+    }
+
     // End faces are flat. Splitting the normals at the rim prevents a
     // machined shaft or ferrule from shading like a rounded button.
     pub(super) fn turned(&mut self, origin: Vec3, axis: Vec3, profile: &[(f32, f32)], color: u32) {
@@ -483,12 +520,17 @@ pub(crate) fn pins(model: usize) -> &'static [(f32, f32, f32); 7] {
     }
 }
 
-pub(crate) fn used_pins(model: usize) -> std::ops::Range<usize> {
+fn plug_standard(model: usize) -> ConnectorStandard {
     match model {
-        _ if model == 1 || is_nacs(model) => 0..5,
-        MCS => 0..7,
-        _ => 2..7,
+        _ if is_nacs(model) => ConnectorStandard::Nacs,
+        1 => ConnectorStandard::J1772,
+        MCS => ConnectorStandard::Mcs,
+        _ => ConnectorStandard::Ccs1,
     }
+}
+
+pub(crate) fn used_pins(model: usize) -> std::ops::Range<usize> {
+    plug_standard(model).terminals()
 }
 
 // The inlet and the spring cutaway use the same turned shoulder. Each
@@ -1162,6 +1204,34 @@ mod tests {
         assert!(positions.iter().all(|p| Vec3::from_array(*p).is_finite()));
         assert!(normals.iter().all(|p| Vec3::from_array(*p).is_normalized()));
         assert!(mesh.indices().unwrap().iter().all(|i| i < positions.len()));
+    }
+
+    #[test]
+    fn holsters_have_one_matching_rim_per_installed_lead() {
+        use ConnectorStandard::*;
+        for standard in [J1772, Ccs1, Nacs, Mcs] {
+            let mut seal = Batch::default();
+            seal.dock_seal(Transform::IDENTITY, standard);
+            let points = &seal.positions;
+            let bottom = points.iter().map(|p| p[1]).reduce(f32::min).unwrap();
+            let expected = match standard {
+                J1772 => -0.044,
+                Ccs1 => -0.094,
+                Nacs => -0.040,
+                Mcs => -0.079,
+            };
+            assert!((bottom - expected).abs() < 0.001, "{standard:?}: {bottom}");
+            check_mesh(seal.finish());
+        }
+        for leads in [LeadSet::single(Ccs1), LeadSet::dual(Ccs1, Nacs)] {
+            let mut parts = Parts::default();
+            parts.docks(3, leads);
+            let mut sides = [false; 2];
+            for p in &parts.rubber.positions {
+                sides[usize::from(p[0] < 0.)] = true;
+            }
+            assert_eq!(sides, [true, leads.b.is_some()]);
+        }
     }
 
     #[test]

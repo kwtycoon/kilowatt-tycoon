@@ -1,7 +1,9 @@
 //! Charging leads are keyed by cabinet, independent of changing UI state
 //! or screen graphics. The two hands and the nose follow the same rigid pose.
 use super::charger;
+use crate::live::connector_status::Severity;
 use bevy::prelude::*;
+use kilowatt_tycoon::components::LeadSet;
 use std::collections::HashMap;
 
 type Wear = ([u8; 7], u8);
@@ -109,7 +111,8 @@ impl Suspension {
 
 #[derive(Clone, Copy)]
 pub(crate) struct Station {
-    pub nacs: [bool; 2],
+    pub leads: LeadSet,
+    pub(in crate::live) condition: [Severity; 2],
     pub(in crate::live) suspension: Suspension,
     pub entity: Entity,
     pub model: usize,
@@ -176,6 +179,7 @@ use bevy::camera::visibility::NoFrustumCulling;
 pub(in crate::live) use dynamics::{Cable, departure};
 
 struct Stock {
+    model: usize,
     suspension: Suspension,
     body: [[Mesh3d; 3]; 2],
     lamp: Mesh3d,
@@ -189,7 +193,7 @@ struct Stock {
 impl Stock {
     fn build(
         model: usize,
-        nacs: [bool; 2],
+        leads: LeadSet,
         suspension: Suspension,
         jacket: MeshMaterial3d<StandardMaterial>,
         meshes: &mut Assets<Mesh>,
@@ -197,25 +201,26 @@ impl Stock {
     ) -> Self {
         let parked = |side| suspension.wire(model, side, &charger::retracted(model, side));
         let right = Mesh3d(meshes.add(parked(1.)));
-        let left = if charger::dual(model) {
+        let left = if leads.b.is_some() {
             Mesh3d(meshes.add(parked(-1.)))
         } else {
             right.clone()
         };
-        let mut head = |nacs| {
-            let style = charger::plug_model(model, nacs);
+        let mut head = |standard| {
+            let style = charger::plug_model(model, standard);
             (
                 charger::plug(style).map(|m| Mesh3d(meshes.add(m))),
                 Mesh3d(meshes.add(charger::rocker(style))),
             )
         };
-        let a = head(nacs[0]);
-        let b = if nacs[0] == nacs[1] {
-            a.clone()
-        } else {
-            head(nacs[1])
-        };
+        let a = head(leads.a);
+        let b = leads
+            .b
+            .filter(|&b| b != leads.a)
+            .map(head)
+            .unwrap_or_else(|| a.clone());
         Self {
+            model,
             suspension,
             body: [a.0, b.0],
             lamp: Mesh3d(meshes.add(charger::lamp(model))),
@@ -256,6 +261,7 @@ struct Reel {
 
 struct Rig {
     suspension: Suspension,
+    leads: LeadSet,
     root: Entity,
     base: Transform,
     model: usize,
@@ -267,7 +273,7 @@ impl Rig {
     fn new(commands: &mut Commands, station: Station, stock: &Stock) -> Self {
         let model = station.model;
         let mount = GlobalTransform::from(station.base);
-        let mut reels = Vec::with_capacity(2);
+        let mut reels = Vec::with_capacity(station.leads.count());
         let root = commands
             .spawn((
                 station.base,
@@ -276,10 +282,11 @@ impl Rig {
                 Name::new("Lead rack"),
             ))
             .with_children(|rack| {
-                for (index, side) in [1., -1.].into_iter().enumerate() {
-                    if side < 0. && !charger::dual(model) {
-                        continue;
-                    }
+                for (index, side) in [1., -1.]
+                    .into_iter()
+                    .take(station.leads.count())
+                    .enumerate()
+                {
                     let seat = charger::holster(model, side);
                     let plug = std::array::from_fn(|i| {
                         rack.spawn((
@@ -347,6 +354,7 @@ impl Rig {
         Self {
             root,
             suspension: station.suspension,
+            leads: station.leads,
             base: station.base,
             model,
             reels,
@@ -377,11 +385,12 @@ impl Reel {
         &mut self,
         commands: &mut Commands,
         meshes: &mut Assets<Mesh>,
-        model: usize,
         stock: &Stock,
         active: Option<Deployment>,
+        condition: Severity,
         dt: f32,
     ) {
+        let model = stock.model;
         let rest = charger::holster(model, self.side);
         // Return to the shared parked mesh at the latch, even while the
         // visit remains active as the driver walks back to the vehicle.
@@ -404,11 +413,11 @@ impl Reel {
         } else {
             (self.returned - dt).max(0.)
         };
-        let signal = active.map_or(0, |d| d.indicator);
-        let signal = if signal == 0 && self.returned > 0. {
-            2
-        } else {
-            signal
+        let signal = match (active.map_or(0, |d| d.indicator), condition) {
+            (_, Severity::Failed) | (0, Severity::Urgent) => 3,
+            (0, Severity::Worn) => 1,
+            (0, _) if self.returned > 0. => 2,
+            (indicator, _) => indicator,
         };
         if self.signal != signal {
             commands
@@ -462,7 +471,7 @@ impl Reel {
 #[derive(Resource, Default)]
 pub(crate) struct Leads {
     jacket: Option<MeshMaterial3d<StandardMaterial>>,
-    stock: HashMap<(usize, Suspension, [bool; 2]), Stock>,
+    stock: HashMap<(usize, Suspension, LeadSet), Stock>,
     // Keep one mesh set per currently visible wear pattern. A condition
     // change swaps the three existing drawables without touching physics.
     worn: HashMap<(usize, Wear), ([Mesh3d; 3], bool)>,
@@ -529,11 +538,11 @@ impl Leads {
             let model = station.model;
             let stock = self
                 .stock
-                .entry((model, station.suspension, station.nacs))
+                .entry((model, station.suspension, station.leads))
                 .or_insert_with(|| {
                     Stock::build(
                         model,
-                        station.nacs,
+                        station.leads,
                         station.suspension,
                         jacket.clone(),
                         meshes,
@@ -545,6 +554,7 @@ impl Leads {
                 .entry(station.entity)
                 .or_insert_with(|| Rig::new(commands, station, stock));
             if rig.model != model
+                || rig.leads != station.leads
                 || rig.base != station.base
                 || rig.suspension != station.suspension
             {
@@ -565,7 +575,7 @@ impl Leads {
                 let body = if wear == Wear::default() {
                     &stock.body[index]
                 } else {
-                    let model = charger::plug_model(model, station.nacs[index]);
+                    let model = charger::plug_model(model, station.leads.standard(index));
                     let (parts, used) = self.worn.entry((model, wear)).or_insert_with(|| {
                         let body = charger::live_plug(model, wear.0, wear.1);
                         (body.map(|mesh| Mesh3d(meshes.add(mesh))), true)
@@ -585,7 +595,14 @@ impl Leads {
                     reel.place(commands, at);
                     reel.wear = wear;
                 }
-                reel.sync(commands, meshes, model, stock, active, dt);
+                reel.sync(
+                    commands,
+                    meshes,
+                    stock,
+                    active,
+                    station.condition[index],
+                    dt,
+                );
                 if station.damage[index].is_some() || reel.damaged() {
                     reel.damage(
                         commands,
@@ -628,5 +645,105 @@ impl Leads {
                 false
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kilowatt_tycoon::{components::Charger, resources::ChargerPadType::*};
+
+    #[test]
+    fn live_meshes_follow_each_installed_plug_through_refits_and_wear() {
+        let mut world = World::new();
+        let entity = world.spawn_empty().id();
+        let mut rigs = Leads::default();
+        let mut meshes = Assets::default();
+        let mut materials = Assets::default();
+        let mut images = Assets::default();
+        let mut previous = None;
+        for pad in [
+            L2,
+            L2Nacs,
+            DCFC100,
+            DCFC100Nacs,
+            DCFC50,
+            DCFC150,
+            DCFC150Mixed,
+            DCFC150Nacs,
+            DCFC350Nacs,
+            DCFC350Mixed,
+            DCFC350,
+            MCS1000,
+        ] {
+            let leads = pad.lead_set();
+            let c = Charger {
+                charger_type: pad.to_charger_type(),
+                rated_power_kw: pad.power_kw(),
+                leads: Some(leads),
+                ..default()
+            };
+            let model = super::super::model_for(&c);
+            assert_eq!(charger::dual(model), leads.b.is_some(), "{pad:?} docks");
+            for grade in [0, 2] {
+                let wear = ([grade; 7], grade);
+                let station = Station {
+                    entity,
+                    model,
+                    leads,
+                    base: default(),
+                    suspension: default(),
+                    active: None,
+                    condition: [
+                        if grade == 0 {
+                            Severity::Normal
+                        } else {
+                            Severity::Worn
+                        },
+                        Severity::Failed,
+                    ],
+                    damage: [None; 2],
+                    loot: None,
+                    grind: None,
+                    wear: [wear; 2],
+                    out: [false; 2],
+                    service: false,
+                };
+                rigs.sync(
+                    &mut world.commands(),
+                    &mut meshes,
+                    &mut materials,
+                    &mut images,
+                    0.,
+                    [station],
+                );
+                world.flush();
+                let rig = &rigs.rigs[&entity];
+                if let Some(old) = previous.replace(rig.root) {
+                    assert_eq!(world.entities().contains(old), grade != 0, "{pad:?} rack");
+                }
+                assert_eq!(rig.reels.len(), leads.count(), "{pad:?}");
+                for (i, reel) in rig.reels.iter().enumerate() {
+                    let standard = leads.standard(i);
+                    let style = charger::plug_model(model, standard);
+                    assert_eq!(charger::used_pins(style), standard.terminals());
+                    assert_eq!(reel.side, [1., -1.][i]);
+                    assert_eq!(reel.signal, if i == 1 { 3 } else { usize::from(grade > 0) });
+                    let expected = if grade == 0 {
+                        charger::plug(style)
+                    } else {
+                        charger::live_plug(style, wear.0, wear.1)
+                    };
+                    for (part, reference) in reel.plug.iter().zip(expected) {
+                        let mesh = meshes.get(&world.get::<Mesh3d>(*part).unwrap().0).unwrap();
+                        assert_eq!(
+                            mesh.count_vertices(),
+                            reference.count_vertices(),
+                            "{pad:?} {i} {grade}"
+                        );
+                    }
+                }
+            }
+        }
     }
 }

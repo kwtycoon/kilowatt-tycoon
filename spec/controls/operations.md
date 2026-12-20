@@ -36,7 +36,7 @@ The same charger can be reached from the scene, a fault row, a live notification
 | Active visit | Attempt | Read | Routed | Required | Both tabs inspect the current visit, driver, power, energy and charging status. The active attempt identifies the operation. | Detail.SessionTitle, Detail.Driver, Detail.Progress, Detail.Rate, MeterBar.Charge |
 | Unit history | Cabinet | Read | Routed | Required | Open Charger details to see today’s and lifetime kWh plus lifetime sessions and revenue for the installed serial. Changing the selection restores the live view. Split the energy of an open visit at midnight. A replacement starts with its own history. | Detail.Today, Detail.Lifetime, Detail.Sessions, Detail.Revenue, [Fn.sections](../../v2/live/inspect.rs) |
 | Recommended next action | Incident | Read | Routed | Required | Use the current fault, service assignment, actor location, stock and parts quote. Show the reason a job cannot proceed. Keep confirmed work separate from an offer. | Detail.Tech, Detail.Guidance, [Fn.handle_radial_menu_buttons](../../src/ui/radial_menu.rs) |
-| Connector health | Cabinet | Read | View | Required | Show the lead in use, type, wear and recommended inspection. Open the existing workshop for detail. | Detail.Connector |
+| Connector health | Cabinet | Read | View | Required | Show each installed plug and its wear. Flag worn leads at 55%, urgent wear at 80%, and cut, missing or damaged leads on the affected side. | [Fn.connectors](../../v2/live/inspect.rs) |
 
 ## Repair and protect
 
@@ -82,7 +82,7 @@ The same charger can be reached from the scene, a fault row, a live notification
 
 | Control | Object | Access | Today | Release | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| Inspect or exit, I | Cabinet | Local | View | Required | Open the bench via the inspector or I. Discard temporary wear, scrub position and fitting previews on exit. Solo pauses for inspection. The host and other players continue in connected play. | Lab.Back, Lab.Cancel, Bench.Title, Bench.Controls, Bench.Mode, Bench.Status, [Fn.control](../../v2/live/workshop.rs) |
+| Inspect or exit, I | Cabinet | Local | View | Required | Select a specific plug to open it. I follows the active plug, known fault or most worn lead. Discard temporary wear, scrub position and fitting previews on exit. Solo pauses for inspection. The host and other players continue in connected play. | Lab.Back, Lab.Cancel, Bench.Title, Bench.Controls, Bench.Mode, Bench.Status, [Fn.control](../../v2/live/workshop.rs) |
 | Select the lead | Cabinet | Local | View | Required | Inspect A or B where installed. Rebuild the pin model and compatible inlet when the family changes. | Lab.Head, Bench.Label, Bench.Count |
 | Compare an inlet | Cabinet | Local | View | Required | Choose an inlet family or follow the connected driver. This is an inspection choice. | Lab.Inlet, Bench.Summary, Bench.Detail |
 | Plug or inlet view | View | Local | View | Required | Rotate and zoom the physical model. Preserve the live connection on the station. | Lab.View, Study.Plug, Study.Inlet, Bench.Callout, Bench.Contacts, [Fn.Input.orbit](../../v2/live/workshop.rs) |

@@ -19,6 +19,7 @@
 //! Floating overlays (power panel, radial menu) use absolute positioning.
 
 pub mod achievement_modal;
+pub mod connector_status;
 pub mod demand_toasts;
 pub(crate) mod feedback;
 pub use feedback::ControlFeedback;

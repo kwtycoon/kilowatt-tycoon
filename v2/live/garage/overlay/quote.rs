@@ -1,6 +1,9 @@
 //! Choose who will do the work first. Browse parts and finishes on their own pages.
 use super::*;
-use crate::live::connector_icon::Plug;
+use crate::live::{
+    connector_icon::Plug,
+    connector_status::{Condition, Severity},
+};
 use kilowatt_tycoon::ui::input::Button;
 
 pub(super) fn decision(
@@ -35,7 +38,7 @@ pub(super) fn decision(
     match s.quote_page {
         QuotePage::Service => {
             tasks(p, ui, s);
-            selected(p, ui, s);
+            overview(p, ui, s);
             if w.head != w.quote.target && w.quote.fault.is_some() {
                 p.spawn(ui.label(
                     format!(
@@ -232,46 +235,73 @@ pub(super) fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
     }
 }
 
-fn condition(s: &Session, i: usize) -> String {
+pub(super) fn condition(s: &Session, i: usize) -> Condition {
     let w = s.work();
-    let lead = w.original[i];
-    if i == w.quote.target && w.quote.fault == Some(FaultType::CableTheft) {
-        "Missing".into()
-    } else if i == w.quote.target && s.cut {
-        "Cut".into()
-    } else if let Some(issue) = lead.issue(s.leads.standard(i)) {
-        issue.to_owned()
-    } else if i == w.quote.target && w.quote.fault == Some(FaultType::CableDamage) {
-        "Damaged".into()
-    } else {
-        format!("{}% worn", LeadWear::display_percent(lead.wear()))
-    }
+    let fault = w.quote.fault.filter(|_| i == w.quote.target);
+    Condition::new(s.leads.standard(i), w.original[i], fault, s.cut)
 }
 
-// A single lead is a reading. Only render buttons where there is a choice.
+// The service page shows what is actually on the cabinet. Only the parts
+// page changes the chosen lead, so these readings have no button treatment.
+fn overview(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
+    if s.leads.b.is_none() {
+        return selected(p, ui, s);
+    }
+    p.spawn(row(6.)).with_children(|r| {
+        for (i, head) in HEAD.iter().enumerate() {
+            let family = s.leads.standard(i);
+            let state = condition(s, i);
+            r.spawn(Node {
+                flex_grow: 1.,
+                flex_basis: px(0.),
+                min_width: px(0.),
+                height: px(43.),
+                align_items: AlignItems::Center,
+                column_gap: px(6.),
+                ..default()
+            })
+            .with_children(|slot| {
+                slot.spawn(Plug(family).icon(38.));
+                slot.spawn(col(1.)).with_children(|lines| {
+                    lines.spawn(ui.label(format!("Cable {head} · {}", family.name()), 14., PAPER));
+                    lines.spawn((
+                        Name::new(format!("Reading/Garage/Cable{head}")),
+                        ui.label(state.reading(), 14., state.color()),
+                    ));
+                });
+                if state.severity >= Severity::Urgent {
+                    slot.spawn(ui.icon("warning", 16., state.color()));
+                }
+            });
+        }
+    });
+}
+
 fn selected(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
-    let w = s.work();
-    let i = w.head;
+    let i = s.work().head;
     let family = s.leads.standard(i);
-    let color = if i == w.quote.target && w.quote.fault.is_some() {
-        WARNING
+    let state = condition(s, i);
+    let head = if s.leads.b.is_some() {
+        [" A", " B"][i]
     } else {
-        DIM
+        ""
     };
     p.spawn(row(9.)).with_children(|r| {
         r.spawn(Plug(family).icon(42.));
         r.spawn((
-            ui.label(
-                format!("Cable {}  ·  {}", HEAD[i], family.name()),
-                16.,
-                PAPER,
-            ),
+            ui.label(format!("Cable{head}  ·  {}", family.name()), 16., PAPER),
             Node {
                 flex_grow: 1.,
                 ..default()
             },
         ));
-        r.spawn(ui.label(condition(s, i), 15., color));
+        if state.severity >= Severity::Urgent {
+            r.spawn(ui.icon("warning", 17., state.color()));
+        }
+        r.spawn((
+            Name::new(format!("Reading/Garage/Cable{}", HEAD[i])),
+            ui.label(state.reading(), 15., state.color()),
+        ));
     });
 }
 
@@ -286,10 +316,16 @@ fn cable(q: &mut ChildSpawnerCommands, ui: &Style, s: &Session) {
                 let state = condition(s, i);
                 let title = format!("{head} · {}", family.name());
                 let (face, ink) = if w.head == i {
-                    (ButtonFace::SELECTED, INK)
+                    let face = match state.severity {
+                        Severity::Normal => ButtonFace::SELECTED,
+                        Severity::Worn => ButtonFace::PRIMARY,
+                        Severity::Urgent | Severity::Failed => ButtonFace::new(WARNING, WARNING),
+                    };
+                    (face, INK)
                 } else {
-                    (ButtonFace::STANDARD, PAPER)
+                    (ButtonFace::connector(state.severity), PAPER)
                 };
+                let state = state.reading();
                 r.spawn((
                     Button,
                     Name::new(format!("{title} · {state}")),

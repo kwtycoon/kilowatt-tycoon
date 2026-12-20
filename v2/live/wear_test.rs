@@ -180,7 +180,7 @@ fn input(
     mut buttons: Query<(
         &mut Interaction,
         Option<&Action>,
-        Has<workshop::Open>,
+        Option<&workshop::Open>,
         Option<&deck::Action>,
         Option<&InspectLead>,
     )>,
@@ -276,7 +276,7 @@ fn input(
         25 => {
             let (mut button, ..) = buttons
                 .iter_mut()
-                .find(|(_, _, open, ..)| *open)
+                .find(|(_, _, open, ..)| open.is_some_and(|button| button.0 == 0))
                 .expect("connector action in the dock");
             *button = Interaction::Pressed;
             return;

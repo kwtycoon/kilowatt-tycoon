@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn powered_service_screens_follow_the_breaker_including_the_fixed_kiosk() {
     for model in 1..=MCS {
-        let parts = components(model, 4, [0, 0], 100.);
+        let parts = components(model, factory_leads(model), 4, [0, 0], 100.);
         for tested in [false, true] {
             for powered in [false, true] {
                 let pose = Pose {
@@ -36,7 +36,7 @@ fn service_meshes_and_variants_match_every_shell() {
     for model in 1..=MCS {
         let mut triangles = 0;
         let mut draws = 0;
-        let shapes = components(model, 4, [0, 8], 50.);
+        let shapes = components(model, factory_leads(model), 4, [0, 8], 50.);
         let has = |part| shapes.iter().any(|group| group.part == Some(part));
         // The hinged door and the installed controller carry matching
         // variant labels. This checks the actual printed atlas rectangles.
@@ -226,7 +226,7 @@ fn selected_kit_does_not_change_the_original_in_the_tray() {
 #[test]
 fn rack_and_cart_labels_use_their_respective_installation_numbers() {
     let mut labels = std::collections::HashMap::new();
-    for group in components(2, 4, [0, 8], 50.) {
+    for group in components(2, factory_leads(2), 4, [0, 8], 50.) {
         let Some(part @ (Part::Spare(_) | Part::Old(_))) = group.part else {
             continue;
         };
@@ -263,7 +263,7 @@ fn stowed_parts_fit_their_cradles_and_clear_both_trays() {
             shield: 1.,
             ..default()
         };
-        for group in components(model, 9, [5; 2], 50.) {
+        for group in components(model, factory_leads(model), 9, [5; 2], 50.) {
             let xf = l.frame(&pose, group.joint);
             let (floor, ceiling) = match group.joint {
                 Joint::Original(_) => (motion::LOWER + 0.0025, motion::UPPER - 0.060),
@@ -797,7 +797,7 @@ fn voltage_contacts_are_recessed_in_the_stationary_rear_compartment() {
     for model in 1..=MCS {
         let layout = Layout::new(model);
         let block = test_block(model);
-        let shapes = components(model, 1, [0; 2], 50.);
+        let shapes = components(model, factory_leads(model), 1, [0; 2], 50.);
         let mouths = if layout.ac { 3 } else { 6 };
         for i in 0..mouths {
             let p = block.transform_point(terminal(model, i));
@@ -870,7 +870,7 @@ fn voltage_contacts_are_recessed_in_the_stationary_rear_compartment() {
 fn every_dc_shell_has_a_reversible_intake_and_a_branch_per_drawer() {
     for model in 1..=MCS {
         let l = Layout::new(model);
-        let groups = components(model, 3, [0; 2], 100.);
+        let groups = components(model, factory_leads(model), 3, [0; 2], 100.);
         assert!(groups.iter().any(|g| g.joint == Joint::Rear));
         for joint in [Joint::Filter, Joint::Guard, Joint::Brush] {
             assert_eq!(groups.iter().any(|g| g.joint == joint), !l.ac);

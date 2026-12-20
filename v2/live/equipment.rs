@@ -1,6 +1,10 @@
 //! The cabinet lives on the linked pad. Never infer charging from proximity:
 //! the actual driver session determines which lead should be connected.
-use super::{Scene, Status, charger, handling};
+use super::{
+    Scene, Status, charger,
+    connector_status::{Condition, Severity},
+    handling,
+};
 use charger::instruments::{Instrument, Readout, Stock};
 pub(super) mod lead;
 mod selection;
@@ -54,6 +58,7 @@ pub(super) fn model_for(charger: &Charger) -> usize {
 #[derive(PartialEq, Clone, Copy)]
 struct Cabinet {
     model: usize,
+    leads: kilowatt_tycoon::components::LeadSet,
     rating: f32,
     finish: u8,
     upgraded: [bool; 2],
@@ -181,7 +186,11 @@ fn readout(supply: SiteSupply, c: &Charger, visit: Option<&Visit>) -> Readout {
     } else if visit.is_some_and(|v| v.state == DriverState::Arriving) {
         Status::Reserved
     } else {
-        Status::Available
+        match Condition::worst(c, false).map(|(_, state)| state.severity) {
+            Some(Severity::Worn) => Status::Worn,
+            Some(Severity::Urgent) => Status::ReplaceSoon,
+            _ => Status::Available,
+        }
     };
     let (power, energy, total) = if status == Status::Charging {
         let (delivered, target) = visit.map_or((0., 0.), |v| (v.delivered, v.request));
@@ -322,6 +331,7 @@ pub(super) fn sync(
                 .max(1);
         let cabinet = Cabinet {
             model,
+            leads: c.lead_set(),
             rating: c.rated_power_kw,
             finish: c.connectors.finish,
             upgraded: c.connectors.reinforced_guide,
@@ -365,6 +375,7 @@ pub(super) fn sync(
                     &mut meshes,
                     &mut materials,
                     model,
+                    cabinet.leads,
                     number,
                     c.rated_power_kw,
                     cabinet.finish,
@@ -469,8 +480,14 @@ pub(super) fn leads(
         });
         let leads = c.lead_set();
         Some(lead::Station {
-            nacs: [Some(leads.a), leads.b]
-                .map(|head| head == Some(kilowatt_tycoon::components::ConnectorStandard::Nacs)),
+            leads,
+            condition: std::array::from_fn(|i| {
+                if i < leads.count() && heads[i] == Assembly::Original {
+                    Condition::installed(c, i, cut).severity
+                } else {
+                    Severity::Normal
+                }
+            }),
             suspension: lead::Suspension::at(site),
             out: heads.map(|a| a == Assembly::Empty),
             service: job.is_some(),
@@ -574,6 +591,23 @@ mod tests {
         assert!(!readout(SiteSupply::AcAndDc, &charger, None).powered);
         charger.isolated = false;
         assert_eq!(readout(SiteSupply::AcAndDc, &charger, None), failed);
+    }
+
+    #[test]
+    fn wear_changes_idle_lights_without_hiding_an_active_session() {
+        use kilowatt_tycoon::components::LeadWear;
+        let mut c = Charger::default();
+        let state = |c: &Charger| readout(SiteSupply::AcAndDc, c, None).status;
+        c.connectors.heads[1].latch = LeadWear::WORN;
+        assert_eq!(state(&c), Status::Worn);
+        c.connectors.heads[1].latch = LeadWear::URGENT;
+        assert_eq!(state(&c), Status::ReplaceSoon);
+        c.is_charging = true;
+        c.current_power_kw = 33.;
+        assert_eq!(state(&c), Status::Charging);
+        c.is_charging = false;
+        c.fit_new_lead(1);
+        assert_eq!(state(&c), Status::Available);
     }
 
     #[test]

@@ -24,7 +24,7 @@ This is the fictional game’s [Garage](../../v2/live/garage.rs), with its [work
 | Choose A or B | Service | Local | Gap | NET-008 | A selects the first head and B the second where fitted. An authorized job cannot transfer a paid replacement to another lead. | Work.Select |
 | Choose replacement finish, C | Service | Local | Gap | NET-008 | Cycle Factory, Teal and Orange. Commit the selection with the job, independent of the Build kit. | Work.Finish |
 | Choose factory or swivel guide, U | Service | Local | Gap | NET-008 | Show the $85 option and refreshed quote. Charge only when the corresponding work commits. | Work.Upgrade |
-| Parts & costs | Service | Local | Gap | NET-008 | Open a separate page for connector selection, cart and itemized estimate. C opens parts from the quote. | Garage.PartsAndCosts |
+| Parts & costs | Service | Local | Gap | NET-008 | Show the installed leads and any cut, missing or worn cable on the service page. Open a separate page for connector selection, cart and itemized estimate. C opens parts from the quote. | Garage.PartsAndCosts |
 | Customize cable | Service | Local | Gap | NET-008 | Open finish and swivel options from Parts & costs with the button or C. Keep dispatch and repair shortcuts inactive on both pages. | Garage.CustomizeCable |
 | Back to parts or quote | Service | Local | Gap | NET-008 | Go up one level with the button, Escape or Enter without hiring or starting a repair. | Garage.BackToQuote, [Fn.browse](../../v2/live/garage/controls.rs) |
 | Repair as the hero | Service | Write | Gap | NET-008 | Authorize the selected task with the site’s hero and a current parts quote. Bind the target, actor, warranty and stocked cart. | Garage.Hero |

@@ -10,7 +10,7 @@ pub(super) mod cart;
 mod quote;
 use actions::BASE;
 use kilowatt_tycoon::{
-    components::{BelongsToSite, DriverState, FaultType, LeadWear},
+    components::{BelongsToSite, DriverState, FaultType},
     resources::{GameClock, GameState, MultiSiteManager},
 };
 
@@ -472,8 +472,16 @@ impl Session {
             }
             return match w.quote.fault {
                 Some(FaultType::CableTheft) => ("Stolen cable", "warning", WARNING),
+                Some(_) if self.cut => ("Cut cable", "warning", WARNING),
                 Some(_) => ("Damaged cable", "warning", WARNING),
-                None => ("Cable service", "wrench", MINT),
+                None => {
+                    let state = quote::condition(self, w.head);
+                    if state.severity == crate::live::connector_status::Severity::Normal {
+                        ("Cable service", "wrench", MINT)
+                    } else {
+                        (state.label, "warning", state.color())
+                    }
+                }
             };
         }
         if self.travelling() {

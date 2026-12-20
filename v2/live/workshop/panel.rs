@@ -1,4 +1,5 @@
 use super::{Action, Family, Service, View, Workshop, connector_quote, studio};
+use crate::live::connector_status::{Condition, Severity};
 use crate::live::control::ButtonFace;
 use crate::live::inspect::{DIM, GOLD, INK, LINE, MINT, MUTED, PANEL, PAPER, TILE, WARNING};
 use bevy::{
@@ -580,7 +581,7 @@ fn heat(wear: f32) -> Color {
 #[allow(clippy::type_complexity, clippy::too_many_arguments)]
 pub(super) fn refresh(
     active: Query<&Workshop>,
-    chargers: Query<&Charger>,
+    chargers: Query<(&Charger, Has<kilowatt_tycoon::components::SeveredCable>)>,
     game: Res<GameState>,
     service: Service,
     window: Single<&Window>,
@@ -598,7 +599,12 @@ pub(super) fn refresh(
     )>,
 ) {
     let Ok(w) = active.single() else { return };
-    let Ok(c) = chargers.get(w.unit) else { return };
+    let Ok((c, cut)) = chargers.get(w.unit) else {
+        return;
+    };
+    if w.head >= c.lead_count() || w.installed != Some(c.lead_set()) {
+        return;
+    }
     let scale = (window.size() / ui_scale.0 / (DIALOG + Vec2::splat(24.)))
         .min_element()
         .min(1.);
@@ -606,6 +612,12 @@ pub(super) fn refresh(
         t.set_if_neq(UiTransform::from_scale(Vec2::splat(scale)));
     }
     let lead = w.lead(c);
+    let condition = if w.testing() {
+        Condition::new(w.cable(), lead, None, false)
+    } else {
+        Condition::installed(c, w.head, cut)
+    };
+    let failed = condition.severity == Severity::Failed;
     let touching = studio::mating(w, lead);
     let mated = touching.iter().filter(|&&contact| contact).count();
     let quote = connector_quote(c, w.head, service.busy(w.unit), &game);
@@ -738,6 +750,7 @@ pub(super) fn refresh(
                 ),
                 DIM,
             ),
+            Field::Title if failed => (format!("Lead {name}    ·    {}", w.cable().name()), PAPER),
             Field::Title => (
                 format!(
                     "Lead {name}    ·    {}% wear",
@@ -746,10 +759,8 @@ pub(super) fn refresh(
                 PAPER,
             ),
             Field::Condition => (
-                lead.issue(w.cable())
-                    .unwrap_or_else(|| lead.condition())
-                    .into(),
-                heat(wear),
+                condition.label.into(),
+                if failed { WARNING } else { heat(wear) },
             ),
             Field::Summary if lead.cycles == 1 => (
                 format!("1 cycle     /     {:.1} kWh delivered", lead.delivered_kwh),
@@ -832,6 +843,7 @@ pub(super) fn refresh(
                 ),
                 DIM,
             ),
+            Field::Impact if failed => ("Out of service    ·    Replace cable".into(), WARNING),
             Field::Impact => {
                 let limit = lead.power_factor(c.lead_set().standard(w.head));
                 let risk = lead.jam_multiplier();
@@ -882,6 +894,10 @@ pub(super) fn refresh(
             Field::Status if w.testing() => (
                 "Drag the slider to age a sample. Your lead stays unchanged.".into(),
                 DIM,
+            ),
+            Field::Status if failed && w.pin.is_none() => (
+                "Reference plug only. Replace the cable to restore service.".into(),
+                WARNING,
             ),
             Field::Status if lead.flex > 0. && w.pin.is_none() && wear < LeadWear::URGENT => {
                 ("The moving boat flexes the cable at the grip.".into(), DIM)

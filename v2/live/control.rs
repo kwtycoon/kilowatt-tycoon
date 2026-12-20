@@ -1,5 +1,6 @@
 //! A raised edge identifies a control even on screens without a hover state.
 //! Keep the geometry fixed on press so a finger never moves the next target.
+use super::connector_status::Severity;
 use super::inspect::{GOLD, INK, MINT, PAPER, TILE, WARNING};
 use bevy::prelude::*;
 use kilowatt_tycoon::ui::input::Interaction;
@@ -16,6 +17,14 @@ impl ButtonFace {
     pub const SELECTED: Self = Self::new(MINT, MINT);
     pub const PRIMARY: Self = Self::new(GOLD, GOLD);
     pub const DANGER: Self = Self::new(Color::srgb_u8(127, 39, 35), WARNING);
+
+    pub fn connector(severity: Severity) -> Self {
+        match severity {
+            Severity::Normal => Self::STANDARD,
+            Severity::Worn => Self::new(Color::srgb_u8(90, 59, 18), GOLD),
+            Severity::Urgent | Severity::Failed => Self::DANGER,
+        }
+    }
 
     pub const fn new(fill: Color, edge: Color) -> Self {
         Self::Raised { fill, edge }

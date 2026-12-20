@@ -126,9 +126,9 @@ If a technician takes the job, a hero posted there steps aside to watch or can l
 
 Select a charger in **Build**. Where the model offers a choice, tap a plug face to choose the connector. The card shows the installed price. Open **Customize charger** for the finish and optional swivel guides. **Back to connectors** or **Esc** keeps those choices. You pay when you place the charger.
 
-Select an installed charger to inspect its active connector or open a repair. **Usage & cable protection** shows the session count, energy, revenue and anti-theft cable options. In connected play, choose **Usage history**. **Esc** returns to the live charger.
+Select a charger to see one **Inspect** button per installed cable. Each plug face shows the contacts for that standard. The two wells on a CCS1 plug form one connector. Tap the plug you want to inspect or choose **Garage** to arrange service. **Usage & cable protection** shows the session count, energy, revenue and anti-theft cable options. In connected play, choose **Usage history**. **Esc** returns to the live charger.
 
-Dual heads share one charging channel. A mixed dispenser has CCS1 on A (right) and NACS on B (left). The heads age separately.
+Dual heads share one charging channel. A mixed dispenser has CCS1 on A (right) and NACS on B (left). The heads age separately. At 55% wear the affected lead turns amber. At 80% the warning turns red. **Cut**, **Missing** and **Damaged** identify a failed lead even if the cabinet still has 100% health. The Garage quote shows both leads together. Choose **Parts & costs** to change which one you service.
 
 | Cabinet | Cable choices | Added cost |
 | --- | --- | --- |
@@ -158,7 +158,7 @@ A worn head can catch on the way in. The driver backs it out and tries again. On
 
 #### Inspect a lead
 
-Press **I** during the visit to inspect that lead. Alternatively, select a dispenser and click **Inspect** or open a worn lead from **Operations**. Facing a dual dispenser, **A** is on the right and **B** on the left. The inspector pauses the game. Close it with **I** or **Esc** to restore the previous speed and camera.
+Press **I** during the visit to inspect that lead. You can also tap a specific plug on the charger or open a worn lead from **Operations**. With no active visit, **I** opens the known damaged cable or the most worn lead. Facing a dual dispenser, **A** is on the right and **B** on the left. In solo play the inspector pauses the game. Connected play continues. Close the inspector with **I** or **Esc**.
 
 * Select a contact in the model or the list. **Plug** and **Vehicle inlet** show opposite ends of the same connection. Select again to pull back. Drag to turn the part, scroll to zoom, and right-click to reset.
 * **Pinout** puts both mating faces side by side. Hover over or select a label, socket or pin to see its counterpart. The wear bars always describe the station's lead, even when examining a vehicle pin.

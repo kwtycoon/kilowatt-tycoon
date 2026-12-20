@@ -235,7 +235,11 @@ pub(super) fn mount(
                             } else {
                                 UiRect::ZERO
                             },
-                            column_gap: px(4.),
+                            column_gap: px(if multiple && leads.b.is_some() {
+                                1.
+                            } else {
+                                4.
+                            }),
                             border_radius: BorderRadius::all(px(6.)),
                             ..item(0.)
                         },
@@ -249,15 +253,15 @@ pub(super) fn mount(
                         ));
                     }
                     option.with_children(|slot| {
-                        for head in 0..if w == Wiring::Mixed { 2 } else { 1 } {
-                            slot.spawn((
-                                Managed,
-                                Plug(leads.standard(head)).icon(if w == Wiring::Mixed {
-                                    24.
-                                } else {
-                                    32.
-                                }),
-                            ));
+                        let size = if !multiple || leads.b.is_none() {
+                            32.
+                        } else if leads.mixed() {
+                            23.
+                        } else {
+                            19.
+                        };
+                        for head in 0..leads.count() {
+                            slot.spawn((Managed, Plug(leads.standard(head)).icon(size)));
                         }
                         slot.spawn((
                             Managed,
@@ -268,7 +272,12 @@ pub(super) fn mount(
                             Pickable::IGNORE,
                         ))
                         .with_children(|words| {
-                            let mut standard = words.spawn(label(name, 12., PAPER));
+                            let title = if !multiple && leads.b.is_some() {
+                                format!("2 × {name}")
+                            } else {
+                                name.to_owned()
+                            };
+                            let mut standard = words.spawn(label(&title, 12., PAPER));
                             if !multiple {
                                 standard
                                     .insert(Name::new(format!("Reading/Build/{tool:?}/Connector")));

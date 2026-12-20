@@ -205,7 +205,7 @@ fn input(
             17 => command == Some(&Next),
             19 => command == Some(&Previous),
             20 => command == Some(&Cable),
-            30 => details,
+            30 | 35 => details,
             78 | 83 => action.is_some_and(|a| a.action == Action::Reboot),
             101 => action.is_some_and(|a| a.action == Action::Dispatch),
             32 | 36 => action.is_some_and(|a| a.action == Action::UpgradeAntiTheft),

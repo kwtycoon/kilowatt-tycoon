@@ -19,8 +19,10 @@ use kilowatt_tycoon::{
 };
 
 use super::connector_icon::Plug;
+use super::connector_status::Condition;
 use super::control::ButtonFace;
 use super::host::{Orders, Patrol, UnitOrder};
+use kilowatt_tycoon::components::SeveredCable;
 use kwt_engine::rf::LinkState;
 mod network;
 
@@ -47,9 +49,6 @@ pub(super) enum Command {
 
 #[derive(Component)]
 struct InspectorButton;
-
-#[derive(Component)]
-struct InspectorPlug;
 
 #[derive(Component, Default)]
 pub(super) struct Details {
@@ -109,7 +108,6 @@ enum Field {
     Health,
     Reliability,
     Coverage,
-    Connector,
     Garage,
     SessionTitle,
     Driver,
@@ -138,7 +136,14 @@ pub(super) fn install(app: &mut App) {
     }
     app.add_systems(
         PostUpdate,
-        (mount, visibility, sections, refresh, style_buttons)
+        (
+            mount,
+            visibility,
+            sections,
+            refresh,
+            connectors,
+            style_buttons,
+        )
             .chain()
             .after(super::lens_controls)
             .before(UiSystems::Prepare),
@@ -435,30 +440,41 @@ fn mount(
                             ..default()
                         },
                     ));
-                    power
-                        .spawn((
-                            Button,
-                            InspectorButton,
-                            ButtonFace::STANDARD.paint(Interaction::None),
-                            super::workshop::Open,
-                            Name::new("Inspect connector"),
-                            Node {
-                                border_radius: BorderRadius::all(px(7.)),
-                                width: percent(100.),
-                                height: px(34.),
-                                flex_shrink: 0.,
-                                border: ButtonFace::border(),
-                                justify_content: JustifyContent::Center,
-                                align_items: AlignItems::Center,
-                                column_gap: px(7.),
-                                ..default()
-                            },
-                        ))
-                        .with_children(|button| {
-                            let plug = Plug(kilowatt_tycoon::components::ConnectorStandard::J1772);
-                            button.spawn((InspectorPlug, plug.icon(25.)));
-                            button.spawn(field(font, Field::Connector, 14.));
-                        });
+                    power.spawn(row()).with_children(|r| {
+                        for (index, name, reading) in [
+                            (0, "Inspect connector", "Inspector/Connector"),
+                            (1, "Inspect connector B", "Inspector/ConnectorB"),
+                        ] {
+                            r.spawn((
+                                Button,
+                                ButtonFace::STANDARD.paint(Interaction::None),
+                                super::workshop::Open(index),
+                                Name::new(name),
+                                Node {
+                                    border_radius: BorderRadius::all(px(7.)),
+                                    flex_grow: 1.,
+                                    flex_basis: px(0.),
+                                    min_width: px(0.),
+                                    height: px(46.),
+                                    border: ButtonFace::border(),
+                                    justify_content: JustifyContent::Center,
+                                    align_items: AlignItems::Center,
+                                    column_gap: px(5.),
+                                    ..default()
+                                },
+                            ))
+                            .with_children(|button| {
+                                let plug =
+                                    Plug(kilowatt_tycoon::components::ConnectorStandard::J1772);
+                                button.spawn(plug.icon(29.));
+                                button.spawn((
+                                    Name::new(reading),
+                                    label(font, "", 13., PAPER),
+                                    TextLayout::default().with_no_wrap(),
+                                ));
+                            });
+                        }
+                    });
                 });
                 if session.is_none() {
                     panel
@@ -577,12 +593,74 @@ pub(super) fn power(kw: f32) -> String {
     format!("{kw:.1}").trim_end_matches(".0").to_owned()
 }
 
+// Keep A and B in physical order even while the keyboard shortcut follows
+// a charging driver or the lead that needs service.
+fn connectors(
+    menu: Query<&RadialMenu, With<DockedInspector>>,
+    chargers: Query<(&Charger, Has<SeveredCable>)>,
+    mut buttons: Query<(
+        &super::workshop::Open,
+        &Interaction,
+        &Children,
+        &mut Node,
+        &mut BackgroundColor,
+        &mut BorderColor,
+    )>,
+    mut plugs: Query<&mut Plug>,
+    mut labels: Query<&mut Text>,
+) {
+    let Ok(menu) = menu.single() else { return };
+    let Ok((c, cut)) = chargers.get(menu.charger_entity) else {
+        return;
+    };
+    let leads = c.lead_set();
+    for (&super::workshop::Open(i), interaction, children, mut node, mut bg, mut border) in
+        &mut buttons
+    {
+        let present = i < leads.count();
+        let display = if present {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+        let condition = present.then(|| Condition::installed(c, i, cut));
+        if let Some(state) = condition {
+            let (fill, edge) = ButtonFace::connector(state.severity).paint(*interaction);
+            bg.set_if_neq(fill);
+            border.set_if_neq(edge);
+        }
+        for child in children {
+            if present && let Ok(mut icon) = plugs.get_mut(*child) {
+                icon.set_if_neq(Plug(leads.standard(i)));
+            }
+            if let Ok(mut text) = labels.get_mut(*child) {
+                let value = condition.map_or_else(String::new, |state| {
+                    let head = if leads.b.is_some() {
+                        [" A", " B"][i]
+                    } else {
+                        ""
+                    };
+                    let key = if i == lead(c) { "  [I]" } else { "" };
+                    let name = leads.standard(i).name();
+                    format!("Inspect {name}{head}{key}\n{}", state.reading())
+                });
+                text.set_if_neq(Text::new(value));
+            }
+        }
+    }
+}
+
 /// Keep the live plug in focus during a visit. Once damage is known, the
 /// inspector, cable camera and bench should open the lead on the ticket,
 /// even when the other lead has accumulated more wear.
 pub(super) fn lead(c: &Charger) -> usize {
     if c.connectors.engaged.is_none()
-        && c.fault_is_detected
+        && (c.fault_is_detected
+            || c.fault_discovered
+            || c.current_fault == Some(FaultType::CableTheft))
         && matches!(
             c.current_fault,
             Some(FaultType::CableDamage | FaultType::CableTheft)
@@ -850,6 +928,7 @@ fn refresh(
         &Charger,
         &BelongsToSite,
         Option<&kilowatt_tycoon::network::Cabinet>,
+        Has<SeveredCable>,
     )>,
     controls: Query<&kwt_engine::control::OutletControl>,
     drivers: Query<&Driver>,
@@ -859,16 +938,12 @@ fn refresh(
     mode: Res<super::ViewMode>,
     mut fields: Query<(&Field, &mut Text, &mut TextColor, &mut Node), Without<Gauge>>,
     mut bars: Query<(&Gauge, &mut Node)>,
-    mut plugs: Query<&mut Plug, With<InspectorPlug>>,
 ) {
     let Ok(menu) = menu.single() else { return };
     let entity = menu.charger_entity;
-    let Ok((c, belongs, cabinet)) = chargers.get(entity) else {
+    let Ok((c, belongs, cabinet, cut)) = chargers.get(entity) else {
         return;
     };
-    for mut icon in &mut plugs {
-        icon.set_if_neq(Plug(c.lead_set().standard(lead(c))));
-    }
     let station_status = displayed
         .as_ref()
         .filter(|s| s.0.id == belongs.site_id.0)
@@ -962,9 +1037,24 @@ fn refresh(
             }
             Field::Status if repair.is_some() => ("Repair in progress".into(), GOLD),
             Field::Status if c.connectors.jammed => ("Plug locked".into(), GOLD),
+            Field::Status
+                if matches!(
+                    c.current_fault,
+                    Some(FaultType::CableDamage | FaultType::CableTheft)
+                ) && let Some(alert) = Condition::alert(c, cut) =>
+            {
+                alert
+            }
             Field::Status if let Some((label, color)) = station_status => (label.into(), color),
             Field::Status if c.reserved_for_service() && c.can_accept_driver() => {
                 ("Held for service".into(), GOLD)
+            }
+            Field::Status
+                if matches!(c.state(), ChargerState::Available | ChargerState::Warning)
+                    && c.current_fault.is_none()
+                    && let Some(alert) = Condition::alert(c, cut) =>
+            {
+                alert
             }
             Field::Status => (
                 c.state().display_name().to_string(),
@@ -987,7 +1077,7 @@ fn refresh(
                 ),
                 PAPER,
             ),
-            Field::Health => (format!("Health  {:.0}%", c.health * 100.), DIM),
+            Field::Health => (format!("Cabinet health  {:.0}%", c.health * 100.), DIM),
             Field::Reliability if c.rack_spec().count > 0 => {
                 let spec = c.rack_spec();
                 let label = if c.rack_degraded() {
@@ -1048,49 +1138,6 @@ fn refresh(
                     ("Garage   ·   Restore power    [J]".into(), GOLD)
                 } else {
                     ("Garage   ·   Customize & service    [J]".into(), MINT)
-                }
-            }
-            Field::Connector => {
-                let i = lead(c);
-                let wear = c.connectors.heads[i].wear();
-                let standard = c.lead_set().standard(i);
-                let lead = if c.lead_count() == 2 {
-                    [" A", " B"][i]
-                } else {
-                    ""
-                };
-                if c.fault_is_detected
-                    && let Some(fault @ (FaultType::CableDamage | FaultType::CableTheft)) =
-                        c.current_fault
-                    && i == c.service_head()
-                {
-                    let condition = if fault == FaultType::CableTheft {
-                        "Missing"
-                    } else {
-                        c.connectors.heads[i].issue(standard).unwrap_or("Damaged")
-                    };
-                    (
-                        format!(
-                            "Inspect {}{lead}    ·    {condition}       [I]",
-                            standard.name()
-                        ),
-                        WARNING,
-                    )
-                } else {
-                    (
-                        format!(
-                            "Inspect {}{lead}    ·    {}% wear       [I]",
-                            standard.name(),
-                            LeadWear::display_percent(wear)
-                        ),
-                        if wear >= LeadWear::URGENT {
-                            WARNING
-                        } else if wear >= LeadWear::WORN {
-                            GOLD
-                        } else {
-                            MINT
-                        },
-                    )
                 }
             }
             Field::SessionTitle => (
@@ -1506,4 +1553,73 @@ fn the_inspector_unlocks_cable_protection_when_the_price_becomes_affordable() {
         assert_eq!(edge.top == edge.bottom, locked);
         assert_eq!(world.resource::<GameState>().cash, balance as f32);
     }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn the_dock_tracks_the_installed_buttons_faults_and_refits_without_reopening() {
+    use super::workshop::Open;
+    use kilowatt_tycoon::components::{ConnectorStandard::*, LeadSet};
+
+    let mut app = App::new();
+    crate::live::register_assets(&mut app);
+    app.add_plugins((MinimalPlugins, AssetPlugin::default()))
+        .init_asset::<Image>()
+        .init_asset::<Font>()
+        .add_systems(Update, (mount, connectors).chain());
+    let mut unit = Charger {
+        leads: Some(LeadSet::dual(Ccs1, Nacs)),
+        current_fault: Some(FaultType::CableDamage),
+        fault_is_detected: true,
+        ..default()
+    };
+    unit.connectors.damaged_head = Some(1);
+    unit.connectors.heads[0].latch = LeadWear::WORN;
+    let charger_entity = app.world_mut().spawn((unit, SeveredCable)).id();
+    app.world_mut()
+        .spawn((RadialMenu { charger_entity }, DockedInspector));
+    let buttons = |app: &mut App| {
+        app.update();
+        let world = app.world_mut();
+        let mut readings = world
+            .query::<(&Open, &Node, &BackgroundColor, &Children)>()
+            .iter(world)
+            .filter(|(_, node, ..)| node.display != Display::None)
+            .map(|(open, _, bg, children)| {
+                let plug = children
+                    .iter()
+                    .find_map(|id| world.get::<Plug>(id))
+                    .unwrap();
+                let text = children
+                    .iter()
+                    .find_map(|id| world.get::<Text>(id))
+                    .unwrap();
+                (open.0, plug.0, text.0.clone(), *bg)
+            })
+            .collect::<Vec<_>>();
+        readings.sort_by_key(|r| r.0);
+        readings
+    };
+    let first = buttons(&mut app);
+    assert_eq!(first.len(), 2);
+    assert_eq!(first[0].1, Ccs1);
+    assert_eq!(first[0].2, "Inspect CCS1 A\nWorn · 55%");
+    assert_eq!(first[1].1, Nacs);
+    assert_eq!(first[1].2, "Inspect NACS B  [I]\nCut");
+    assert_eq!(first[1].3, ButtonFace::DANGER.paint(Interaction::None).0);
+    assert_ne!(first[0].3, first[1].3);
+
+    let mut unit = app.world_mut().get_mut::<Charger>(charger_entity).unwrap();
+    unit.leads = Some(LeadSet::single(Nacs));
+    unit.current_fault = None;
+    unit.connectors.damaged_head = None;
+    unit.connectors.heads = default();
+    app.world_mut()
+        .entity_mut(charger_entity)
+        .remove::<SeveredCable>();
+    let single = buttons(&mut app);
+    assert_eq!(single.len(), 1);
+    assert_eq!(single[0].1, Nacs);
+    assert_eq!(single[0].2, "Inspect NACS  [I]\n0% wear");
+    assert_eq!(single[0].3, ButtonFace::STANDARD.paint(Interaction::None).0);
 }

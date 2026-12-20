@@ -258,7 +258,15 @@ fn preview(
                 // footprint immediately without linking the full cabinet's
                 // programs before the purchase input has even been read.
                 if !cfg!(target_arch = "wasm32") {
-                    placement = Some((model, shape, pose, *kit));
+                    let pad_type = kit.wiring.configure(tool.charger_model().unwrap());
+                    let preview = ChargerPreview {
+                        model,
+                        shape,
+                        leads: pad_type.lead_set(),
+                        finish: kit.finish,
+                        swivel: kit.swivel,
+                    };
+                    placement = Some((preview, pose));
                 }
                 // Do not wash out the two tyre tracks, printed instructions
                 // or slot number with the solid fill used for utility pads.
@@ -339,24 +347,31 @@ pub(super) struct DisplayUnit(pub usize);
 #[derive(Component, Clone, Copy)]
 pub(super) struct DisplayStructure(pub BuildTool);
 
-struct Sample {
-    root: Entity,
+#[derive(PartialEq, Clone, Copy)]
+struct ChargerPreview {
     model: usize,
     shape: equipment::BayFootprint,
-    kit: Kit,
+    leads: kilowatt_tycoon::components::LeadSet,
+    finish: u8,
+    swivel: bool,
+}
+
+struct Sample {
+    root: Entity,
+    preview: ChargerPreview,
     pose: Option<Transform>,
 }
 
 impl Sample {
     fn update(
         mut previous: Option<Self>,
-        placement: Option<(usize, equipment::BayFootprint, Transform, Kit)>,
+        placement: Option<(ChargerPreview, Transform)>,
         commands: &mut Commands,
         server: &AssetServer,
         meshes: &mut Assets<Mesh>,
         materials: &mut Assets<StandardMaterial>,
     ) -> Option<Self> {
-        let Some((model, shape, pose, kit)) = placement else {
+        let Some((preview, pose)) = placement else {
             let mut sample = previous?;
             if sample.pose.take().is_some() {
                 commands.entity(sample.root).insert(Visibility::Hidden);
@@ -364,7 +379,7 @@ impl Sample {
             return Some(sample);
         };
         if let Some(mut sample) = previous.take() {
-            if sample.model == model && sample.shape == shape && sample.kit == kit {
+            if sample.preview == preview {
                 if sample.pose != Some(pose) {
                     commands
                         .entity(sample.root)
@@ -378,7 +393,7 @@ impl Sample {
         let root = commands
             .spawn((
                 Name::new("Charger placement preview"),
-                DisplayUnit(model),
+                DisplayUnit(preview.model),
                 pose,
                 Visibility::Inherited,
             ))
@@ -387,14 +402,14 @@ impl Sample {
                     parent,
                     meshes,
                     materials,
-                    model,
+                    preview.model,
                     0,
                     charger::Status::Available,
                     server.load("kw://v2/art/charger/atlas.png"),
-                    (kit.finish, kit.swivel),
+                    (preview.leads, preview.finish, preview.swivel),
                 );
                 parent.spawn((
-                    Mesh3d(meshes.add(shape.mesh(0x47ffbb))),
+                    Mesh3d(meshes.add(preview.shape.mesh(0x47ffbb))),
                     MeshMaterial3d(materials.add(StandardMaterial {
                         unlit: true,
                         ..default()
@@ -406,9 +421,7 @@ impl Sample {
             .id();
         Some(Self {
             root,
-            model,
-            shape,
-            kit,
+            preview,
             pose: Some(pose),
         })
     }

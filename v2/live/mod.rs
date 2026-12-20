@@ -15,6 +15,7 @@ mod catalog;
 #[path = "../bevy/charger.rs"]
 mod charger;
 mod connector_icon;
+use kilowatt_tycoon::ui::connector_status;
 mod contracts;
 mod control;
 mod dashboard;

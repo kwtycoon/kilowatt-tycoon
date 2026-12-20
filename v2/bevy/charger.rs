@@ -4,9 +4,12 @@ use bevy::{
     asset::RenderAssetUsages, math::ops, mesh::Indices, prelude::*,
     render::render_resource::PrimitiveTopology,
 };
+use kilowatt_tycoon::components::{ConnectorStandard, LeadSet};
 #[derive(PartialEq, Eq, Hash, Debug, Clone, Copy)]
 pub(super) enum Status {
     Available,
+    Worn,
+    ReplaceSoon,
     Reserved,
     Connecting,
     Charging,
@@ -738,7 +741,18 @@ impl Parts {
     }
 }
 
-fn geometry(model: usize, id: usize, status: Status) -> [Batch; 9] {
+#[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+fn factory_leads(model: usize) -> LeadSet {
+    use ConnectorStandard::*;
+    match model {
+        1 => LeadSet::single(J1772),
+        MCS => LeadSet::single(Mcs),
+        _ if dual(model) => LeadSet::dual(Ccs1, Ccs1),
+        _ => LeadSet::single(Ccs1),
+    }
+}
+
+fn geometry(model: usize, leads: LeadSet, id: usize, status: Status) -> [Batch; 9] {
     let mut parts = Parts::default();
     parts.frame(model, false);
     parts.service_door(model);
@@ -747,10 +761,7 @@ fn geometry(model: usize, id: usize, status: Status) -> [Batch; 9] {
     parts.front_plate(model);
     parts.console(model, id, status);
     instruments::console_backlight(&mut parts.led, model);
-    if dual(model) {
-        parts.dock(model, -1.);
-    }
-    parts.dock(model, 1.);
+    parts.docks(model, leads);
     parts.into_batches()
 }
 
@@ -805,7 +816,7 @@ pub(super) fn spawn(
         id,
         status,
         atlas,
-        (0, false),
+        (factory_leads(model), 0, false),
     );
 }
 
@@ -818,11 +829,11 @@ pub(super) fn spawn_configured(
     id: usize,
     status: Status,
     atlas: Handle<Image>,
-    (finish, swivel): (u8, bool),
+    (leads, finish, swivel): (LeadSet, u8, bool),
 ) {
     let mut surfaces = finishes_for_unit(status, atlas);
     surfaces[8].1 = coating(finish);
-    let mut batches = geometry(model, id, status);
+    let mut batches = geometry(model, leads, id, status);
     if model == 5 {
         monitor(&mut batches);
         instruments::kiosk(&mut batches[7], status);
@@ -830,7 +841,7 @@ pub(super) fn spawn_configured(
     }
     if swivel {
         let material = MeshMaterial3d(materials.add(surfaces[2].1.clone()));
-        for i in 0..if dual(model) { 2 } else { 1 } {
+        for i in 0..leads.count() {
             parent.spawn((
                 Name::new("Roller guide"),
                 Mesh3d(meshes.add(roller_guide(model, i).finish())),
@@ -845,22 +856,21 @@ pub(super) fn spawn_configured(
             MeshMaterial3d(materials.add(material)),
         ));
     }
-    let parts = plug(model).map(|mesh| Mesh3d(meshes.add(mesh)));
     let paints = finishes().map(|m| MeshMaterial3d(materials.add(m)));
-    let trigger = Mesh3d(meshes.add(rocker(model)));
     let band = Mesh3d(meshes.add(lamp(model)));
     let [idle, ..] = lamps();
     let ready = MeshMaterial3d(materials.add(idle));
-    for side in [1., -1.] {
-        if (side < 0. && !dual(model)) || (side > 0. && status == Status::Charging) {
+    for (i, side) in [1., -1.].into_iter().take(leads.count()).enumerate() {
+        if i == 0 && status == Status::Charging {
             continue;
         }
+        let style = plug_model(model, leads.standard(i));
         let mount = holster(model, side);
-        for (part, paint) in parts.iter().zip(&paints) {
-            parent.spawn((part.clone(), paint.clone(), mount));
+        for (part, paint) in plug(style).into_iter().zip(&paints) {
+            parent.spawn((Mesh3d(meshes.add(part)), paint.clone(), mount));
         }
         parent.spawn((
-            trigger.clone(),
+            Mesh3d(meshes.add(rocker(style))),
             paints[1].clone(),
             mount.mul_transform(latch(model, 0.)),
         ));
@@ -876,8 +886,8 @@ fn signal(status: Status) -> StandardMaterial {
         Status::Available => 0x00e58d,
         Status::Reserved => 0x59cbbc,
         Status::Connecting | Status::Returning => 0x7cc7ff,
-        Status::Fault => 0xff280b,
-        Status::Held | Status::Disabled | Status::Servicing => 0xffa300,
+        Status::Fault | Status::ReplaceSoon => 0xff280b,
+        Status::Worn | Status::Held | Status::Disabled | Status::Servicing => 0xffa300,
     });
     StandardMaterial {
         base_color: Color::LinearRgba(light),
@@ -1019,7 +1029,7 @@ mod tests {
             let roof = if model == MCS { 0.029 } else { 0.01 };
             for status in [Status::Charging, Status::Available] {
                 let mut triangles = 0;
-                for part in geometry(model, 8, status) {
+                for part in geometry(model, factory_leads(model), 8, status) {
                     triangles += part.indices.len() / 3;
                     assert!(part.indices.iter().all(|i| *i < part.offset()));
                     assert!(part.uvs.is_empty() || part.uvs.len() == part.positions.len());

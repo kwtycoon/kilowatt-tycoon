@@ -4,12 +4,13 @@ use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
 
-use crate::components::BelongsToSite;
 use crate::components::charger::{Charger, ChargerState};
+use crate::components::{BelongsToSite, SeveredCable};
 use crate::resources::{
     ImageAssets, MultiSiteManager, PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER, SelectedChargerEntity,
     TechStatus, TechnicianLocation, TechnicianState,
 };
+use crate::ui::connector_status::{Condition, Severity};
 use crate::ui::sidebar::{PanelContent, SecondaryNav, colors};
 use kwt_engine::rf::LinkState;
 
@@ -99,6 +100,7 @@ pub fn update_operations_panel(
     #[cfg(feature = "v2")] session: Option<Res<crate::network::Session>>,
     children_query: Query<&Children>,
     chargers: Query<(Entity, &Charger, &BelongsToSite)>,
+    cut: Query<(), With<SeveredCable>>,
     tech_state: Res<TechnicianState>,
     multi_site: Res<MultiSiteManager>,
     navigation: Res<super::NavigationState>,
@@ -168,13 +170,17 @@ pub fn update_operations_panel(
                 (
                     !tech_state.is_charger_queued(*e),
                     c.current_fault.is_none() && !c.rack_degraded(),
+                    std::cmp::Reverse(
+                        Condition::worst(c, cut.contains(*e))
+                            .map_or(Severity::Normal, |(_, state)| state.severity),
+                    ),
                     c.id.as_str(),
                 )
             });
-            spawn_service_list(parent, &bays, &tech_state, &image_assets);
+            spawn_service_list(parent, &bays, &tech_state, &image_assets, &cut);
             return;
         }
-        spawn_faults_section(parent, &faulted, &tech_state, &image_assets);
+        spawn_faults_section(parent, &faulted, &tech_state, &image_assets, &cut);
         spawn_technician_section(parent, &tech_state, &multi_site, &image_assets);
         if let Some(site) = multi_site.active_site() {
             spawn_equipment_section(parent, site, units, health, &image_assets);
@@ -416,6 +422,7 @@ fn spawn_faults_section(
     faulted: &[Fault],
     tech_state: &TechnicianState,
     image_assets: &ImageAssets,
+    cut: &Query<(), With<SeveredCable>>,
 ) {
     parent
         .spawn((
@@ -473,16 +480,8 @@ fn spawn_faults_section(
                 });
 
             // Show compact fault list
-            for (charger_entity, charger, other_site) in faulted.iter() {
-                spawn_cabinet_row(
-                    section,
-                    *charger_entity,
-                    charger,
-                    *other_site,
-                    false,
-                    tech_state,
-                    image_assets,
-                );
+            for &fault in faulted {
+                spawn_cabinet_row(section, fault, false, tech_state, image_assets, cut);
             }
         });
 }
@@ -665,6 +664,7 @@ fn spawn_service_list(
     bays: &[(Entity, &Charger, &BelongsToSite)],
     tech: &TechnicianState,
     assets: &ImageAssets,
+    cut: &Query<(), With<SeveredCable>>,
 ) {
     let prompt = if bays.is_empty() {
         "Install a charger to start service"
@@ -680,19 +680,21 @@ fn spawn_service_list(
         TextColor(colors::TEXT_PRIMARY),
     ));
     for &(entity, c, _) in bays {
-        spawn_cabinet_row(parent, Target::Local(entity), c, None, true, tech, assets);
+        spawn_cabinet_row(
+            parent,
+            (Target::Local(entity), c, None),
+            true,
+            tech,
+            assets,
+            cut,
+        );
     }
 }
 
-fn spawn_cabinet_row(
-    parent: &mut ChildSpawnerCommands,
-    target: Target,
-    charger: &Charger,
-    other_site: Option<&str>,
-    service: bool,
-    tech_state: &TechnicianState,
-    image_assets: &ImageAssets,
-) {
+fn cabinet_status(charger: &Charger, severed: bool) -> (String, Color) {
+    if let Some(alert) = Condition::alert(charger, severed) {
+        return alert;
+    }
     let reason = match charger.current_fault.filter(|_| charger.fault_discovered) {
         Some(fault) => fault.display_name().to_string(),
         None if charger.rack_degraded() => format!(
@@ -707,6 +709,24 @@ fn spawn_cabinet_row(
             charger.health * 100.
         ),
     };
+    let color = match charger.state() {
+        ChargerState::Offline => Color::srgb(1.0, 0.3, 0.3),
+        ChargerState::Warning => Color::srgb(1.0, 0.8, 0.2),
+        _ => Color::srgb(0.7, 0.7, 0.7),
+    };
+    (reason, color)
+}
+
+fn spawn_cabinet_row(
+    parent: &mut ChildSpawnerCommands,
+    (target, charger, other_site): Fault,
+    service: bool,
+    tech_state: &TechnicianState,
+    image_assets: &ImageAssets,
+    cut: &Query<(), With<SeveredCable>>,
+) {
+    let severed = matches!(target, Target::Local(e) if cut.contains(e));
+    let (reason, status_color) = cabinet_status(charger, severed);
     let (queued, is_being_serviced) = match target {
         Target::Local(e) => (
             tech_state.is_charger_queued(e),
@@ -719,12 +739,6 @@ fn spawn_cabinet_row(
         format!("{reason} · Service booked")
     } else {
         reason
-    };
-
-    let status_color = match charger.state() {
-        ChargerState::Offline => Color::srgb(1.0, 0.3, 0.3),
-        ChargerState::Warning => Color::srgb(1.0, 0.8, 0.2),
-        _ => Color::srgb(0.7, 0.7, 0.7),
     };
 
     let mut button = parent.spawn((
@@ -835,4 +849,30 @@ pub fn handle_fault_row_clicks(
             inspected.write(UnitInspected(row.0));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn service_rows_prioritize_the_fault_then_the_most_worn_installed_lead() {
+    use crate::components::{ConnectorStandard::*, FaultType, LeadSet, LeadWear};
+    let mut charger = Charger {
+        leads: Some(LeadSet::dual(Ccs1, Nacs)),
+        ..default()
+    };
+    assert!(cabinet_status(&charger, false).0.contains("health"));
+    charger.connectors.heads[1].latch = LeadWear::URGENT;
+    assert_eq!(cabinet_status(&charger, false).0, "Cable B · Replace soon");
+    charger.current_fault = Some(FaultType::CableDamage);
+    charger.fault_discovered = true;
+    charger.connectors.damaged_head = Some(0);
+    assert_eq!(cabinet_status(&charger, true).0, "Cable A · Cut");
+    assert_eq!(cabinet_status(&charger, false).0, "Cable A · Damaged");
+    charger.current_fault = Some(FaultType::GroundFault);
+    assert_eq!(
+        cabinet_status(&charger, false).0,
+        FaultType::GroundFault.display_name()
+    );
+    charger.current_fault = None;
+    charger.fit_new_lead(1);
+    assert!(cabinet_status(&charger, false).0.contains("health"));
 }

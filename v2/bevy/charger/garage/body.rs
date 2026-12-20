@@ -2,15 +2,18 @@
 use super::*;
 use Plane::{Front, Rear, Top};
 
-pub(super) fn build(l: Layout, number: usize, rating: f32, groups: &mut Vec<Group>) {
+pub(super) fn build(
+    l: Layout,
+    leads: LeadSet,
+    number: usize,
+    rating: f32,
+    groups: &mut Vec<Group>,
+) {
     let mut frame = Group::new(Joint::Frame, None);
     let mut door = Group::new(Joint::Door, Some(Part::Door));
     frame.parts.frame(l.model, true);
     frame.parts.hardware(l.model);
-    frame.parts.dock(l.model, 1.);
-    if dual(l.model) {
-        frame.parts.dock(l.model, -1.);
-    }
+    frame.parts.docks(l.model, leads);
     walls(l, &mut frame.parts);
     door.parts.service_door(l.model);
     door.parts.front_plate(l.model);

@@ -29,7 +29,7 @@ use kilowatt_tycoon::{
 };
 
 #[derive(Component)]
-pub(super) struct Open;
+pub(super) struct Open(pub usize);
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub(super) enum View {
@@ -105,7 +105,7 @@ impl Workshop {
     }
 
     fn plug_model(&self) -> usize {
-        charger::plug_model(self.model, self.cable() == Family::Nacs)
+        charger::plug_model(self.model, self.cable())
     }
 
     fn inlets(&self) -> &'static [Family] {
@@ -350,7 +350,7 @@ pub(super) struct Input<'w, 's> {
         (&'static maintenance::InspectLead, &'static Interaction),
         Changed<Interaction>,
     >,
-    open: Query<'w, 's, &'static Interaction, (With<Open>, Changed<Interaction>)>,
+    open: Query<'w, 's, (&'static Open, &'static Interaction), Changed<Interaction>>,
     clicks: Query<'w, 's, (&'static Action, &'static Interaction), Changed<Interaction>>,
     timeline: Query<'w, 's, &'static RelativeCursorPosition, With<panel::Scrubber>>,
     cycles: Query<'w, 's, &'static RelativeCursorPosition, With<panel::Cycles>>,
@@ -477,7 +477,11 @@ pub(super) fn control(
         .iter()
         .find_map(|(target, i)| (*i == Interaction::Pressed).then_some(*target));
     let shortcut = input.keys.just_pressed(KeyCode::KeyI);
-    let toggle = row.is_some() || shortcut || input.open.iter().any(|i| *i == Interaction::Pressed);
+    let clicked = input
+        .open
+        .iter()
+        .find_map(|(open, i)| (*i == Interaction::Pressed).then_some(open.0));
+    let toggle = row.is_some() || shortcut || clicked.is_some();
     if !toggle && active.is_empty() {
         return;
     }
@@ -517,7 +521,10 @@ pub(super) fn control(
         let exit = toggle
             || (escape && !w.confirming && !w.testing())
             || action == Some(Action::Back)
-            || selected != Some(w.unit);
+            || selected != Some(w.unit)
+            || chargers.get(w.unit).is_ok_and(|(c, _)| {
+                w.installed != Some(c.lead_set()) || w.model != equipment::model_for(c)
+            });
         if exit {
             commands.entity(id).despawn();
             if !mode.connected && clock.is_paused() {
@@ -612,6 +619,7 @@ pub(super) fn control(
         ));
         let head = row
             .map(|r| r.head)
+            .or(clicked)
             .or(followed.map(|(_, i)| i))
             .filter(|&i| i < c.lead_count())
             .unwrap_or_else(|| super::inspect::lead(c));

@@ -2,7 +2,7 @@
 // charging and the network clock stay under the host's control.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { button, click, key, mesa, paint, readings, shown, state, tap } from './game-page.mjs'
+import { button, capture, click, key, mesa, paint, readings, shown, state, tap } from './game-page.mjs'
 import { installedCompany } from './installed-company.mjs'
 
 const viewport = { width: 1600, height: 900 }
@@ -81,6 +81,7 @@ test('both installed roles inspect the selected lead and discard simulated wear 
   await detail(a, 'Socket    /    DC−    ·    DC negative')
   await button(a, 'Bench View(Pinout)')
   await readings(a, { 'Bench/Controls': 'Mating faces     ·     Latch at top', 'Bench/Label(5)': 'DC−' })
+  await capture(a, 'controller', 'ccs1-pinout')
   await button(a, 'Bench View(Inlet)')
   await detail(a, 'Pin    /    DC−    ·    DC negative')
   await button(a, 'Bench View(Fit)')
@@ -120,6 +121,10 @@ test('both installed roles inspect the selected lead and discard simulated wear 
     await shown(p, 'Inspect connector')
     await shown(p, 'Garage · work on site', false)
   }
+  await tap(b, 'Inspect connector B')
+  await mode(b, 'Lead B    ·    0% wear')
+  await tap(b, 'Bench Back')
+  await shown(b, 'Bench Back', false)
   app.restart()
   await app.resync()
   const restored = await app.advance()

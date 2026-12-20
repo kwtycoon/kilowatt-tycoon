@@ -98,7 +98,16 @@ test('compare all charger cards and install the configured leads once on the sel
     await app.inspect(b, tile, true)
     const { inspector } = await state(b)
     assert.match(inspector.Connector, new RegExp(leads[0].toUpperCase()))
+    await shown(b, 'Inspect connector B', leads.length === 2)
+    if (leads.length === 2) {
+      assert.match(inspector.Connector, / A /)
+      assert.match(inspector.ConnectorB, new RegExp(leads[1].toUpperCase() + ' B'))
+    } else {
+      assert.doesNotMatch(inspector.Connector, / [AB] /)
+      assert.ok(!inspector.ConnectorB)
+    }
     assert.match(inspector.Meter, /Meter 0.0 Wh/)
+    await capture(b, 'observer', 'installed-' + model)
     await tap(b, 'Close inspector')
   }
   await install('DCFC150', [6, 5], 80920, 150, ['Ccs1', 'Nacs'], { wiring: 'Mixed', finish: 2, swivel: true })
@@ -115,7 +124,7 @@ test('compare all charger cards and install the configured leads once on the sel
   await key(a, 'Digit2')
   await shown(a, 'NACS', false)
   await shown(a, 'CCS1', false)
-  await readings(a, { 'Build/ChargerDCFC50/Connector': 'CCS1' })
+  await readings(a, { 'Build/ChargerDCFC50/Connector': '2 × CCS1' })
   await tap(a, 'Customize charger')
   await tap(a, 'Factory')
   await tap(a, 'Back to connectors')

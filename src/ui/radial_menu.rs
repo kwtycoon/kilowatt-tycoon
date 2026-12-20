@@ -7,6 +7,8 @@
 //! - Left: Circular Reboot button with icon
 //! - Right: Circular Dispatch button with icon
 
+use crate::components::SeveredCable;
+use crate::ui::connector_status::Condition;
 use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
 use bevy::prelude::*;
@@ -164,7 +166,7 @@ pub fn spawn_radial_menu(
     #[cfg(feature = "v2")] session: Option<Res<crate::network::Session>>,
     mut commands: Commands,
     selected: Res<SelectedChargerEntity>,
-    chargers: Query<(&Charger, &GlobalTransform)>,
+    chargers: Query<(&Charger, &GlobalTransform, Has<SeveredCable>)>,
     existing_menus: Query<(Entity, &RadialMenu, Has<DockedInspector>)>,
     existing_dismiss_layers: Query<Entity, With<RadialMenuDismissLayer>>,
     cameras: WorldProjection,
@@ -208,7 +210,7 @@ pub fn spawn_radial_menu(
     }
     build_state.selected_tool = BuildTool::Select;
 
-    let Ok((charger, global_transform)) = chargers.get(charger_entity) else {
+    let Ok((charger, global_transform, cut)) = chargers.get(charger_entity) else {
         return;
     };
 
@@ -284,7 +286,7 @@ pub fn spawn_radial_menu(
             spawn_center_ring(parent, charger, &images);
 
             // === Top Card: Status + Health ===
-            spawn_status_card(parent, charger);
+            spawn_status_card(parent, charger, cut);
 
             // === Bottom Card: Power ===
             spawn_power_card(parent, charger);
@@ -406,7 +408,21 @@ fn spawn_center_ring(parent: &mut ChildSpawnerCommands, charger: &Charger, image
         });
 }
 
-fn spawn_status_card(parent: &mut ChildSpawnerCommands, charger: &Charger) {
+fn status(charger: &Charger, cut: bool) -> (String, Color) {
+    if !matches!(
+        charger.state(),
+        ChargerState::Charging | ChargerState::Disabled
+    ) && let Some(alert) = Condition::alert(charger, cut)
+    {
+        return alert;
+    }
+    (
+        format!("Status: {}", charger.state().display_name()),
+        get_status_color(charger.state()),
+    )
+}
+
+fn spawn_status_card(parent: &mut ChildSpawnerCommands, charger: &Charger, cut: bool) {
     let card_y = -MENU_RADIUS - 10.0;
     let card_height = CARD_HEIGHT + 24.0;
 
@@ -430,9 +446,9 @@ fn spawn_status_card(parent: &mut ChildSpawnerCommands, charger: &Charger) {
         ))
         .with_children(|card| {
             // Status text
-            let status_color = get_status_color(charger.state());
+            let (message, status_color) = status(charger, cut);
             card.spawn((
-                Text::new(format!("Status: {}", charger.state().display_name())),
+                Text::new(message),
                 TextFont {
                     font_size: FontSize::Px(12.0),
                     ..default()
@@ -1084,7 +1100,7 @@ pub fn update_action_pulse(
 
 pub fn update_radial_menu_data(
     menu_query: Query<&RadialMenu>,
-    chargers: Query<&Charger>,
+    chargers: Query<(&Charger, Has<SeveredCable>)>,
     mut status_text: Query<(&mut Text, &mut TextColor), With<RadialStatusText>>,
     mut health_bar: Query<&mut Node, (With<RadialHealthBar>, Without<RadialPowerBar>)>,
     mut health_text: Query<
@@ -1135,13 +1151,14 @@ pub fn update_radial_menu_data(
         return;
     };
 
-    let Ok(charger) = chargers.get(menu.charger_entity) else {
+    let Ok((charger, cut)) = chargers.get(menu.charger_entity) else {
         return;
     };
 
     for (mut text, mut color) in &mut status_text {
-        **text = format!("Status: {}", charger.state().display_name());
-        *color = TextColor(get_status_color(charger.state()));
+        let (message, ink) = status(charger, cut);
+        text.set_if_neq(Text::new(message));
+        color.set_if_neq(TextColor(ink));
     }
 
     for mut icon in &mut center_icon {
@@ -1295,3 +1312,20 @@ pub fn update_gif_animations(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+#[test]
+fn map_status_preserves_live_charging_and_calls_out_urgent_idle_wear() {
+    use crate::components::{ConnectorStandard, FaultType, LeadSet, LeadWear};
+    let mut charger = Charger {
+        leads: Some(LeadSet::single(ConnectorStandard::Nacs)),
+        ..default()
+    };
+    charger.connectors.heads[0].latch = LeadWear::URGENT;
+    assert_eq!(status(&charger, false).0, "Cable · Replace soon");
+    charger.is_charging = true;
+    assert_eq!(status(&charger, false).0, "Status: Charging");
+    charger.is_charging = false;
+    charger.current_fault = Some(FaultType::CableDamage);
+    assert_eq!(status(&charger, true).0, "Cable · Cut");
+}

@@ -2,7 +2,7 @@
 // physical serial. Reusing a job or merely watching cannot bill for parts.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { button, key, mesa, shown, state, tap } from './game-page.mjs'
+import { button, capture, key, mesa, shown, state, tap } from './game-page.mjs'
 import { installedCompany } from './installed-company.mjs'
 
 test('repair a lead with H and quote prior work and a guard at two different cabinets', {
@@ -38,7 +38,10 @@ test('repair a lead with H and quote prior work and a guard at two different cab
   let b = await app.join()
   assert.equal(property().cart.stop, 'Entrance')
   for (const p of app.tabs) await app.inspect(p, first.pad, p === b)
-  await compare('Connector', /Inspect CCS1 A .*Damaged/)
+  await compare('Connector', /Inspect CCS1 A .*\nDamaged/)
+  await compare('ConnectorB', /Inspect CCS1 B\n\d+% wear/)
+  await compare('Status', /^Cable A · Damaged$/)
+  await capture(b, 'observer', 'damaged-cable')
   await compare('Tech', /Available .*\$150\/h/)
   await compare('Hero', /^Bring cart /)
   await key(b, 'h')
@@ -77,6 +80,7 @@ test('repair a lead with H and quote prior work and a guard at two different cab
   assert.equal(app.frame.cash_cents, start.cash_cents - 35000)
   await compare('Guidance', /^On guard\. Your hero will free stuck plugs\.$/)
   await compare('Status', /^Available$/)
+  await compare('Connector', /Inspect CCS1 A.*\n0% wear/)
   await to(3030)
   assert.equal(execute(repair).status, 'rejected')
   await b.close()

@@ -678,6 +678,8 @@ test.describe("Full gameplay flow", () => {
     };
     const finishes = ["Button_Factory", "Button_Teal", "Button_Orange", "Button_Add swivel guide +$85"];
     hidden(opened, ...finishes, "Button_Customize cable", "Button_A · CCS1 · Cut");
+    expect(opened.readings["Garage/CableA"]).toBe("Cut");
+    expect(opened.readings["Garage/CableB"]).toMatch(/^\d+% wear$/);
     const first = Object.keys(opened.elements).find(n => /^Button_Repair as (Ant|Doc|Mallard)$/.test(n));
     expect(first).toBeTruthy();
     const repair = opened.elements[first!];

@@ -43,6 +43,7 @@ impl Models<'_> {
                     mats,
                     assets,
                     s.model,
+                    s.leads,
                     s.number,
                     s.work().revision,
                     s.rating,

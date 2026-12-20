@@ -765,14 +765,15 @@ pub(super) fn section(index: usize, grade: u8, active: bool) -> Vec<Mesh> {
 
 pub(super) fn build(rubber: &mut Batch, metal: &mut Batch, model: usize, wear: [u8; 7], shell: u8) {
     plate(rubber, false, shell.min(4) as usize, model);
-    if model != 1 && model != MCS && !is_nacs(model) {
+    let standard = plug_standard(model);
+    if standard == ConnectorStandard::Ccs1 {
         plate(rubber, true, shell.min(4) as usize, model);
     }
     for (i, (x, y, r)) in pins(model)
         .iter()
         .copied()
         .enumerate()
-        .take(if model == 1 || is_nacs(model) { 5 } else { 7 })
+        .take(standard.positions())
     {
         let s = Revolve {
             origin: vec3(x, y, 0.),
@@ -916,7 +917,7 @@ mod tests {
 
     #[test]
     fn contact_centres_are_open_and_only_active_poles_have_springs() {
-        for model in (1..=MCS).chain([plug_model(1, true), plug_model(4, true)]) {
+        for model in (1..=MCS).chain([1, 4].map(|base| plug_model(base, ConnectorStandard::Nacs))) {
             let (mut case, mut springs) = (Batch::default(), Batch::default());
             build(&mut case, &mut springs, model, [4; 7], 4);
             for (i, &(x, y, r)) in pins(model)[..if model == 1 || is_nacs(model) { 5 } else { 7 }]

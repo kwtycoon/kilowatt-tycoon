@@ -136,7 +136,10 @@ pub(crate) struct Readout {
 /// the catalog and when the service door swings away from the cabinet.
 pub(super) fn kiosk(batch: &mut Batch, status: Status) {
     let center = DISPLAY - Vec3::Z * 0.0015;
-    let ready = status == Status::Available;
+    let ready = matches!(
+        status,
+        Status::Available | Status::Worn | Status::ReplaceSoon
+    );
     batch.decal(
         Plane::Front,
         center + Vec3::Y * if ready { 0.073 } else { 0. },
@@ -158,7 +161,8 @@ pub(super) fn kiosk(batch: &mut Batch, status: Status) {
 /// Self-contained pages for the catalog, kiosk and service door.
 pub(super) fn status_page(status: Status) -> [usize; 4] {
     match status {
-        Status::Available => [0, 192, 256, 192],
+        // Worn leads still accept visits. The lens and plug band warn of wear.
+        Status::Available | Status::Worn | Status::ReplaceSoon => [0, 192, 256, 192],
         Status::Fault => [512, 192, 256, 192],
         Status::Servicing | Status::Disabled => [768, 192, 256, 192],
         Status::Reserved => [0, 800, 256, 192],
@@ -361,7 +365,7 @@ fn address(model: usize, id: usize, rating: f32, road_stencil: bool) -> Mesh {
 
 #[derive(Default)]
 pub(crate) struct Stock {
-    shells: HashMap<usize, Shell>,
+    shells: HashMap<(usize, LeadSet), Shell>,
     lenses: HashMap<Status, MeshMaterial3d<StandardMaterial>>,
     wraps: HashMap<u8, MeshMaterial3d<StandardMaterial>>,
 }
@@ -379,11 +383,12 @@ struct Shell {
 impl Shell {
     fn new(
         model: usize,
+        leads: LeadSet,
         meshes: &mut Assets<Mesh>,
         mats: &mut Assets<StandardMaterial>,
         atlas: Handle<Image>,
     ) -> Self {
-        let mut batches = geometry(model, 0, Status::Available);
+        let mut batches = geometry(model, leads, 0, Status::Available);
         let video_lens = (model == 5).then(|| {
             monitor(&mut batches);
             // The GIF has transparent pixels. Leave the kiosk bolt out of
@@ -396,8 +401,7 @@ impl Shell {
         let lens = Mesh3d(meshes.add(std::mem::take(&mut batches[5]).finish()));
         let wrap = Mesh3d(meshes.add(std::mem::take(&mut batches[8]).finish()));
         let guides = std::array::from_fn(|head| {
-            (head == 0 || dual(model))
-                .then(|| Mesh3d(meshes.add(roller_guide(model, head).finish())))
+            (head < leads.count()).then(|| Mesh3d(meshes.add(roller_guide(model, head).finish())))
         });
         // Numerals occupy their own quads in front of the dark display.
         surfaces[7].1.alpha_mode = AlphaMode::Mask(0.42);
@@ -430,6 +434,7 @@ impl Shell {
 }
 
 pub(crate) struct Instrument {
+    leads: LeadSet,
     model: usize,
     lamp: Entity,
     display: Handle<Mesh>,
@@ -466,6 +471,7 @@ impl Stock {
         meshes: &mut Assets<Mesh>,
         mats: &mut Assets<StandardMaterial>,
         model: usize,
+        leads: LeadSet,
         id: usize,
         rating: f32,
         finish: u8,
@@ -482,8 +488,8 @@ impl Stock {
             .clone();
         let shell = self
             .shells
-            .entry(model)
-            .or_insert_with(|| Shell::new(model, meshes, mats, atlas));
+            .entry((model, leads))
+            .or_insert_with(|| Shell::new(model, leads, meshes, mats, atlas));
         for (name, mesh, material) in &shell.fixed {
             parent.spawn((Name::new(*name), mesh.clone(), material.clone()));
         }
@@ -536,6 +542,7 @@ impl Stock {
         });
         Instrument {
             model,
+            leads,
             lamp,
             display,
             ad,
@@ -574,7 +581,7 @@ impl Stock {
             return;
         }
         if switched {
-            let shell = &self.shells[&unit.model];
+            let shell = &self.shells[&(unit.model, unit.leads)];
             let lens = shell
                 .video_lens
                 .as_ref()
@@ -621,6 +628,7 @@ mod tests {
                 &mut meshes,
                 &mut materials,
                 5,
+                factory_leads(5),
                 4,
                 100.,
                 0,
@@ -663,7 +671,7 @@ mod tests {
             // The transparent ad must never expose a boot symbol behind it.
             let lens = world.get::<Mesh3d>(unit.lamp).unwrap();
             assert_eq!(
-                lens == &stock.shells[&5].lens,
+                lens == &stock.shells[&(5, factory_leads(5))].lens,
                 video.base_color_texture.is_none()
             );
         }

@@ -232,10 +232,16 @@ impl Group {
     }
 }
 
-fn components(model: usize, number: usize, revision: [u32; 2], rating: f32) -> Vec<Group> {
+fn components(
+    model: usize,
+    leads: LeadSet,
+    number: usize,
+    revision: [u32; 2],
+    rating: f32,
+) -> Vec<Group> {
     let l = Layout::new(model);
     let mut groups = Vec::new();
-    body::build(l, number, rating, &mut groups);
+    body::build(l, leads, number, rating, &mut groups);
     rack::build(l, &mut groups);
     inserts::build(l, number, revision, &mut groups);
     combine_frame(&mut groups);
@@ -361,6 +367,7 @@ pub(crate) fn spawn(
     materials: &mut Assets<StandardMaterial>,
     server: &AssetServer,
     model: usize,
+    leads: LeadSet,
     number: usize,
     revision: [u32; 2],
     rating: f32,
@@ -450,7 +457,7 @@ pub(crate) fn spawn(
         clearcoat_perceptual_roughness: 0.16,
         ..default()
     });
-    for group in components(model, number, revision, rating) {
+    for group in components(model, leads, number, revision, rating) {
         let Group {
             joint,
             part,
