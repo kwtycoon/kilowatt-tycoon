@@ -308,7 +308,7 @@ Choose **Rear power bay** and **Open rear door** for the supply and output views
 
 #### First Street work order
 
-Bay 04 has **two separate problems**. The cut cable A blocks handback. The tripped P2 module limits output. You can leave the rack at reduced power and return to it later. Use **Show hints** or **G** for the next suggested action. With hints on, **Enter** takes that action. The other choices stay available. The clock runs in real time during service.
+Bay 04 has **two separate problems**. The cut cable A blocks handback. The tripped P2 module limits output. You can leave the rack at reduced power and return to it later. Choose **Show hints** above the repair actions or press **G** for the next suggested action. With hints on, **Enter** takes that action. The other choices stay available. The clock runs in real time during service.
 
 1. Choose **Repair as** your operator and drag the parts cart to **Bay 04**. Stop bookings, place barriers, choose **Walk to panel** and **Open panel door**. Select breaker **04**, switch off the bay, fit the personal lock and attach the signed tag. Choose **Close panel door** and **Walk to bay 04**.
 2. At the charger, choose **Test for voltage** or tap the rear latch. A live reading sends you back to the panel. Once the card shows **Verified**, open the service door. In the power rack, P2 can be reset for free or replaced for $220. The displayed capacity goes from 22.0 kW to 31.2 kW after a reset or 44.0 kW with a new module. The difference comes from the equipment tier and wear. Stow the drawer to return to the cabinet.

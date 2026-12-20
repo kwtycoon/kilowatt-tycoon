@@ -288,6 +288,7 @@ fn press(
         KeyCode::KeyH,
         KeyCode::KeyC,
         KeyCode::KeyU,
+        KeyCode::KeyG,
         KeyCode::Enter,
         KeyCode::KeyP,
     ] {
@@ -461,6 +462,44 @@ fn press(
         return;
     }
     t.wait += 1;
+    if t.touch && t.wait == 5 && (s.briefing || s.primary() == Some(ButtonAction::BringCart)) {
+        let mut hints = bounds
+            .iter()
+            .filter(|(a, ..)| **a == ButtonAction::Guidance);
+        if s.briefing && s.quote_page != QuotePage::Service {
+            assert!(hints.next().is_none(), "hints on a parts page");
+        } else {
+            let (_, node, pose, clip) = hints.next().expect("hints beside the repair actions");
+            assert!(hints.next().is_none(), "duplicate hints button");
+            let rect = Rect::from_center_size(pose.translation, node.size());
+            let screen = Rect::from_corners(Vec2::ZERO, window.physical_size().as_vec2());
+            assert!(super::fully_visible(rect, screen, clip), "hints clipped");
+            assert!(
+                rect.center().y > screen.center().y,
+                "hints still in the toolbar"
+            );
+        }
+    }
+    if t.touch && !s.briefing && s.primary() == Some(ButtonAction::BringCart) {
+        match t.wait {
+            8 => {
+                assert!(!s.guided);
+                let (_, mut button) = ui
+                    .iter_mut()
+                    .find(|(a, _)| **a == ButtonAction::Guidance)
+                    .unwrap();
+                *button = Interaction::Pressed;
+                return;
+            }
+            12 => {
+                assert!(s.guided);
+                keys.press(KeyCode::KeyG);
+                return;
+            }
+            14 => assert!(!s.guided),
+            _ => {}
+        }
+    }
     if t.canopy
         && s.briefing
         && s.quote_page == QuotePage::Service
@@ -1274,6 +1313,8 @@ fn observe(
                 QuotePage::Parts => Some("parts"),
                 QuotePage::Customize => w.stock[0].then_some("kit"),
             }
+        } else if t.touch && !s.briefing && s.guided && t.wait >= 10 {
+            Some("hints")
         } else if s.primary() == Some(ButtonAction::BringCart) && t.wait >= 15 {
             Some("cart")
         } else if s.pushing_cart() && w.elapsed > 1.5 {

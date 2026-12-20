@@ -162,12 +162,68 @@ fn action_grid(
     }
 }
 
+pub(super) fn offers_hints(s: &Session) -> bool {
+    s.can_guide() && s.work().remaining <= 0. && !s.travelling() && !s.leaving()
+}
+
+// Keep the toggle out of the numbered choices. Showing a recommendation
+// must never take a shortcut away from a repair step.
+pub(super) fn hints(r: &mut ChildSpawnerCommands, ui: &Style, s: &Session, compact: bool) {
+    let label = s.label(Guidance);
+    let (face, ink) = if s.guided {
+        (ButtonFace::SELECTED, INK)
+    } else {
+        (ButtonFace::STANDARD, PAPER)
+    };
+    r.spawn((
+        Button,
+        Guidance,
+        Name::new(label.clone()),
+        face,
+        Node {
+            border_radius: BorderRadius::all(px(8.)),
+            border: ButtonFace::border(),
+            height: px(if compact { 39. } else { 36. }),
+            flex_shrink: 0.,
+            padding: UiRect::horizontal(px(9.)),
+            column_gap: px(6.),
+            align_items: AlignItems::Center,
+            justify_content: JustifyContent::Center,
+            ..default()
+        },
+        face.paint(Interaction::None),
+    ))
+    .with_children(|button| {
+        button.spawn(ui.icon("help", 16., if s.guided { INK } else { GOLD }));
+        button.spawn(ui.label(label, 14., ink));
+        if !compact {
+            ui.shortcut(button, "G", ink);
+        }
+    });
+}
+
 pub(super) fn portrait_actions(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool) {
     if s.leaving() && !s.paused {
         ui.small(p, "Stop packing", Pack, false);
         return;
     }
-    if s.briefing && s.occupancy == BayStatus::Free {
+    if offers_hints(s) {
+        p.spawn(spaced()).with_children(|r| {
+            if s.briefing {
+                r.spawn(ui.label("Who handles the job?", 16., PAPER));
+            } else {
+                r.spawn((
+                    Clock,
+                    ui.label("", 14., PAPER),
+                    Node {
+                        min_width: px(0.),
+                        ..default()
+                    },
+                ));
+            }
+            hints(r, ui, s, true);
+        });
+    } else if s.briefing && s.occupancy == BayStatus::Free {
         p.spawn(ui.label("Who handles the job?", 16., PAPER));
     }
     if choosing(s) {
@@ -319,8 +375,11 @@ pub(super) fn dock(root: &mut ChildSpawnerCommands, ui: &Style, s: &Session, are
                     r.spawn(ui.label("Enter   ·   Select highlighted breaker", 15., GOLD));
                 } else if picking && s.chosen {
                     r.spawn((Live::Impact, ui.label("", 15., DIM)));
-                } else if !s.briefing {
+                } else if !s.briefing && !offers_hints(s) {
                     r.spawn(ui.label(format!("Playing as {}", s.name()), 15., MINT));
+                }
+                if offers_hints(s) {
+                    hints(r, ui, s, false);
                 }
             });
             if moving || s.leaving() {

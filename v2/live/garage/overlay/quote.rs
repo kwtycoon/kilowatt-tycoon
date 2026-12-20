@@ -57,7 +57,20 @@ pub(super) fn decision(
                 ));
             }
             for (action, key) in s.numbered_actions() {
-                ui.action(p, s, action, key, small);
+                if action == Exit && actions::offers_hints(s) {
+                    p.spawn(row(8.)).with_children(|r| {
+                        r.spawn(Node {
+                            flex_grow: 1.,
+                            flex_basis: px(0.),
+                            min_width: px(0.),
+                            ..default()
+                        })
+                        .with_children(|slot| ui.action(slot, s, action, key, small));
+                        actions::hints(r, ui, s, portrait);
+                    });
+                } else {
+                    ui.action(p, s, action, key, small);
+                }
             }
         }
         QuotePage::Parts => {

@@ -523,6 +523,7 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 - [ ] **In progress** · Codex · `v2` · 2026-12-20
   - [ ] **In progress** · Codex (fleet turns) · `v2` · 2026-12-20 · Correct semitrailer tracking through the entrance turn and verify both game speeds.
   - [ ] Diagnose the flashing grid of squares across the tablet screen on published build `d9e6901`. Compare the picker, gameplay and HUD, record the device and browser and confirm the fix on affected hardware.
+  - [ ] **In progress** · Codex · Put Show hints and Hide hints beside the Garage repair actions. Keep G and check the control on desktop and touch during a job.
   - [ ] Make the actions in Garage and the charger panel identifiable before hover. Check action, disabled and read-only states on desktop and touch.
   - [ ] **In progress** · Codex · Match the installed lead count, plug standard and contact layout on the 3D cabinet, in service and in the inspector. Flag cut, missing and worn leads by letter and severity.
   - [ ] Keep the connector type and price visible in Build and Garage. Put finish and swivel choices on a separate page. Verify desktop and touch, including returning without a purchase or dispatch.

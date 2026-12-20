@@ -1305,7 +1305,7 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
     if portrait && !s.practice && !s.paused && !directory && w.status != Status::HandedBack {
         p.spawn((Live::Station, ui.label("", 14., MINT)));
     }
-    if portrait && !s.briefing && !s.paused {
+    if portrait && !s.briefing && !s.paused && !actions::offers_hints(s) {
         p.spawn((Clock, ui.label("", 14., PAPER)));
     }
     if directory {
@@ -1810,8 +1810,7 @@ pub(super) fn refresh(
     let small = compact || window.height() / scale.0 < 690.;
     let width = card_width(&window, scale.0);
     let show = !s.paused && !s.incident() && !w.complete() && w.status != Status::Warning;
-    let hints = s.can_guide() && w.remaining <= 0. && !s.travelling();
-    let body = Header::new(s, compact, show).refresh(&mut commands, &ui, &mut mounted, hints);
+    let body = Header::new(s, compact, show).refresh(&mut commands, &ui, &mut mounted);
     commands.entity(body).with_children(|root| {
         toolbar(root, &ui, s, compact, show, window.width() / scale.0);
         work_card(
@@ -1841,13 +1840,11 @@ struct Header {
     leave: bool,
     shortcut: bool,
     practice: bool,
-    guided: bool,
     title: String,
 }
 
 pub(super) struct MountedHeader {
     header: Header,
-    hints: Entity,
     body: Entity,
 }
 
@@ -1875,7 +1872,6 @@ impl Header {
                 && !s.breaker_close
                 && s.tool.is_none(),
             practice: s.practice,
-            guided: s.guided,
             title,
         }
     }
@@ -1885,16 +1881,11 @@ impl Header {
         commands: &mut Commands,
         ui: &Style,
         mounted: &mut Option<MountedHeader>,
-        hints: bool,
     ) -> Entity {
         if mounted.as_ref().is_some_and(|m| m.header != self) {
             *mounted = None;
         }
         let view = mounted.get_or_insert_with(|| self.mount(commands, ui));
-        commands.entity(view.hints).insert(Node {
-            display: if hints { Display::Flex } else { Display::None },
-            ..default()
-        });
         commands.entity(view.body).despawn_children();
         view.body
     }
@@ -1902,7 +1893,7 @@ impl Header {
     fn mount(self, commands: &mut Commands, ui: &Style) -> MountedHeader {
         let compact = self.compact;
         commands.entity(self.root).despawn_children();
-        let row = commands
+        commands
             .spawn((
                 ChildOf(self.root),
                 Node {
@@ -1931,23 +1922,7 @@ impl Header {
                 }
                 r.spawn(ui.label(&self.title, 14., PAPER));
                 crate::live::deck::speaker(r, ui.assets);
-            })
-            .id();
-        let hints = commands
-            .spawn((ChildOf(row), Node::default()))
-            .with_children(|r| {
-                ui.small(
-                    r,
-                    match (self.guided, compact) {
-                        (_, true) => "Hints",
-                        (true, false) => "Hints on   G",
-                        (false, false) => "Show hints   G",
-                    },
-                    Guidance,
-                    self.guided,
-                );
-            })
-            .id();
+            });
         let body = commands
             .spawn((
                 ChildOf(self.root),
@@ -1959,11 +1934,7 @@ impl Header {
                 },
             ))
             .id();
-        MountedHeader {
-            header: self,
-            hints,
-            body,
-        }
+        MountedHeader { header: self, body }
     }
 }
 
@@ -2936,17 +2907,16 @@ mod tests {
             assets: &assets,
         };
         let mut mounted = None;
-        let mut redraw = |world: &mut World, leave, hints| {
+        let mut redraw = |world: &mut World, leave| {
             let header = Header {
                 root,
                 compact: false,
                 leave,
                 shortcut: leave,
                 practice: true,
-                guided: false,
                 title: "BAY 04".into(),
             };
-            header.refresh(&mut world.commands(), &ui, &mut mounted, hints);
+            header.refresh(&mut world.commands(), &ui, &mut mounted);
             world.flush();
             world
                 .query::<(Entity, &ButtonAction)>()
@@ -2954,16 +2924,16 @@ mod tests {
                 .filter_map(|(id, a)| (*a == Leave).then_some(id))
                 .collect::<Vec<_>>()
         };
-        let buttons = redraw(world, true, false);
+        let buttons = redraw(world, true);
         assert_eq!(buttons.len(), 1);
         let button = buttons[0];
         world.entity_mut(button).insert(Interaction::Pressed);
-        assert_eq!(redraw(world, true, true), buttons);
+        assert_eq!(redraw(world, true), buttons);
         assert_eq!(
             world.get::<Interaction>(button),
             Some(&Interaction::Pressed)
         );
-        assert!(redraw(world, false, false).is_empty());
+        assert!(redraw(world, false).is_empty());
         assert!(world.get_entity(button).is_err());
     }
 

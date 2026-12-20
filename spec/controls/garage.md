@@ -36,7 +36,7 @@ This is the fictional game’s [Garage](../../v2/live/garage.rs), with its [work
 
 | Control | Object | Access | Today | Release | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| Show or hide hints, G | Service | Local | Gap | NET-008 | Reveal actionable highlights and numbered choices. Enter and 1–7 use the currently offered actions. Authorization follows the chosen action. | Garage.Guidance |
+| Show or hide hints, G | Service | Local | Gap | NET-008 | Toggle hints beside the repair actions or use G. Reveal actionable highlights and numbered choices. Enter and 1–7 use the currently offered actions. Authorization follows the chosen action. | Garage.Guidance |
 | Lot view, V | Service | Local | Gap | NET-008 | Inspect site context without moving the shared worker. | Garage.Overview |
 | Panel close-up, Z | Service | Local | Gap | NET-008 | Toggle full panel and detail when the panel is available. Selection follows the displayed circuit. | Garage.BreakerView, Stage.Panel |
 | Inspect part | Service | Local | Gap | NET-008 | Inspect rack, cooling, controller, rear bay, supply or outputs. Camera and hit testing remain local. | Garage.Inspect, Stage.Front, Stage.Interior, Stage.Rear, Stage.Barriers |
