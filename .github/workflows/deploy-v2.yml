@@ -93,12 +93,24 @@ jobs:
           bash tools/cloudflare/check.sh target/cloudflare http://127.0.0.1:8080
           xvfb-run -a node --test v2/tests/solo-3d.mjs
 
+      # Cloudflare sometimes leaves a call unanswered for minutes. Stop early and
+      # try again. Files that already arrived are not sent twice.
       - name: Deploy with Wrangler
         working-directory: tools/cloudflare
         env:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-        run: npx wrangler deploy --message "$GITHUB_SHA"
+        run: |
+          for limit in 3m 5m 10m; do
+            timeout "$limit" npx wrangler deploy --message "$GITHUB_SHA" && exit
+            echo '::warning::Wrangler did not finish. Its first reads, tried on their own:'
+            for read in services/kwtycoon scripts/kwtycoon/{bindings,subdomain,schedules}; do
+              curl -s -o /dev/null -m 20 -w "$read: %{http_code} in %{time_total}s\n" \
+                -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+                "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/$read" || true
+            done
+          done
+          exit 1
 
       - name: Check every address
         run: |
