@@ -241,6 +241,32 @@ fn an_offline_charger_is_unknown_and_hears_no_commands() {
 }
 
 #[test]
+fn a_session_shows_the_cars_battery_and_its_bill_does_not() {
+    let mut t = Test::new(true);
+    t.start();
+    let id = t.c.sessions().next().unwrap().id.clone();
+    let opening = t.outlet().soc_percent.unwrap();
+    // Enough to see the battery fill.
+    let world = t.n.sites.get_mut(&1).unwrap().world_mut();
+    let mut cars = world.query::<&mut kwt_engine::driver::Driver>();
+    cars.single_mut(world).unwrap().charge_needed_kwh = 2.;
+    t.until(|t| t.outlet().soc_percent.is_some_and(|n| n > opening));
+    t.restore();
+    let battery = |t: &Test| {
+        let periods = &t.c.session(&id).unwrap().charging_periods;
+        let last = &periods.last().unwrap().dimensions[2];
+        assert_eq!(json!(last.dimension_type), "STATE_OF_CHARGE");
+        last.volume
+    };
+    assert_eq!(battery(&t), f64::from(t.outlet().soc_percent.unwrap()));
+    t.until(|t| t.c.cdr(&id).is_some());
+    assert!(battery(&t) > f64::from(opening));
+    let mut billed = t.c.cdr(&id).unwrap().charging_periods.iter();
+    assert!(billed.all(|p| p.dimensions.len() == 1));
+    t.restore();
+}
+
+#[test]
 fn an_evse_restart_keeps_the_controller_and_the_checkpoint() {
     let mut t = Test::new(false);
     let charger = t.outlet().charger_id;

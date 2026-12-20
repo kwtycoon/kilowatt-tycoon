@@ -178,7 +178,7 @@ export async function reconcile({ group, roaming, links, events, frame, epoch })
     assert.deepEqual(record.total_cost, { before_taxes: cents[i] / 100 })
     assert.deepEqual(record.total_cost, bill.total_cost)
     assert.deepEqual(bill.charging_periods, record.charging_periods.map(period => {
-      assert.deepEqual(period.dimensions.map(d => d.type), ['ENERGY', 'POWER'])
+      assert.deepEqual(period.dimensions.map(d => d.type), ['ENERGY', 'POWER', 'STATE_OF_CHARGE'])
       return { ...period, dimensions: [period.dimensions[0]] }
     }))
     const audit = report.locations[location - 1].chargers.find(a => same(a.charger))

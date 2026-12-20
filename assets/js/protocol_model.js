@@ -92,7 +92,8 @@ function decodeOcpp(entry, frame) {
       row.tag = payload.idToken?.idToken;
       row.group = "Transactions";
       Object.assign(row, meter(payload));
-      row.note = join(row.phase, payload.triggerReason, measure(row.power, "kW"), measure(row.energy, "kWh", 3));
+      row.note = join(row.phase, payload.triggerReason, measure(row.power, "kW"), measure(row.energy, "kWh", 3),
+        measure(row.soc, "%"));
       break;
     case "MeterValues":
       row.group = "Metering";
@@ -212,6 +213,7 @@ function decodeOcpi(entry, obj, sessions) {
   const dimensions = list(obj.charging_periods?.[0]?.dimensions);
   const hours = number(obj.total_time ?? dimensions.find(d => d?.type === "TIME")?.volume);
   const power = number(dimensions.find(d => d?.type === "POWER")?.volume);
+  const soc = number(list(list(obj.charging_periods).at(-1)?.dimensions).find(d => d?.type === "STATE_OF_CHARGE")?.volume);
   const cost = number(obj.total_cost?.before_taxes);
   const currency = obj.currency || start?.currency || "USD";
   const energy = number(obj.total_energy ?? obj.kwh);
@@ -229,10 +231,10 @@ function decodeOcpi(entry, obj, sessions) {
     case "Session update":
     case "CDR":
     case "Session PATCH":
-    case "CDR POST": note = join(measure(energy, "kWh", 2), cost == null ? "" : money(cost, currency),
+    case "CDR POST": note = join(measure(energy, "kWh", 2), measure(soc, "%"), cost == null ? "" : money(cost, currency),
       measure(obj.total_time == null ? null : obj.total_time * 60, "min", 0)); break;
   }
-  return { action, session, site, charger, tariff, energy, hours, power, currency, cost, status, note, party,
+  return { action, session, site, charger, tariff, energy, hours, power, soc, currency, cost, status, note, party,
     source: charger || (incident && site) || party, group: entry.object_type || "Other",
     issue: incident || problem(status) || problem(action) };
 }
@@ -641,7 +643,8 @@ function visitSummary(kind, rows) {
     ? [kwh, kw, metric("Vehicle", "%", charge), metric("Current", "A", current)]
     : [metric("Duration", "min", duration), kwh, kw,
       { label: closed ? "Billed" : "Running cost", value: money(cost.at(-1)?.value, currency),
-        currency: currency || "USD", series: cost }] };
+        currency: currency || "USD", series: cost },
+      ...(charge.length ? [metric("Vehicle", "%", charge)] : [])] };
 }
 
 // Put the rows an offline charger sent late back to when they happened. All
@@ -812,6 +815,7 @@ export function inspect(row, ports = [], ocpi = []) {
     field("Start", body.start_date_time);
     field("End", body.end_date_time);
     field("Energy", measure(row.energy, "kWh", 3));
+    field("Vehicle charge", measure(row.soc, "%"));
     field("Cost before tax", row.cost == null ? null : money(row.cost, row.currency));
     if (row.group === "CDR" && row.energy > 0) {
       if (row.cost === 0) field("Settlement", "Energy delivered without a charge");

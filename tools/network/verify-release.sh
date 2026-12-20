@@ -37,18 +37,14 @@ npm run check --prefix tests/e2e
 native=${KWT_NATIVE_TARGET_DIR:-$out}
 (
   export CARGO_TARGET_DIR="$native"
-  # Use the same unoptimized dependencies as the CI game_host build.
-  run_locked_cargo() {
-    command_name=$1
-    shift
-    cargo "$command_name" --locked --config 'profile.dev.package."*".opt-level=0' "$@"
-  }
+  # Keep the local build settings so the full test suite can reuse Bevy.
   cargo fmt --all -- --check
-  run_locked_cargo clippy \
+  cargo clippy --locked \
     --workspace --all-features --all-targets --no-deps -- -D warnings
-  run_locked_cargo test --workspace --all-features
-  run_locked_cargo build -p kwt-company --example game_host
-  run_locked_cargo build -p kwt-server
+  cargo test --locked --workspace --all-features
+  # Only this example needs to match the CI game_host dependency settings.
+  cargo build --locked -p kwt-company --example game_host --config 'profile.dev.package."*".opt-level=0'
+  cargo build --locked -p kwt-server
   for sites in 1 2 10; do
     "$native/debug/kwt-server" replay "$sites" 120 0
   done
@@ -56,7 +52,7 @@ native=${KWT_NATIVE_TARGET_DIR:-$out}
   KWT_BINARY="$native/debug/kwt-server" python3 -m unittest discover -s tools/network
   export KWT_OCPP_FIXTURES="$work/fixtures.jsonl" KWT_OCPP_SAMPLES="$work/samples.jsonl"
   python3 tools/network/protocol_schemas.py prepare "$KWT_OCPP_FIXTURES"
-  run_locked_cargo test -p kwt-ocpp --test roundtrip
+  cargo test --locked -p kwt-ocpp --test roundtrip
   python3 tools/network/protocol_schemas.py verify "$KWT_OCPP_SAMPLES"
 )
 

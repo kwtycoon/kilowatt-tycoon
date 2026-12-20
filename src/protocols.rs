@@ -181,6 +181,7 @@ fn plug(
     car: &str,
     head: usize,
     charging: bool,
+    soc_percent: Option<u8>,
     tick: u64,
     events: &mut Vec<Transition>,
 ) {
@@ -195,6 +196,7 @@ fn plug(
         let vehicle = (!car.is_empty()).then_some(car);
         outlet.connect(car, vehicle, head, false, tick, events);
     }
+    outlet.soc_percent = soc_percent;
     if charging {
         outlet.start(events);
     }
@@ -376,8 +378,9 @@ fn read_outlet(
     let mut rate = retail;
     if let Some(sale) = receipt {
         if !outlet.charging {
-            plug(outlet, &sale.evcc_id, sale.head, true, tick, begin);
+            plug(outlet, &sale.evcc_id, sale.head, true, None, tick, begin);
         }
+        outlet.soc_percent = sale.soc_percent;
         outlet.deliver(std::mem::take(&mut unit.kwh), sale.energy_kwh);
         if sale.contract.is_some() && sale.energy_kwh > 0. {
             rate = Some(contracted(sale.revenue / sale.energy_kwh));
@@ -393,7 +396,18 @@ fn read_outlet(
     if let Some((driver, fleet)) = occupant
         && let Some(head) = c.connectors.engaged
     {
-        plug(outlet, &driver.evcc_id, head, c.is_charging, tick, begin);
+        // This frame has already delivered energy. A sale opens before it.
+        let opening = driver.battery_after(unit.kwh).percent();
+        plug(
+            outlet,
+            &driver.evcc_id,
+            head,
+            c.is_charging,
+            Some(opening),
+            tick,
+            begin,
+        );
+        outlet.soc_percent = Some(driver.battery().percent());
         if c.is_charging {
             let received = driver.charge_received_kwh;
             outlet.deliver(std::mem::replace(&mut unit.kwh, received), received);

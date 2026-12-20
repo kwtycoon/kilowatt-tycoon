@@ -96,6 +96,7 @@ impl Outlet {
             attempt: contact.attempt,
             visit: contact.visit.clone(),
             opening_wh: self.wh,
+            soc_percent: self.soc_percent,
         });
     }
 
@@ -279,6 +280,7 @@ impl Outlet {
                 since,
                 meter_wh: self.wh,
                 energy_wh: self.wh - self.opening_wh,
+                soc_percent: self.soc_percent,
             };
             if c.is_charging {
                 match (self.status, self.kw > 0.) {
@@ -316,6 +318,7 @@ impl Outlet {
     pub fn disconnect(&mut self, events: &mut Vec<Transition>) {
         if let Some(contact) = self.contact.take() {
             self.awaiting_admission = false;
+            self.soc_percent = None;
             events.push(Transition::VehicleDisconnected(contact));
         }
     }

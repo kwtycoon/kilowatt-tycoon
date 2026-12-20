@@ -19,6 +19,9 @@ pub struct OutletReceipt {
     pub opened_at: f32,
     pub opening_kwh: f32,
     pub energy_kwh: f32,
+    /// The car's battery as it left. Older saves don't have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soc_percent: Option<u8>,
     pub revenue: f32,
     pub head: usize,
     pub evcc_id: String,
@@ -157,6 +160,7 @@ impl Driver {
             opened_at: reading.opened_at,
             opening_kwh: reading.opening_kwh,
             energy_kwh: energy,
+            soc_percent: Some(self.battery().percent()),
             revenue,
             head: reading.head,
             evcc_id: self.evcc_id.clone(),

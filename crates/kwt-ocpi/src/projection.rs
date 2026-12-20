@@ -244,7 +244,13 @@ impl Cpo {
             self.push(Method::Delete, module::TARIFFS, &old, Value::Null);
         }
     }
-    fn open_session(&mut self, session: SessionId, attempt: AttemptId, opening: f64) {
+    fn open_session(
+        &mut self,
+        session: SessionId,
+        attempt: AttemptId,
+        opening: f64,
+        soc_percent: Option<u8>,
+    ) {
         let uid = self.config.evse_uid(session.charger);
         let hold = self.bookings.remove(&uid);
         let reservation = hold.as_ref().map(|b| b.serial);
@@ -329,6 +335,7 @@ impl Cpo {
             charging_periods: vec![billing::period(
                 now.clone(),
                 connector.tariff_ids.first().cloned(),
+                soc_percent,
             )],
             total_cost: None,
             status: SessionStatus::Active,
@@ -355,6 +362,7 @@ impl Cpo {
                         since: None,
                         power_kw: 0.,
                         energy_wh: 0.,
+                        soc_percent,
                     },
                 })),
             },
@@ -524,8 +532,9 @@ impl Cpo {
                 session,
                 attempt,
                 opening_wh,
+                soc_percent,
                 ..
-            } => self.open_session(*session, *attempt, *opening_wh),
+            } => self.open_session(*session, *attempt, *opening_wh, *soc_percent),
             ChargingSuspended { .. } => {
                 if let Some(id) = self.ports[&uid].session_id.as_ref()
                     && let Some(charge) = self.sessions.get_mut(id).and_then(|s| s.charge.as_mut())

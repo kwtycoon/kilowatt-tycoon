@@ -4,9 +4,9 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 ## Current priorities
 
-**35 of 50 tasks done · 15 open · Hold the release.** Updated 2026-12-20 at 17:19 UTC.
+**35 of 50 tasks done · 15 open · Hold the release.** Updated 2026-12-20 at 17:47 UTC.
 
-**Branch build.** GitHub [uploaded the game and embedded host](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50653685907/artifacts/17377652336) for [`86f3d50`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50653685907). Sign in, download before 3 January 2027 and [check the files](../tools/network/integration.md). GitHub reports 525,161,906 bytes and SHA-256 `c537a31d49b2ff8d83ba5f685aec6c52e2be291a02ca885c70e1b234bf4addf2`. The [tablet job](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50653685907/job/156303924241) passed after the pointer fix. Check [version.txt](https://v2.kwtycoon.com/version.txt) before a hardware test.
+**Branch builds.** Open the [latest v2 run](https://github.com/kwtycoon/kilowatt-tycoon/actions/workflows/ci.yml?query=branch%3Av2) and download the `kwt-web-integration` artifact for the commit under test. [Check the pair](../tools/network/integration.md) before installing it. Confirm the [deployed version](https://v2.kwtycoon.com/version.txt) separately. CI can upload the pair before the browser tests finish.
 
 **Connected play · 11 of 11 tasks done.** All [four HUD tasks](#hud-001-verify-the-shared-game-hud) and [64 browser cases](#net-007-audit-connected-controls-and-verify-the-packaged-host) passed across the initial runs and targeted retries. The [two-hour soak](evidence/perf-002/README.md) passed. Repeat both browsers on a single candidate in [CI-002](#ci-002-run-production-regression-tests-on-merge).
 
@@ -112,7 +112,8 @@ For each result, record the revision, host archive digest, peer implementation a
 ### REPO-003 Make development builds reproducible
 
 - [x] **Done** · Codex · `v2` · 2026-12-19
-  - Follow-up in progress · Codex · `v2` · 2026-12-20 · Measure edit, test and play times and reduce local build storage. Keep the release checks intact.
+  - Evidence · 2026-12-20 · [Local iteration](ARCHITECTURE.md#small-verification-loops) and [agent guidance](../AGENTS.md). On Linux, the same 315 gameplay tests went from 15 executables (2,658 MiB) to one (200 MiB). The same 336 simulation tests passed before and after grouping the engine and server integrations. Two UI edits, each followed by a focused test and a desktop build, cost 69–73 CPU seconds per edit before and 45–46 after. Elapsed times varied with machine load.
+  - Verification · The desktop game and Trunk preview built. All 885 enabled client unit tests passed, including two local socket tests rerun with loopback access. The updated control inventory and 313 current gameplay tests passed. The local verifier keeps the CI dependency override on the native host example. Full release verification and rendered play remain separate checks.
   - [x] Pin moving build dependencies and document the Bevy stack, toolchain versions and lockfiles. Check fresh dependency resolution.
   - [x] Reconcile [Cargo aliases](../.cargo/config.toml), [web packaging](../Makefile) and [npm scripts](../v2/package.json). Document one supported command per build, run, test and package operation.
   - Evidence — `1ad734a` and `ba4ddce` · Bevy 0.20.1, Tiled and Northstar now come from crates.io without local forks or Git patches. The locked game and renderer-free Wasm host both built. The four-layout network, mixed traffic with 22 restores, and installed host archive tests passed.
@@ -537,6 +538,8 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
   - [x] Check the guided opening, pointer zoom, free orbit, redirecting the operator and selecting them through the charger.
   - Evidence — [Tablet investigation](evidence/tablet.md) · The reported grid on `d9e6901` did not appear in Chromium or WebKit screenshots or 312 canvas samples. Recheck both settings on the affected device. The low setting passed resize and touch checks. Two connected tabs applied a price change once after a lost reply and transferred control.
   - Evidence — [Toolbar purchase](evidence/tablet.md#toolbar-purchase) · Local game `65a144461c8c5a7b` with host `cb31982a8481d0be`. All four input traces bought one charger and left $997,000. The original tablet test scrolled the report from 0 to 333 pixels without retries. The [branch fix](https://github.com/kwtycoon/kilowatt-tycoon/commit/546ebe9) passed the tablet CI job. Formatting and 20 pointer, navigation, HUD and welcome tests passed on `86f3d50`.
+  - Evidence — [Frostpeak](../v2/tests/frostpeak-3d.mjs) cleared all three mouse and touch scenarios in both browsers on the local pair. The 2× speed control waits for the station to open. One software-rendered run first charged at 59.5 seconds and completed a 12 kWh session at 61.4 seconds.
+  - Handoff — The native lighting check passed. The vehicle check captured all eleven classes and printed its success message, then aborted during shutdown. Require a clean exit on the isolated rerun.
   - Evidence — [Menus](evidence/tablet.md#menus) · Three production phone checks, nine save and weekly tests and five welcome tests passed. Only the isolated native return check enables the weekly challenge button.
   - Evidence — The [First Street review](evidence/hud-review.md) covered 66 captures per browser. Firefox 151 finished in 610 seconds with no host writes. The compact observer retained the same station readings as the controller and showed view-only actions. Solo kept its workshop and time controls.
   - Evidence — Linux Vulkan on Mesa · The [guided game](../v2/live/onboarding_test.rs) reached 138 kW on frame 252 and confirmed revenue on frame 291. The [navigation check](../v2/live/navigation_test.rs) passed the sidewalk and lawn crossing, held run, reversal, arrival at the charger and a full orbit. The camera cleared the cabinet and clicking Doc returned to the open aisle. Reviewed 12 guided and 13 navigation captures.
@@ -646,6 +649,8 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
   - Evidence — [Branch run on `3cc01ac`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50571144297) · All 15 jobs passed. Rust finished after Clippy in 1m 27s. Production builds took 9m 37s in parallel. The six Playwright jobs took 10m 26s including queue time.
   - 2026-12-20 — The [branch matrix](MOBILE.md) selects Chromium hosts, Firefox charging and four mobile jobs. Seven runner tests and actionlint passed locally. The current Playwright list assigns all 325 project-qualified cases once across the four jobs. The default branch retains full desktop coverage.
+
+  - Evidence — The [Pixel 7 test on `3ae2d40`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50655882096/job/156311965500) flagged 92.67475891113281 kWh against a 92,674 Wh register change. The [rounding fix](https://github.com/kwtycoon/kilowatt-tycoon/commit/d2529d1) passed six [phone tests](../tests/e2e/specs/protocol-feed.spec.ts) with the state-of-charge changes. Both exact 1 Wh differences and a 150 Wh discrepancy still raised warnings.
 
 ### CI-002 Run production regression tests on merge
 

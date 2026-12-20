@@ -405,7 +405,7 @@ fn advertised_rates_follow_site_hours_and_exclude_operator_costs() {
 #[test]
 fn outlet_reports_its_register_and_ignores_inactive_site_readings() {
     let mut app = setup(None, false);
-    add_mcs(&mut app, 40., 1);
+    let (_, car) = add_mcs(&mut app, 40., 1);
     let other = SiteId(2);
     let mut idle = SiteState::new(
         other,
@@ -442,6 +442,10 @@ fn outlet_reports_its_register_and_ignores_inactive_site_readings() {
         let value: f64 = reading[i]["value"].as_str().unwrap().parse().unwrap();
         assert!((value - expected).abs() < 0.1, "{value}");
     }
+    // The battery, not the share of what this driver came for.
+    assert_eq!(reading[2]["measurand"], "SoC");
+    let visit = app.world().get::<Driver>(car).unwrap();
+    assert_eq!(reading[2]["value"], visit.battery().percent().to_string());
     assert!(!log.iter().any(|l| matches!(
         l.action.as_str(),
         "SetChargingProfile" | "StartTransaction" | "MeterValues"

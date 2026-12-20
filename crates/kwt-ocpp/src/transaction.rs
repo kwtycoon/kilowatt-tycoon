@@ -12,6 +12,9 @@ pub(super) struct Plug {
     pub remote_start_id: Option<i32>,
     pub reservation_id: Option<i32>,
     pub finished: bool,
+    /// The car's battery. It is only known once charging begins.
+    #[serde(default)]
+    pub soc_percent: Option<u8>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -74,6 +77,7 @@ impl Station {
             remote_start_id: None,
             reservation_id: None,
             finished: false,
+            soc_percent: None,
         });
     }
 
@@ -105,9 +109,11 @@ impl Station {
                 session,
                 attempt,
                 opening_wh,
+                soc_percent,
                 ..
             } => {
                 self.meter_wh = *opening_wh;
+                self.read_battery(*soc_percent);
                 // An external controller (e.g. OCPI) may have authorized it.
                 if !self.transactions.contains_key(&attempt.number) {
                     self.begin();
@@ -119,6 +125,7 @@ impl Station {
             MeterUpdated(reading) => {
                 self.meter_wh = reading.meter_wh;
                 self.power_kw = reading.power_kw;
+                self.read_battery(reading.soc_percent);
                 if let Some(tx) = self.transactions.get_mut(&reading.attempt.number) {
                     tx.meter = reading.meter_wh;
                 }
@@ -142,6 +149,7 @@ impl Station {
             } => {
                 self.meter_wh = reading.meter_wh;
                 self.power_kw = 0.;
+                self.read_battery(reading.soc_percent);
                 let n = reading.attempt.number;
                 let mut reason = if *interrupted { "Other" } else { "Local" };
                 if let Some(tx) = self.transactions.get_mut(&n) {
@@ -280,6 +288,7 @@ impl Station {
                     &self.time(),
                     self.meter_wh,
                     None,
+                    p.soc_percent,
                     "Transaction.Begin"
                 )]);
                 if let Some(remote_id) = p.remote_start_id {
@@ -336,10 +345,17 @@ impl Station {
             }
         }
     }
+    fn read_battery(&mut self, percent: Option<u8>) {
+        if let Some(plug) = &mut self.plug {
+            plug.soc_percent = percent;
+        }
+    }
     pub(super) fn finish(&mut self, n: u64, reason: &str) {
         self.profiles.retire(n);
+        let mut soc_percent = None;
         if let Some(p) = self.plug.as_mut().filter(|p| p.attempt.number == n) {
             p.finished = true;
+            soc_percent = p.soc_percent;
         }
         // Unsent requests for a refused contact must not become a fresh
         // remote transaction after reconnect. A CALL already handed off is
@@ -388,6 +404,7 @@ impl Station {
                     &at,
                     tx.meter,
                     None,
+                    soc_percent,
                     "Transaction.End"
                 )]);
                 ("TransactionEvent", value)

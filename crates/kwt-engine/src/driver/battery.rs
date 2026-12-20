@@ -83,6 +83,11 @@ impl Driver {
     }
 
     pub fn battery(&self) -> VehicleBattery {
+        self.battery_after(self.charge_received_kwh)
+    }
+
+    /// The battery once this visit had delivered `received_kwh`.
+    pub fn battery_after(&self, received_kwh: f32) -> VehicleBattery {
         let (nominal, knee) = self.pack();
         if let Some(reading) = self.opening_reading {
             let BatteryReading {
@@ -92,7 +97,7 @@ impl Driver {
                 delivered_kwh,
                 ..
             } = reading;
-            let added = (self.charge_received_kwh - delivered_kwh) / capacity_kwh;
+            let added = (received_kwh - delivered_kwh) / capacity_kwh;
             return VehicleBattery {
                 capacity_kwh,
                 arrival_soc: (soc - delivered_kwh / capacity_kwh).max(0.),
@@ -113,8 +118,7 @@ impl Driver {
             .fold(0u32, |h, b| h.wrapping_mul(16777619) ^ u32::from(b));
         let arrival_soc = (0.10 + 0.46 * (key % 1009) as f32 / 1008.).min(0.95 - span);
         let target_soc = (arrival_soc + span).min(1.);
-        let soc =
-            (arrival_soc + self.charge_received_kwh / capacity_kwh).clamp(arrival_soc, target_soc);
+        let soc = (arrival_soc + received_kwh / capacity_kwh).clamp(arrival_soc, target_soc);
         VehicleBattery {
             capacity_kwh,
             arrival_soc,
@@ -127,6 +131,11 @@ impl Driver {
 }
 
 impl VehicleBattery {
+    /// What the car tells the charger, in whole percent as in ISO 15118.
+    pub fn percent(self) -> u8 {
+        (self.soc * 100.).round() as u8
+    }
+
     fn curve(self, mode: ChargerType) -> crate::charging::AcceptanceCurve {
         crate::charging::AcceptanceCurve {
             peak_kw: self.inlet.max_kw(mode),
@@ -178,6 +187,7 @@ mod tests {
         assert_eq!(d.battery().target_soc, 0.75);
         d.receive_energy(10.);
         assert_eq!(d.battery().soc, 0.625);
+        assert_eq!(d.battery().percent(), 63);
         d.receive_energy(20.);
         assert_eq!(d.battery().soc, 0.75);
         assert!(d.is_charging_complete());

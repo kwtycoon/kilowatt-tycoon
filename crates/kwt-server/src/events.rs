@@ -42,6 +42,9 @@ pub struct MeterReading {
     pub meter_wh: f64,
     /// Delivered in this session alone.
     pub energy_wh: f64,
+    /// The car's battery, as it last told the charger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soc_percent: Option<u8>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -75,6 +78,8 @@ pub enum Transition {
         attempt: AttemptId,
         visit: String,
         opening_wh: f64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        soc_percent: Option<u8>,
     },
     ChargingSuspended {
         session: SessionId,

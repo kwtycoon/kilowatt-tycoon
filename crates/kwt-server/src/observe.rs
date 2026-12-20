@@ -43,6 +43,9 @@ pub struct Outlet {
     pub constraints: BTreeMap<String, PowerConstraint>,
     pub charger_id: ChargerId,
     pub contact: Option<Contact>,
+    /// The connected car's battery, as it last told the charger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soc_percent: Option<u8>,
     /// The player's pause belongs to one open sale. It leaves all other
     /// power policies intact and expires when this session closes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -297,6 +300,7 @@ fn observe(
             };
             rates.insert(index, rate);
             meter.deliver(before, state.kwh);
+            meter.soc_percent = Some(d.battery().percent());
         }
         if old.as_ref().is_none_or(|s| {
             s.stage != stage
@@ -346,6 +350,7 @@ fn observe(
                 tick,
                 &mut pending.0,
             );
+            outlet.soc_percent = Some(driver.battery().percent());
         }
         outlet.read_meter(c, rates.get(&i).copied(), None, &mut pending.0);
         if let Some(&fault) = auto_repairs.get(&id)

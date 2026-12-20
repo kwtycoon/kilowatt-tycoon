@@ -1722,3 +1722,46 @@ fn invalid_equipment_selectors_never_become_unscoped_profiles() {
         assert!(rig.outlet().limit.is_none());
     }
 }
+
+#[test]
+fn the_csms_follows_the_cars_battery() {
+    for version in BOTH {
+        let mut r = Rig::new(version);
+        let mut battery = Vec::new();
+        for _ in 0..600 * HZ {
+            r.network.step();
+            r.flush();
+            let world = r.network.sites.get_mut(&1).unwrap().world_mut();
+            let mut cars = world.query::<&mut kwt_engine::driver::Driver>();
+            let cars: Vec<_> = cars
+                .iter_mut(world)
+                .map(|mut car| {
+                    // Enough to see the battery fill.
+                    car.charge_needed_kwh = 4.;
+                    car.battery().percent()
+                })
+                .collect();
+            if let Some(percent) = r.outlet().soc_percent {
+                assert_eq!(cars, [percent]);
+                battery.push(percent);
+            } else if !battery.is_empty() {
+                break;
+            }
+        }
+        assert!(battery.is_sorted() && battery.last() > battery.first());
+        let samples = r.messages.iter().flat_map(|(_, p)| {
+            let points = p["meterValue"].as_array().into_iter().flatten();
+            points.flat_map(|m| m["sampledValue"].as_array().unwrap())
+        });
+        let sent: Vec<u8> = samples
+            .filter(|s| s["measurand"] == "SoC")
+            .map(|s| match &s["value"] {
+                Value::String(text) => text.parse().unwrap(),
+                number => number.as_u64().unwrap() as u8,
+            })
+            .collect();
+        assert!(sent.len() > 10 && sent.is_sorted());
+        assert_eq!(sent.first(), battery.first());
+        assert_eq!(sent.last(), battery.last());
+    }
+}

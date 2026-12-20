@@ -79,7 +79,7 @@ function reconcile(r, expectedWh, cents, interrupted) {
   assert.equal(record.status, 'COMPLETED')
   assert.equal(record.id, bill.session_id)
   assert.deepEqual(bill.charging_periods, record.charging_periods.map(period => {
-    assert.deepEqual(period.dimensions.map(d => d.type), ['ENERGY', 'POWER'])
+    assert.deepEqual(period.dimensions.map(d => d.type), ['ENERGY', 'POWER', 'STATE_OF_CHARGE'])
     return { ...period, dimensions: [period.dimensions[0]] }
   }))
   assert.equal(record.kwh, bill.total_energy)

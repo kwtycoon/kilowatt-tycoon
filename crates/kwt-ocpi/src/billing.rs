@@ -38,8 +38,12 @@ fn hours(ticks: u64) -> f64 {
     ticks as f64 / (HZ as f64 * 3600.)
 }
 
-pub(super) fn period(start: String, tariff_id: Option<String>) -> ChargingPeriod {
-    ChargingPeriod {
+pub(super) fn period(
+    start: String,
+    tariff_id: Option<String>,
+    soc_percent: Option<u8>,
+) -> ChargingPeriod {
+    let mut period = ChargingPeriod {
         start_date_time: start,
         dimensions: vec![
             CdrDimension {
@@ -52,7 +56,18 @@ pub(super) fn period(start: String, tariff_id: Option<String>) -> ChargingPeriod
             },
         ],
         tariff_id,
-    }
+    };
+    read_battery(&mut period, soc_percent);
+    period
+}
+
+/// The car's battery at the last reading of this period.
+fn read_battery(period: &mut ChargingPeriod, percent: Option<u8>) {
+    period.dimensions.truncate(2);
+    period.dimensions.extend(percent.map(|n| CdrDimension {
+        dimension_type: CdrDimensionType::StateOfCharge,
+        volume: f64::from(n),
+    }));
 }
 
 fn update(period: &mut ChargingPeriod, energy_wh: f64, ticks: u64) {
@@ -63,8 +78,8 @@ fn update(period: &mut ChargingPeriod, energy_wh: f64, ticks: u64) {
     period.dimensions[1].volume = if ticks > 0 { kwh / hours(ticks) } else { 0. };
 }
 
-/// Only the metered energy is billed here. Average POWER is a session-only
-/// dimension under OCPI 2.3.0 and must not be copied into the CDR.
+/// Only the metered energy is billed here. Average POWER and STATE_OF_CHARGE
+/// are session-only dimensions under OCPI 2.3.0 and must not be in the CDR.
 fn energy_periods(session: &Session) -> impl Iterator<Item = ChargingPeriod> + '_ {
     session
         .charging_periods
@@ -159,7 +174,7 @@ impl Billing {
                 let start = clock
                     .at(boundary)
                     .to_rfc3339_opts(SecondsFormat::Millis, true);
-                list.push(period(start, Some(id.clone())));
+                list.push(period(start, Some(id.clone()), None));
                 current = list.last_mut().unwrap();
             }
             if !self.tariffs.iter().any(|t| t.id == id) {
@@ -172,6 +187,7 @@ impl Billing {
             meter.energy_wh - self.opening_wh,
             clock.tick - self.since,
         );
+        read_battery(current, meter.soc_percent);
     }
 
     pub(super) fn close(
@@ -243,9 +259,15 @@ impl Billing {
             && self.opening_wh <= session.kwh * 1000. + 1e-8
             && periods.iter().all(|p| {
                 (session.kwh == 0. || tariffs.iter().any(|t| Some(&t.id) == p.tariff_id.as_ref()))
-                    && matches!(&p.dimensions[..], [e, w]
+                    && matches!(&p.dimensions[..], [e, w, rest @ ..]
                     if e.dimension_type == CdrDimensionType::Energy && e.volume >= 0.
-                    && w.dimension_type == CdrDimensionType::Power && w.volume >= 0.)
+                    && w.dimension_type == CdrDimensionType::Power && w.volume >= 0.
+                    && match rest {
+                        [] => true,
+                        [soc] => soc.dimension_type == CdrDimensionType::StateOfCharge
+                            && (0. ..=100.).contains(&soc.volume),
+                        _ => false,
+                    })
             })
             && (periods.iter().map(|p| p.dimensions[0].volume).sum::<f64>() - session.kwh).abs()
                 < 1e-8
@@ -282,12 +304,13 @@ mod tests {
             since: Some(since),
             meter_wh: wh,
             energy_wh: wh,
+            soc_percent: Some(40 + (wh / 1000.) as u8),
         };
         let mut session: Session = serde_json::from_value(json!({
             "country_code":"US","party_id":"KWT","id":"1","start_date_time":"","kwh":0,
             "cdr_token":{"country_code":"US","party_id":"KWT","uid":"1","type":"OTHER","contract_id":"1"},
             "auth_method":"WHITELIST","location_id":"1","evse_uid":"1","connector_id":"1",
-            "currency":"USD","charging_periods":[period(String::new(), None)],
+            "currency":"USD","charging_periods":[period(String::new(), None, Some(40))],
             "status":"ACTIVE","last_updated":""
         }))
         .unwrap();
@@ -303,6 +326,8 @@ mod tests {
         let volumes = |p: &ChargingPeriod| (p.dimensions[0].volume, p.dimensions[1].volume);
         assert_eq!(volumes(first), (1., 60.));
         assert_eq!(volumes(second), (2., 120.));
+        assert_eq!(first.dimensions[2].volume, 41.);
+        assert_eq!(second.dimensions[2].volume, 43.);
         let start = clock
             .at(60 * HZ)
             .to_rfc3339_opts(SecondsFormat::Millis, true);

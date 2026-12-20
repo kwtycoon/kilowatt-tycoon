@@ -13,6 +13,7 @@ pub(super) fn sample(
     at: &str,
     wh: f64,
     power_kw: Option<f32>,
+    soc_percent: Option<u8>,
     context: &str,
 ) -> Value {
     let measurement = |value: f64, measurand: &str, unit: &str| match version {
@@ -30,6 +31,16 @@ pub(super) fn sample(
             "Power.Active.Import",
             "W",
         ));
+    }
+    if let Some(percent) = soc_percent {
+        let mut charge = match version {
+            Version::V16 => json!({"value":percent.to_string(),"unit":"Percent"}),
+            Version::V201 => json!({"value":percent,"unitOfMeasure":{"unit":"Percent"}}),
+        };
+        charge["context"] = json!(context);
+        charge["measurand"] = json!("SoC");
+        charge["location"] = json!("EV");
+        samples.push(charge);
     }
     json!({"timestamp":at,"sampledValue":samples})
 }
@@ -109,13 +120,6 @@ impl Station {
 
     pub(super) fn sample(&mut self, context: &str, lead: Option<u32>) {
         let at = self.time();
-        let reading = sample(
-            self.version,
-            &at,
-            self.meter_wh,
-            Some(self.power_kw),
-            context,
-        );
         let tx = self
             .plug
             .as_ref()
@@ -123,6 +127,16 @@ impl Station {
             .filter(|tx| {
                 tx.running() && lead.is_none_or(|n| u32::from(tx.attempt.connector.number) == n)
             });
+        // The car only reports its battery while it charges.
+        let soc_percent = tx.as_ref().and_then(|_| self.plug.as_ref()?.soc_percent);
+        let reading = sample(
+            self.version,
+            &at,
+            self.meter_wh,
+            Some(self.power_kw),
+            soc_percent,
+            context,
+        );
         let origin = tx
             .as_ref()
             .map_or(Origin::Notify, |tx| Origin::Update(tx.attempt.number));

@@ -285,6 +285,32 @@ test("OpenADR totals use the latest reading per site, with signal history and a 
   await expect(rows(page)).toHaveCount(3);
 });
 
+test("a visit shows the car's battery in OCPP and OCPI", async ({ page }) => {
+  const battery = (minute: number, soc: number) => frame("chg_01", minute, [2, "soc-" + minute, "MeterValues", {
+    transactionId: 73, meterValue: [{ sampledValue: [
+      { value: String(2000 + minute * 100), unit: "Wh", measurand: "Energy.Active.Import.Register" },
+      { value: String(soc), unit: "Percent", measurand: "SoC", location: "EV" },
+    ] }],
+  }]);
+  await send(page, "ocpp", [call, reply, battery(2, 41), battery(3, 43)]);
+  const live = (action: string, minute: number, soc: number) => ocpi(action, minute, {
+    id: session, evse_uid: "chg_01", cdr_token: { uid: "car-1" }, location_id: "LOC-site-1", kwh: minute / 10, status: "ACTIVE",
+    charging_periods: [{ start_date_time: stamp(1), dimensions: [
+      { type: "ENERGY", volume: minute / 10 }, { type: "POWER", volume: 6 }, { type: "STATE_OF_CHARGE", volume: soc },
+    ] }],
+  }, session);
+  await send(page, "ocpi", [live("Session PUT", 1, 41), live("Session PATCH", 3, 43)]);
+  await button(page, "OCPI").click();
+  await button(page, "Sessions").click();
+  await rows(page).first().click();
+  await expect(page.locator(".pf-detail")).toContainText("43%");
+  await button(page, "Trace " + session).click();
+  await expect(stats(page).last()).toHaveText("43");
+  await rows(page).first().click();
+  await button(page, "OCPP · Txn 73").click();
+  await expect(stats(page).nth(2)).toHaveText("43");
+});
+
 test("OCPI traces only one visit and opens its OCPP meter and OpenADR site", async ({ page }) => {
   await send(page, "ocpp", [call, reply, meter, stop, frame("chg_01", 5, [2, "h", "Heartbeat", {}])]);
   await send(page, "openadr", [grid(1, 1, 13), grid(2, 2, 6)]);

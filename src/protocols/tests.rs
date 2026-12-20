@@ -134,10 +134,14 @@ fn both_protocols_report_the_same_visit() {
     charger(&mut app, unit).total_energy_delivered_kwh = 20.;
     run_to(&mut app, 86_400.);
     let car = arrive(&mut app, unit, "0A0000000001", 1);
+    let battery = |app: &App| app.world().get::<Driver>(car).unwrap().battery().percent();
+    let arrived = battery(&app);
     for minute in 1..=3 {
         charge(&mut app, unit, car, minute as f32);
         run_to(&mut app, 86_400. + 60. * minute as f32);
     }
+    let charged = battery(&app);
+    assert!(charged > arrived);
     charge(&mut app, unit, car, 3.5);
     leave(&mut app, unit, car, 0.5);
     run_to(&mut app, 86_640.);
@@ -157,8 +161,19 @@ fn both_protocols_report_the_same_visit() {
     assert_eq!(session["connector_id"], "2");
     assert_eq!(seconds(&app, &row.timestamp), 86_400);
     assert_eq!(seconds(&app, start["timestamp"].as_str().unwrap()), 86_400);
+    // Both also show the car's battery, but a bill doesn't.
+    let readings = calls(&app, "chg_01", "MeterValues");
+    let percent = |reading: &Value| reading["meterValue"][0]["sampledValue"][2].clone();
+    assert_eq!(percent(&readings[0])["measurand"], "SoC");
+    assert_eq!(percent(&readings[0])["value"], arrived.to_string());
+    let last = percent(readings.last().unwrap());
+    assert_eq!(last["value"], charged.to_string());
+    let periods = &session["charging_periods"][0]["dimensions"];
+    assert_eq!(periods[2]["type"], "STATE_OF_CHARGE");
+    assert!(near(&periods[2]["volume"], f64::from(arrived)));
     let receipts = ocpi(&app, "CDR POST");
     assert_eq!(receipts.len(), 1);
+    assert!(!receipts[0].1.to_string().contains("STATE_OF_CHARGE"));
     let (row, cdr) = &receipts[0];
     assert_eq!(row.session_id.as_deref(), session["id"].as_str());
     assert!(near(&cdr["total_energy"], 3.5));
@@ -167,6 +182,24 @@ fn both_protocols_report_the_same_visit() {
     let status = ocpp(&app, "chg_01").into_iter().rev();
     let mut status = status.filter(|r| r.0 == "StatusNotification");
     assert_eq!(status.next().unwrap().2["status"], "Available");
+}
+
+#[test]
+fn a_fast_first_frame_still_opens_with_the_battery_on_arrival() {
+    let mut app = game();
+    let unit = build(&mut app, HOME, "chg_01");
+    run_to(&mut app, 86_400.);
+    let car = arrive(&mut app, unit, "0A0000000001", 0);
+    let battery = |app: &App| app.world().get::<Driver>(car).unwrap().battery().percent();
+    let arrived = battery(&app);
+    charge(&mut app, unit, car, 5.);
+    run_to(&mut app, 86_496.);
+    let opening = &ocpi(&app, "Session PUT")[0].1["charging_periods"][0]["dimensions"][2];
+    assert!(near(&opening["volume"], f64::from(arrived)));
+    let reading = calls(&app, "chg_01", "MeterValues").pop().unwrap();
+    let sample = &reading["meterValue"][0]["sampledValue"][2];
+    assert_eq!(sample["value"], battery(&app).to_string());
+    assert!(battery(&app) > arrived);
 }
 
 #[test]

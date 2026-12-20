@@ -51,7 +51,7 @@ The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtri
 | Both | Heartbeat | Station | Simulated | Station clock and negotiated interval | Correlate to outstanding call, reject an unknown response ID. Never stored while offline | Boot |
 | 2.0.1 | InstallCertificate | Central | Host | Certificate type and certificate | Host reply or NotSupported | Device |
 | 2.0.1 | LogStatusNotification | Station | Host | Log transfer status and request ID, also triggerable | Host sends valid data or the call is rejected | Wire |
-| Both | MeterValues | Station | Simulated | Selected lead or EVSE, energy register and power | Reporting only, no independent meter writes. [Stored while offline](PROTOCOL_INTEGRATION.md#lost-radio-links), with fewer readings after a long outage | Visit |
+| Both | MeterValues | Station | Simulated | Selected lead or EVSE, energy register, power and the car's state of charge | Reporting only, no independent meter writes. [Stored while offline](PROTOCOL_INTEGRATION.md#lost-radio-links), with fewer readings after a long outage | Visit |
 | 2.0.1 | NotifyChargingLimit | Station | Simulated | Source Other and the lowest limit in W set by anyone except the CSMS | Changes while offline are sent once, as the current value. The host may also send valid data | Limit |
 | 2.0.1 | NotifyCustomerInformation | Station | Host | Request ID, timestamp, sequence and data | Host sends valid data or the call is rejected | Wire |
 | 2.0.1 | NotifyDisplayMessages | Station | Host | Request ID and message list | Host sends valid data or the call is rejected | Wire |

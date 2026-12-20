@@ -179,7 +179,7 @@ impl Configuration {
             ("NumberOfConnectors",(true,connectors.to_string())),
             ("GetConfigurationMaxKeys",(true,"64".into())),
             ("LocalAuthorizeOffline",(true,"false".into())),
-            ("MeterValuesSampledData",(true,"Energy.Active.Import.Register,Power.Active.Import".into())),
+            ("MeterValuesSampledData",(true,"Energy.Active.Import.Register,Power.Active.Import,SoC".into())),
             ("ReserveConnectorZeroSupported",(true,"true".into())),
             ("SupportedFeatureProfiles",(true,"Core,FirmwareManagement,LocalAuthListManagement,Reservation,SmartCharging,RemoteTrigger".into())),
             ("ChargeProfileMaxStackLevel",(true,MAX_STACK_LEVEL.to_string())),

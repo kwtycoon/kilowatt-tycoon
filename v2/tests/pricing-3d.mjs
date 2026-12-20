@@ -171,7 +171,7 @@ test('both inspectors agree with the power limits, time of use boundary and ledg
   assert.deepEqual(bill.total_cost, { before_taxes: cents / 100 })
   const record = read('sessions/' + bill.session_id)
   assert.deepEqual(bill.charging_periods, record.charging_periods.map(period => {
-    assert.deepEqual(period.dimensions.map(d => d.type), ['ENERGY', 'POWER'])
+    assert.deepEqual(period.dimensions.map(d => d.type), ['ENERGY', 'POWER', 'STATE_OF_CHARGE'])
     return { ...period, dimensions: [period.dimensions[0]] }
   }))
   const prices = new Map(bill.tariffs.map(t => [t.id, t.elements[0].price_components[0].price]))
