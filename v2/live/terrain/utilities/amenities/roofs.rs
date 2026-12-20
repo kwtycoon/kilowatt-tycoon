@@ -15,7 +15,6 @@ pub(super) fn build(house: &House, b: &mut Block) {
         ..
     } = house;
     let cover = match kind {
-        AmenityWifiRestrooms => 0xbdced1,
         AmenityRestaurant => 0x675851,
         AmenityLoungeSnacks => 0x97613b,
         _ => 0x313c43,
@@ -33,7 +32,6 @@ pub(super) fn build(house: &House, b: &mut Block) {
         );
     }
     match kind {
-        AmenityWifiRestrooms => pavilion(house, b),
         AmenityLoungeSnacks => terrace(house, b),
         AmenityRestaurant => diner(house, b),
         AmenityDriverRestLounge => lodge(house, b),
@@ -42,7 +40,7 @@ pub(super) fn build(house: &House, b: &mut Block) {
 }
 
 /// The icon faces up on a flat roof or follows the pitch of an angled fascia.
-fn medallion(house: &House, b: &mut Block, base: Vec3, q: Quat, scale: f32) {
+pub(super) fn medallion(house: &House, b: &mut Block, base: Vec3, q: Quat, scale: f32) {
     let up = |y| base + q * Vec3::Y * y * scale;
     b.fixtures
         .rod(up(-0.08), up(0.049), 2.2 * scale, house.accent);
@@ -51,37 +49,6 @@ fn medallion(house: &House, b: &mut Block, base: Vec3, q: Quat, scale: f32) {
     emblem(&mut icon, Vec3::ZERO, house.kind);
     if let Some(mesh) = icon.0 {
         b.windows.add(mesh, up(0.165), Vec3::splat(scale), q, IVORY);
-    }
-}
-
-fn pavilion(house: &House, b: &mut Block) {
-    let &House {
-        x, z, w, d, trim, ..
-    } = house;
-    // Translucent clerestory strips and a silver raised ventilation spine.
-    for s in [-1., 1.] {
-        let v = z + s * (d * 0.5 - 0.722);
-        b.fixtures
-            .block([x, 4.335, v], [w - 0.887, 0.205, 0.852], trim);
-        for i in -3..=3 {
-            let u = x + i as f32 * 1.297;
-            b.windows
-                .block([u, 4.449, v], [1.235, 0.11, 0.729], 0x3286ae);
-            b.fixtures
-                .block([u, 4.516, v], [0.047, 0.05, 0.809], 0xcddae0);
-        }
-    }
-    medallion(house, b, vec3(x - 1.598, DECK, z), Quat::IDENTITY, 1.077);
-    let u = x + 2.382;
-    b.fixtures
-        .block([u, 4.452, z], [1.98, 0.405, 3.936], 0x687c8c);
-    for s in [-1., 1.] {
-        fan(b, vec3(u, 4.657, z + s * 0.953), 0.824);
-        let post = x + 4.064;
-        let v = z + s * 1.531;
-        b.fixtures.post(post, v, DECK, 4.99, 0.149, 0x8799a4);
-        b.fixtures.post(post, v, 4.971, 5.13, 0.227, trim);
-        b.fixtures.post(post, v, 5.13, 5.16, 0.242, IVORY);
     }
 }
 

@@ -3,6 +3,7 @@
 use super::*;
 use std::f32::consts::FRAC_PI_2;
 
+mod pavilion;
 mod roofs;
 
 const IRON: u32 = 0x1c3035;
@@ -25,7 +26,7 @@ pub(in super::super) fn amenity(b: &mut Block, p: Vec3, kind: TileContent) {
     let (w, d) = (sx as f32 * 4., sz as f32 * 4.);
     let (x, z) = (p.x + w * 0.5 - 2., p.z - d * 0.5 + 2.);
     let (trim, accent, title) = match kind {
-        AmenityWifiRestrooms => (0x12549c, 0x71cbdb, "WI-FI + RESTROOMS"),
+        AmenityWifiRestrooms => (0x0a1624, 0xffc442, "WI-FI + RESTROOMS"),
         AmenityRestaurant => (0xaf291c, 0xffb54f, "RESTAURANT"),
         AmenityLoungeSnacks => (0x085e48, 0xd5af75, "LOUNGE + SNACKS"),
         AmenityDriverRestLounge => (0x754126, 0xffba60, "DRIVER REST"),
@@ -45,6 +46,10 @@ pub(in super::super) fn amenity(b: &mut Block, p: Vec3, kind: TileContent) {
         accent,
         title,
     };
+    if kind == AmenityWifiRestrooms {
+        pavilion::build(&house, b);
+        return;
+    }
     house.shell(b);
     roofs::build(&house, b);
     for s in [-1., 1.] {
@@ -66,7 +71,6 @@ impl House {
         } = self;
         let wall = match self.kind {
             AmenityRestaurant => 0xb56c4a,
-            AmenityWifiRestrooms => 0xf4ebdc,
             _ => 0xd6b384,
         };
         // Leave a 1.72 m deep furnished reveal at each entrance.
@@ -80,7 +84,6 @@ impl House {
             let side = [u, 1.521, z];
             let size = [0.341, 2.983, d + 0.122];
             match self.kind {
-                AmenityWifiRestrooms => b.walls.block(side, size, 0xc6dee0),
                 AmenityDriverRestLounge => b.walls.block(side, size, OAK),
                 _ => b.brick.block(side, size, wall),
             }
@@ -102,11 +105,7 @@ impl House {
             let step = (d - 0.891) / n as f32;
             for i in 0..n {
                 let v = z + (i as f32 - (n - 1) as f32 * 0.5) * step;
-                let (h, y) = if self.kind == AmenityWifiRestrooms {
-                    (0.536, 2.32)
-                } else {
-                    (1.522, 1.83)
-                };
+                let (h, y) = (1.522, 1.83);
                 b.fixtures
                     .block([edge, y, v], [0.094, h + 0.149, step - 0.192], IRON);
                 b.windows
@@ -230,14 +229,18 @@ impl House {
                 .block([u, 2.401, face], [step, 0.065, 0.107], IRON);
             if i == 0 {
                 entry(b, reveal, s, step, trim);
+                b.walls.block(
+                    [x, 1.451, face - 1.671 * s],
+                    [step - 0.102, 2.703, 0.105],
+                    0x47382d,
+                );
                 continue;
             }
-            let privacy = kind == AmenityWifiRestrooms;
-            let sill = if privacy { 1.989 } else { 0.409 };
+            let sill = 0.409;
             b.walls.block(
                 [u, sill * 0.5, face - 0.051 * s],
                 [step - 0.051, sill, 0.152],
-                if privacy { 0xe2ded1 } else { trim },
+                trim,
             );
             b.stone.block([u, sill, face], [step, 0.11, 0.258], STONE);
             b.glass.block(
@@ -245,21 +248,7 @@ impl House {
                 [step - 0.034, 2.956 - sill, 0.014],
                 0xc8e3ec,
             );
-            if privacy {
-                b.windows
-                    .block([u, 2.421, face - 0.071 * s], [step, 0.913, 0.062], 0x536974);
-                if i.abs() == 1 {
-                    b.fixtures
-                        .block([u, 1.326, face + 0.038 * s], [0.853, 0.536, 0.065], trim);
-                    label(
-                        &mut b.windows,
-                        "WC",
-                        reveal + vec3(0., 1.32, 0.091 * s),
-                        vec2(0.635, 0.399),
-                        facing(s),
-                    );
-                }
-            } else if kind == AmenityDriverRestLounge {
+            if kind == AmenityDriverRestLounge {
                 recliner(b, reveal, s, step);
             } else if kind == AmenityLoungeSnacks && i.abs() == n {
                 counter(b, reveal, s, step);
@@ -295,11 +284,6 @@ fn entry(b: &mut Block, at: Vec3, s: f32, w: f32, trim: u32) {
     b.fixtures.block([x, 0.219, z], [w, 0.245, 0.101], trim);
     b.paint
         .block([x, 1.311, z + 0.032 * s], [w - 0.06, 0.062, 0.039], IVORY);
-    b.walls.block(
-        [x, 1.451, z - 1.671 * s],
-        [w - 0.102, 2.703, 0.105],
-        0x47382d,
-    );
     b.walls
         .block([x, 0.105, z + 0.571 * s], [w + 0.3, 0.03, 0.966], 0x373a36);
     for t in [-1., 1.] {
