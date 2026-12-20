@@ -606,7 +606,7 @@ fn setup(
 
 // Send keyboard choices to exactly the buttons the core game consumes.
 // The single extra transition (Back) retains the in-progress profile.
-#[allow(clippy::type_complexity)]
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
 fn navigate(
     mut commands: Commands,
     mut keys: ResMut<ButtonInput<KeyCode>>,

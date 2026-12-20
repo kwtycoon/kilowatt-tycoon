@@ -6,12 +6,12 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 4 / 5 | A new contributor can build, test and launch from a clean checkout. |
 | [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 16 / 17 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
-| [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 7 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
+| [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 8 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 1 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 1 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-Thirty of 50 tasks have passed every check. All six milestones remain open. The count includes 49 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+Thirty-one of 50 tasks have passed every check. All six milestones remain open. The count includes 49 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -22,7 +22,7 @@ Thirty of 50 tasks have passed every check. All six milestones remain open. The 
 | Can we close M1? | The [root guide](../README.md) covers players and integrators. The Linux and macOS builds passed. [First-party licensing](#repo-004-resolve-first-party-licensing) is settled. Complete the [contributor walkthrough](#doc-001-verify-the-clean-checkout). |
 | Can another application run the game? | [Rust embedding examples](../tools/network/README.md#embed-the-simulation-in-rust) run independently. [The installed example](CONNECTED_PLAY.md#try-the-installed-host) served the regular game to two tabs. The [handoff and recovery checks](#net-003-verify-two-tab-control-and-recovery) passed. The [local workerd test](#sdk-005-verify-the-installed-host-in-workerd) restored both adapters mid-charge. The [SDK catalog](EMBEDDING.md#campaign-locations-and-installed-layouts) exposes all eight properties and the layouts each can host. [Verify all five Rust examples](#srv-002-exercise-external-rust-consumers) against the candidate tag. |
 | Can an external system operate the network? | The installed host passed [independent tests](../tools/network/interop/README.md#m2-trace) with EVerest for OCPP 1.6J and 2.0.1 and ocpi-kit for OCPI 2.3.0. Repeat the [interoperability gate](#protocol-interoperability-gate) for the candidate. |
-| Is the shared HUD ready? | The [shared HUD walkthrough](#hud-001-verify-the-shared-game-hud) passed on equivalent lots in all three roles. Verify each Manage setting and feedback during recovery. The [visual comparison](#3d-002-verify-rendering-and-interaction) remains open. |
+| Is the shared HUD ready? | The [shared HUD walkthrough](#hud-001-verify-the-shared-game-hud) passed on equivalent lots in all three roles. [Manage station](#hud-002-verify-manage-station) passed all 18 settings and reconciled both ledgers over a restart. Verify feedback during recovery. The [visual comparison](#3d-002-verify-rendering-and-interaction) remains open. |
 | Which connected controls still need work? | [Connected scope](#connected-scope-for-v20) covers operating an existing company. The [inventory](controls/README.md) has a host path for each required player change. Check the visible result in both roles, automatic outcomes, touch input, stale requests and shortcuts to deferred actions before the [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host). |
 | Can we ship the 3D build? | The [solo checks](#qa-001-play-a-solo-company-through-multiple-days) cover all eight properties. The [service-shift recovery test](#qa-002-verify-repairs-and-persistence) now passes. Verify mid-shift view switching, frame budgets, two-hour soak and [platform matrix](#platform-matrix). |
 
@@ -360,15 +360,16 @@ For [deferred features](#deferred-work), hide the action or disable it with a re
 
 ### HUD-002 Verify Manage station
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-20
+- [x] **Done** · Codex · `v2` · 2026-12-20
   - [x] Open Garage, Operations, Reports, Power controls, Running costs and Pricing in both tabs. Follow a Garage unit into the usual inspector and a fault in Operations to the correct station.
   - [x] Test shared bounds and cycling for all 18 [strategy controls](../crates/kwt-company/src/resources/strategy/controls.rs).
   - [x] Verify both modes lock the idle fee at charge completion, bill only the remaining plugged-in time and post once on unplug.
   - [x] Exercise each setting through the HUD in solo and connected play, including locked, mode-specific and out-of-range choices. Check that observers can inspect without changing the company and that another station stays unchanged.
-  - [ ] Reconcile [prices, power and running costs](controls/station.md) with actual delivery, storage, exports, ad income, maintenance and warranty. Match Reports and the ledger after restore. Reuse NET-004 through NET-006 for visits, limits and technician work.
+  - [x] Reconcile [prices, power and running costs](controls/station.md) with actual delivery, storage, exports, ad income, maintenance and warranty. Match Reports and the ledger after restore. Reuse NET-004 through NET-006 for visits, limits and technician work.
   - [x] Use the saved solo lot to edit all 18 settings, including all four pricing modes, five storage modes, three solar policies, maintenance at its lower bound and the three paid warranty tiers.
   - [x] Lock parts coverage and the labor rate together at booking. Verify adding or canceling coverage after approval, including across a restart.
   - [x] Measure the battery response in each mode and separate solar stored, curtailed and exported.
+  - Evidence — 2026-12-20 · Both [Manage cases](../v2/tests/manage-3d.mjs) passed in Chromium. With a host restart on either side of midnight, both tabs showed the same $959,998.71 cash balance and a balanced ledger. The first day closed at −$40,000 for upgrades. The next day posted $1.25 of maintenance and $0.04 of warranty once across two stations.
   - Evidence — The [dispatch test](../crates/kwt-engine/tests/station_energy.rs) held a 95 kW load to a 70 kW peak target and paced 40 kWh over nine remaining peak hours. At 50 kW solar and 5 kW load the meter exported 0, 15 and 45 kW for Never, Excess Only and Max Export. The reserve stayed intact. The [company checks](../crates/kwt-company/src/company/tests.rs) also passed export billing, ad income, idle charges and quoted labor rates.
   - Evidence — The [coverage test](../crates/kwt-company/src/company/tests.rs) compared charges with and without a restart. Six seconds of travel and work at $150/hour plus a $200 part cost $200.25 without coverage, $0.25 under Standard and $0.05 under Premium. The job kept its terms even when the player changed the warranty.
   - Evidence — Chromium 149 · [Manage](../v2/tests/manage-3d.mjs) verified all 18 settings through the real controls, including the four pricing modes, three solar policies, five storage modes, access locks and lower bounds. The observer saw each setting and sent no changes. Both stations retained their distinct settings through a host restart. [Prices and limits](../v2/tests/pricing-3d.mjs) and [reboots and service](../v2/tests/service-3d.mjs) also passed on the installed HTTP host.
