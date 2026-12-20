@@ -216,6 +216,10 @@ pub(super) fn portrait_actions(p: &mut ChildSpawnerCommands, ui: &Style, s: &Ses
                     Clock,
                     ui.label("", 14., PAPER),
                     Node {
+                        // The clock is populated after layout. Give it the
+                        // rest of the row even when its text starts empty.
+                        flex_basis: px(0.),
+                        flex_grow: 1.,
                         min_width: px(0.),
                         ..default()
                     },

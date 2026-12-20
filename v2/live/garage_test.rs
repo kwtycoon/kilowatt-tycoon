@@ -478,6 +478,18 @@ fn press(
                 rect.center().y > screen.center().y,
                 "hints still in the toolbar"
             );
+            if !s.briefing {
+                let step = bounds
+                    .iter()
+                    .filter(|(a, ..)| **a == ButtonAction::BringCart)
+                    .map(|(_, node, pose, _)| Rect::from_center_size(pose.translation, node.size()))
+                    .find(|r| r.min.y >= rect.max.y)
+                    .expect("cart action below the hints row");
+                assert!(
+                    step.min.y - rect.max.y < rect.height() * 0.5,
+                    "wrapped repair clock pushed hints away from the cart action"
+                );
+            }
         }
     }
     if t.touch && !s.briefing && s.primary() == Some(ButtonAction::BringCart) {

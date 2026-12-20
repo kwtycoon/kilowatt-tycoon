@@ -671,6 +671,13 @@ test.describe("Full gameplay flow", () => {
     expect(opened.perspective).toBe(true);
     expect(opened.cash).toBe(initial.cash - 240_000);
     expect(opened.num_owned_sites).toBe(1);
+    // Other bays keep trading during the quote and repair. Match any cash
+    // movement to those sales, and catch both a purchase and a service fee.
+    const expectNoSpend = (before: BridgeState, after: BridgeState) => {
+      expect(after.operating_expenses).toBe(before.operating_expenses);
+      const sales = after.gross_revenue - before.gross_revenue;
+      expect(Math.abs(after.cash - before.cash - sales)).toBeLessThan(0.10);
+    };
     await expect(page.locator("#nerd-curtain-tab")).toBeHidden();
     await waitForElement(page, "Button_Parts & costs");
     const hidden = (b: BridgeState, ...names: string[]) => {
@@ -696,7 +703,7 @@ test.describe("Full gameplay flow", () => {
     await tapElementUntil(page, "Button_Parts & costs", "Check cable options", b =>
       !!b?.elements["Button_A · CCS1 · Cut"]?.width && !!b.elements["Button_Customize cable"]?.width);
     const parts = (await bridge(page))!;
-    expect(parts.cash).toBe(opened.cash);
+    expectNoSpend(opened, parts);
     hidden(parts, ...finishes, first!, "Button_Call technician", "Button_Show hints", "Button_Hide hints");
     expect(parts.readings["Garage/Parts"]).toBe("$350");
     const spare = Object.keys(parts.elements).find(n => n.startsWith("Button_B · CCS1 · "));
@@ -719,7 +726,7 @@ test.describe("Full gameplay flow", () => {
       !!b?.elements["Button_Back to quote"]?.width);
     await tapElementUntil(page, "Button_Back to quote", "Return to the choices", b =>
       !!b?.elements["Button_Parts & costs"]?.width && !!b.elements[first!]?.width);
-    expect((await bridge(page))?.cash).toBe(opened.cash);
+    expectNoSpend(opened, (await bridge(page))!);
     const checkRepairHints = async () => {
       const show = await waitForElement(page, "Button_Show hints");
       const before = (await bridge(page))!;
@@ -728,17 +735,24 @@ test.describe("Full gameplay flow", () => {
       expect(step).toBeTruthy();
       expect(show.y + show.height).toBeLessThanOrEqual(step!.y + 1);
       expect(step!.y - show.y - show.height).toBeLessThan(120);
-      await tapElementUntil(page, "Button_Show hints", "Show a repair hint", b =>
-        !!b?.elements["Button_Hide hints"]?.width && !b.elements["Button_Show hints"]?.width);
+      await snap(page, "service-first-step");
+      if (desktop) {
+        await tapElement(page, "Button_Show hints", b => !!b.elements["Button_Hide hints"]?.width);
+      } else {
+        await touchOnce(page, "Button_Show hints");
+      }
+      await waitForElement(page, "Button_Hide hints");
+      hidden((await bridge(page))!, "Button_Show hints");
       await snap(page, "service-hints-on");
       if (desktop) {
         await page.keyboard.press("g");
-        await waitForElement(page, "Button_Show hints");
       } else {
-        await tapElementUntil(page, "Button_Hide hints", "Return to manual repair", b =>
-          !!b?.elements["Button_Show hints"]?.width && !b.elements["Button_Hide hints"]?.width);
+        await touchOnce(page, "Button_Hide hints");
       }
-      expect((await bridge(page))?.cash).toBe(before.cash);
+      await waitForElement(page, "Button_Show hints");
+      const after = (await bridge(page))!;
+      hidden(after, "Button_Hide hints");
+      expectNoSpend(before, after);
     };
     if (desktop) {
       await page.keyboard.press("Enter");
@@ -746,7 +760,6 @@ test.describe("Full gameplay flow", () => {
         const elements = (window as any).__kwtycoon_bridge?.elements;
         return elements?.["Button_Bring cart to bay 04"]?.width || elements?.["Button_Stop bookings"]?.width;
       });
-      await snap(page, "service-first-step");
       await checkRepairHints();
       return;
     }
@@ -760,7 +773,7 @@ test.describe("Full gameplay flow", () => {
     await tapElementUntil(page, "Button_Open service job", "Reopen bay from station", b =>
       !!b?.hud_hidden && !!b.elements["Button_Parts & costs"]?.width);
     const dispatch = (await bridge(page))!;
-    expect(dispatch.cash).toBe(opened.cash);
+    expectNoSpend(opened, dispatch);
     const names = Object.keys(dispatch.elements);
     const operator = names.find(n => /^Button_Repair as (Ant|Doc|Mallard)$/.test(n));
     const tech = names.find(n => /^Button_Call technician$/.test(n));
