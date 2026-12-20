@@ -216,7 +216,7 @@ test.describe("Full gameplay flow", () => {
     expect((await companyCopies(page)).every(s => s?.startsWith("KWT4:1:"))).toBe(true);
   });
 
-  test("a full browser keeps both saves until retry and a practice run leaves them alone", async ({ page }, info) => {
+  test("a full browser keeps both saves through retry and cancelling a new company", async ({ page }, info) => {
     test.skip(info.project.name !== "iphone-14-landscape");
     const copies = () => companyCopies(page);
     const press = (button: string, next: string) => chooseAction(page, button, next);
@@ -225,8 +225,8 @@ test.describe("Full gameplay flow", () => {
     await expect.poll(async () => (await copies()).filter(Boolean).length).toBe(2);
     const before = await copies();
 
-    // Only simulate the storage failure. Purchases, retries, leaving the
-    // attempt and reopening a station all go through normal game controls.
+    // Only simulate the storage failure. Purchases, retries, cancelling
+    // replacement and reopening all go through normal game controls.
     await page.evaluate(() => {
       const write = Storage.prototype.setItem;
       Storage.prototype.setItem = function (key, value) {
@@ -247,19 +247,12 @@ test.describe("Full gameplay flow", () => {
     expect(saved).not.toEqual(before);
 
     await page.goto("/?view=2d", { waitUntil: "domcontentloaded" });
+    await expect(page.locator("#hero .hero-desc")).not.toContainText(/challenge/i);
     await page.getByRole("button", { name: /RETURN TO GAME.*2D/ }).click();
     await waitForElement(page, "Button_Continue company", 90_000);
     await press("New game", "Keep company");
-    await press("Keep company", "Weekly challenge");
-    await press("Weekly challenge", "Start challenge");
-    await press("Previous week", "Start practice");
-    await tapElementUntil(page, "Button_Start practice", "Practice an earlier week",
-      b => !!b && b.app_state === "Playing" && !b.elements["Button_Start practice"] &&
-        !!b.elements["Button_Hide"] && b.cash !== built.cash);
-    await page.keyboard.press("Escape");
-    await waitForElement(page, "Button_Leave challenge");
-    await press("Leave challenge", "End attempt");
-    await press("End attempt", "Continue company");
+    await press("Keep company", "Continue company");
+    expect((await bridge(page))!.elements["Button_Weekly challenge"]).toBeUndefined();
     expect(await copies()).toEqual(saved);
     await reloadCompany(page, built, 1);
   });

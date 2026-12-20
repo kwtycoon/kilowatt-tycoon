@@ -18,6 +18,13 @@ use bevy::winit::WinitSettings;
 use kilowatt_tycoon::ChargeOpsPlugin;
 use kilowatt_tycoon::systems::ScreenshotMode;
 
+#[cfg(target_arch = "wasm32")]
+#[wasm_bindgen::prelude::wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(js_name = useLowQuality)]
+    fn low_quality() -> bool;
+}
+
 #[cfg(feature = "v2")]
 #[path = "../v2/live/mod.rs"]
 mod live;
@@ -90,11 +97,19 @@ fn main() -> AppExit {
         live::register_assets(&mut app);
     }
 
+    let resolution = bevy::window::WindowResolution::new(1600, 900);
+    #[cfg(target_arch = "wasm32")]
+    let resolution = if low_quality() {
+        // The launcher already compensates for the display's pixel ratio.
+        resolution.with_scale_factor_override(1.0)
+    } else {
+        resolution
+    };
     let plugins = DefaultPlugins
         .set(WindowPlugin {
             primary_window: Some(Window {
                 title: "Kilowatt Tycoon".to_string(),
-                resolution: (1600_u32, 900_u32).into(),
+                resolution,
                 fit_canvas_to_parent: true,
                 #[cfg(all(feature = "v2", not(target_arch = "wasm32")))]
                 visible: !(live && (screenshot_mode || args.iter().any(|a| a == "--verify-3d"))),

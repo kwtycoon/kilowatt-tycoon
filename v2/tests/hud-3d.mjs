@@ -1,22 +1,12 @@
 // Exercise the same station through the game, not custom test controls.
 import assert from 'node:assert/strict'
-import { mkdir } from 'node:fs/promises'
-import { join } from 'node:path'
 import { test } from 'node:test'
-import { button, click, feedback, key, mesa, paint, shown, state, tap } from './game-page.mjs'
+import { button, capture, click, feedback, key, mesa, paint, shown, state, tap } from './game-page.mjs'
 import { installedCompany } from './installed-company.mjs'
 import { cabinet, firstStreet } from './first-street.mjs'
 
 const copies = page => page.evaluate(() => ['a', 'b'].map(k => localStorage.getItem('kwtycoon.company.' + k)))
 const visible = (b, name) => !!b.elements['Button_' + name]?.width
-
-async function capture(page, role, panel) {
-  const output = process.env.KWT_HUD_CAPTURES
-  if (!output) return
-  const { width, height } = page.viewportSize()
-  await mkdir(output, { recursive: true })
-  await page.screenshot({ path: join(output, [role, width + 'x' + height, panel].join('-') + '.png') })
-}
 
 async function route(app, page, role) {
   const solo = role === 'solo'

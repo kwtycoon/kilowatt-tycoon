@@ -280,7 +280,6 @@ fn home(panel: Panel, saves: &CompanySaves, records: &WeeklyRecords) -> Content 
         place: Place::Modal,
         ..default()
     };
-    let weekly = ("Weekly challenge", Action::Week(WeeklyChoice::Current));
     if let Panel::Weekly(choice) = panel {
         let scenario = Weekly::preview(choice);
         let offset = match choice {
@@ -378,7 +377,6 @@ fn home(panel: Panel, saves: &CompanySaves, records: &WeeklyRecords) -> Content 
             c.note = saves.note().unwrap_or_default();
             c.actions = vec![
                 ("Continue company", Action::Proceed),
-                weekly,
                 ("New game", Action::New),
             ];
             if saves.garage_only {
@@ -387,15 +385,17 @@ fn home(panel: Panel, saves: &CompanySaves, records: &WeeklyRecords) -> Content 
             }
         }
     } else {
-        c.place = Place::Top;
         if matches!(saves.status, SaveStatus::Failed(_)) {
             c.note = saves.note().unwrap_or_default();
         }
-        c.actions.push(if saves.summary.is_some() {
-            ("Back to company", Action::Home)
+        if saves.summary.is_some() {
+            c.actions.push(("Back to company", Action::Home));
+        }
+        c.place = if c.actions.is_empty() && c.note.is_empty() {
+            Place::Hidden
         } else {
-            weekly
-        });
+            Place::Top
+        };
     }
     c
 }
@@ -798,6 +798,22 @@ fn report_bar(
                 });
             });
     }
+}
+
+#[cfg(test)]
+#[test]
+fn fresh_picker_has_no_empty_panel_but_keeps_storage_warnings() {
+    let records = WeeklyRecords::default();
+    let mut saves = CompanySaves::default();
+    let picker = home(Panel::Home, &saves, &records);
+    assert!(picker.place == Place::Hidden);
+    assert!(picker.actions.is_empty());
+
+    saves.status = SaveStatus::Failed("Storage unavailable".into());
+    let warning = home(Panel::Home, &saves, &records);
+    assert!(warning.place == Place::Top);
+    assert_eq!(warning.note, "Storage unavailable");
+    assert!(warning.actions.is_empty());
 }
 
 #[cfg(test)]

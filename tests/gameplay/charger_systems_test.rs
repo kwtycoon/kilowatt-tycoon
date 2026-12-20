@@ -3,8 +3,6 @@
 //! These tests verify the behavior of charger state management,
 //! fault handling, and remote actions.
 
-mod test_utils;
-
 use bevy::ecs::message::MessageWriter;
 use bevy::prelude::*;
 
@@ -29,7 +27,7 @@ use kilowatt_tycoon::systems::{
     scripted_fault_system, technician_repair_system, technician_travel_system, try_execute_action,
 };
 
-use test_utils::*;
+use crate::test_utils::*;
 
 #[derive(Resource, Default)]
 struct PendingDispatchEvent(Option<TechnicianDispatchEvent>);

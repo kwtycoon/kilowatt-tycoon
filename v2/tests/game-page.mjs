@@ -131,6 +131,14 @@ async function key(page, code) {
 const feedback = (page, text) => page.waitForFunction(text =>
   window.__kwtycoon_bridge?.feedback?.includes(text), text)
 
+async function capture(page, role, panel) {
+  const output = process.env.KWT_HUD_CAPTURES
+  if (!output) return
+  const { width, height } = page.viewportSize()
+  mkdirSync(output, { recursive: true })
+  await page.screenshot({ path: resolve(output, `${role}-${width}x${height}-${panel}.png`) })
+}
+
 async function embeddedTab(ctx, url, errors) {
   const p = await ctx.newPage()
   p.on('pageerror', e => errors.push(e.message))
@@ -161,4 +169,4 @@ async function embeddedTab(ctx, url, errors) {
   return p
 }
 
-export { gameContext, embeddedTab, mesa, state, readings, paint, button, tap, shown, click, key, feedback }
+export { gameContext, embeddedTab, mesa, state, readings, paint, button, tap, shown, click, key, feedback, capture }

@@ -5,15 +5,13 @@
 
 #![allow(clippy::field_reassign_with_default)]
 
-mod test_utils;
-
 use kilowatt_tycoon::components::charger::ChargerType;
 use kilowatt_tycoon::components::driver::{
     Driver, DriverMood, DriverState, MovementPhase, PatienceLevel, VehicleMovement, VehicleType,
 };
 use kilowatt_tycoon::resources::{GameState, ReputationSource, STARTING_REPUTATION};
 
-use test_utils::*;
+use crate::test_utils::*;
 
 #[test]
 fn test_driver_creation() {

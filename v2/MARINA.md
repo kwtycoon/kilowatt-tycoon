@@ -30,7 +30,7 @@ The models, location, operating hours, tariffs, charger choices and electrical c
 
 ## Reproduce the checks
 
-- `cargo test --locked --features v2 --test marina_test` exercises the authored [map](../assets/maps/05_breakwater_marina.tmx), charger placement, routing and paid visits.
+- `cargo test --locked --test gameplay -- marina_test::` exercises the authored [map](../assets/maps/05_breakwater_marina.tmx), charger placement, routing and paid visits.
 - `v2/tools/verify-live.sh marina` runs the 3D game from station selection through a boat and a camper session. Captures go in `v2/captures/marina/`.
 - `v2/tools/verify-live.sh sites bays` checks the five-station campaign and a separate opening in which every pad serves a customer.
 - `v2/tools/record-route.sh marina` renders the visits from the running game at 30 fps.

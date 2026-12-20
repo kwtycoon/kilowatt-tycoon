@@ -87,6 +87,7 @@ test('reserve, extend and redeem one visit across two restarts, then reconcile t
   await command('hold', hold)
   assert.deepEqual(await callbacks(), [])
   const [handoff] = peer.group.take(peer.group.cpo)
+  const heldAt = readClock(peer.group.company).tick
   peer.group.execute(peer.group.cpo, handoff.id, true)
   restart()
   await peer.flush()
@@ -103,6 +104,7 @@ test('reserve, extend and redeem one visit across two restarts, then reconcile t
   await peer.flush()
   assert.equal(port().reservation.until, 480 * TICK_HZ)
   await until(p => p.awaiting_admission)
+  const connectedAt = port().contact.connected_tick
   authorizeOcpi(peer.group.cpo, port().contact.attempt, token)
   await peer.flush()
   await until(p => p.kw > 0)
@@ -113,7 +115,9 @@ test('reserve, extend and redeem one visit across two restarts, then reconcile t
   assert.deepEqual(active.cdr_token, reserved.cdr_token)
   assert.deepEqual(peer.authorizations, [])
   const preferences = body => peer.call('preferences', active.id, { body })
-  assert.equal(await preferences({ profile_type: 'GREEN' }), 'PROFILE_TYPE_NOT_SUPPORTED')
+  for (const profile_type of ['GREEN', 'CHEAP']) {
+    assert.equal(await preferences({ profile_type }), 'PROFILE_TYPE_NOT_SUPPORTED')
+  }
   assert.equal(await preferences({ profile_type: 'REGULAR' }), 'DEPARTURE_REQUIRED')
   const regular = { profile_type: 'REGULAR', departure_time: '2027-04-01T12:10:00Z' }
   assert.equal(await preferences(regular), 'ENERGY_NEED_REQUIRED')
@@ -154,11 +158,18 @@ test('reserve, extend and redeem one visit across two restarts, then reconcile t
   const [reservation, ...charging] = cdr.charging_periods
   assert.equal(reservation.start_date_time, reserved.start_date_time)
   assert.equal(reservation.tariff_id, undefined)
-  assert.equal(reservation.dimensions[0].type, 'RESERVATION_TIME')
-  assert.ok(reservation.dimensions[0].volume > 0)
+  assert.ok(connectedAt > heldAt)
+  assert.deepEqual(reservation.dimensions, [
+    { type: 'RESERVATION_TIME', volume: (connectedAt - heldAt) / (TICK_HZ * 3600) },
+  ])
   assert.deepEqual(charging, final.charging_periods.map(p => ({ ...p, dimensions: p.dimensions.filter(d => d.type === 'ENERGY') })))
   assert.equal(cdr.total_energy, final.kwh)
-  assert.ok(cdr.total_energy > 0)
+  assert.ok(Math.abs(cdr.total_energy * 1000 - port().wh) < 0.001)
+  const rates = new Map(cdr.tariffs.map(t => [t.id, t.elements[0].price_components[0].price]))
+  const dollars = charging.reduce((sum, p) => sum + rates.get(p.tariff_id) * p.dimensions[0].volume, 0)
+  assert.ok(dollars > 0)
+  assert.deepEqual(cdr.total_cost, { before_taxes: Math.round(dollars * 100) / 100 })
+  assert.deepEqual(cdr.total_energy_cost, cdr.total_cost)
   assert.deepEqual(cdr.total_cost, final.total_cost)
   assert.deepEqual(cdr.cdr_token, reserved.cdr_token)
   assert.equal(cdr.authorization_reference, 'booking')
@@ -300,10 +311,13 @@ test('refresh endpoint discovery, rotate credentials, read individual resources 
   assert.throws(() => peer.routes.deliveries(peer.grant), /Expired grant/)
 })
 
-test('an operator cancellation notifies the eMSP on its reservation URL after restart', async t => {
+test('an operator cancellation notifies the eMSP on its latest reservation URL after restart', async t => {
   const { peer, target, port, command, restart, callbacks } = await fixture(t)
   bindOcpiToken(peer.group.cpo, token, 'booked')
-  await command('hold', { ...target, token, reservation_id: 'ride-3', expiry_date: '2027-04-01T12:03:00Z' })
+  const booking = { ...target, token, reservation_id: 'ride-3' }
+  await command('hold', { ...booking, expiry_date: '2027-04-01T12:03:00Z' })
+  await peer.flush()
+  await command('extend', { ...booking, expiry_date: '2027-04-01T12:05:00Z' })
   await peer.flush()
   restart()
   const { reservation, charger_id } = port()
@@ -313,7 +327,9 @@ test('an operator cancellation notifies the eMSP on its reservation URL after re
   assert.equal(decision.status, CommandStatus.Applied)
   restart()
   await peer.flush()
-  assert.deepEqual(await callbacks(), [['hold', 'ACCEPTED'], ['hold', 'CANCELED_RESERVATION']])
+  assert.deepEqual(await callbacks(), [
+    ['hold', 'ACCEPTED'], ['extend', 'ACCEPTED'], ['extend', 'CANCELED_RESERVATION'],
+  ])
   assert.equal((await peer.call('sessions'))[0].status, 'COMPLETED')
   assert.deepEqual(await peer.call('cdrs'), [])
 })
@@ -448,6 +464,11 @@ test('an absolute profile in amps starts, changes and expires on a live sale acr
   const { updates } = await peer.call('stored')
   assert.deepEqual(updates.map(u => u.body.charging_profile.charging_profile_period[0].limit),
     [head.max_electric_power, first, second, head.max_electric_power])
+  assert.equal((await peer.call('clear', sale.id)).result, 'ACCEPTED')
+  await peer.flush()
+  const afterClear = await peer.call('stored')
+  assert.deepEqual(afterClear.results.at(-1), { id: 'clear', body: { result: 'UNKNOWN' } })
+  assert.deepEqual(afterClear.updates, updates)
   assert.equal((await peer.call('sessions'))[0].id, sale.id)
   assert.equal((await peer.call('stop', sale.id)).result, 'ACCEPTED')
   await peer.flush()

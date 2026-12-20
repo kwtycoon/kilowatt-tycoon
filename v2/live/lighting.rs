@@ -246,7 +246,10 @@ pub(super) fn studio(_thickness: f32) -> impl Bundle {
 // the resolved image without either of those inputs.
 #[cfg(target_arch = "wasm32")]
 pub(super) fn antialiasing() -> impl Bundle {
-    bevy::anti_alias::fxaa::Fxaa::default()
+    bevy::anti_alias::fxaa::Fxaa {
+        enabled: !crate::low_quality(),
+        ..default()
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -255,8 +258,19 @@ pub(super) fn antialiasing() -> impl Bundle {
 }
 
 pub(super) fn lens() -> impl Bundle {
+    #[cfg(target_arch = "wasm32")]
+    use bevy::light::cluster::ClusterConfig;
+
     (
         antialiasing(),
+        // Avoid screen-space light tiles on the fallback path. The station
+        // still needs its lamps at night, so keep one shared light list.
+        #[cfg(target_arch = "wasm32")]
+        if crate::low_quality() {
+            ClusterConfig::Single
+        } else {
+            ClusterConfig::default()
+        },
         if cfg!(target_arch = "wasm32") {
             Tonemapping::Linear
         } else {

@@ -97,6 +97,12 @@
             height: 100% !important;
             touch-action: none;
         }
+        body.game-mode.low-quality > canvas {
+            width: calc(100% / var(--game-dpr)) !important;
+            height: calc(100% / var(--game-dpr)) !important;
+            transform-origin: top left;
+            transform: scale(var(--game-dpr));
+        }
         body.game-mode #splash-page { display: none; }
     </style>
 
@@ -155,7 +161,7 @@
                 document.getElementById('play-label').textContent = 'RETURN TO GAME';
                 document.querySelector('#hero .kicker').textContent = 'Welcome back';
                 document.querySelector('#hero .hero-desc').textContent =
-                    'Continue your company or try this week’s three-day challenge. Your stations stay safe while you’re away.';
+                    'Continue your company where you left off. No time passes while you’re away.';
             }
         });
     </script>

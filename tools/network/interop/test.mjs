@@ -128,10 +128,12 @@ async function run(t, version) {
     }
     await step(208)
     await gameTabs?.inspect(frame())
-    const rows = await reconcile({ group, links, roaming, events, epoch, frame: frame() })
+    const checks = await reconcile({ group, links, roaming, events, epoch, frame: frame() })
+    const errors = []
     for (const link of links) {
       for (const frame of link.frames.filter(f => f.error)) {
         t.diagnostic([link.name, frame.action, frame.error].join(' '))
+        errors.push({ station: link.name, action: frame.action, code: frame.error })
       }
     }
 
@@ -152,7 +154,7 @@ async function run(t, version) {
       replay.free()
     }
     const result = { version, csms: server.revision, library: server.ocpp,
-      initial, limited, callbacks: 4, denied: 1, rows }
+      initial, limited, call_errors: errors, ...checks }
     t.diagnostic(JSON.stringify(result))
     runs.push(result)
   } finally {

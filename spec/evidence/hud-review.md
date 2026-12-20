@@ -18,7 +18,7 @@ On 2026-12-20 the Linux run used Xvfb, Mesa software rendering and the shipping 
 
 ## Side-by-side checks
 
-Chromium 149.0.7827.55 completed all 66 captures in 908 seconds. All three roles reached the dock, inspector, notifications, Manage menu, six panels and feedback in each size. No host commands were submitted during the comparisons.
+Chromium 149.0.7827.55 completed all 66 captures in 908 seconds. Firefox 151.0 completed the same 66 views in 610 seconds on a repeat after the save was seeded on first navigation. All three roles reached the dock, inspector, notifications, Manage menu, six panels and feedback in each size. No host commands were submitted during the comparisons.
 
 | Screen | What changed with the role |
 | --- | --- |
@@ -29,6 +29,17 @@ Chromium 149.0.7827.55 completed all 66 captures in 908 seconds. All three roles
 | Operations and Reports | The cabinet count, connector type and visit totals agree. Company cash and the number of sites depend on the fixture. |
 | Running costs and Pricing | The $0.45 energy price, idle rate and adjustment controls fit at both widths. A viewer can read the price without editing it. |
 | Power controls and feedback | Network views include the operator cap. A locked charging power adjustment explains the required upgrade above the dock in all roles. |
+
+## Installed game coverage
+
+On 20 December 2026 the [installed browser suite](../CONNECTED_PLAY.md#verification) ran 32 scenarios per browser on Linux Mesa. Chromium 149 passed 30 and Firefox 151 passed 23 on the first attempt. The remaining 11 passed on focused reruns. This table counts each scenario once per browser, using its last successful run. The archive columns show SHA-256 prefixes.
+
+| Game | Host | Chromium | Firefox | What changed |
+| --- | --- | ---: | ---: | --- |
+| `135e3f4699203117` | `df7b931ecfeab2d7` | 31 | 25 | First Street archives above. Repeated the held-button handoff with touch, the gallery and Manage. |
+| `135e3f4699203117` | `476e59489e9a18d9` | 0 | 4 | [Retry a timed-out observation](../../examples/connected/connect.js). Checked lead inspection, the lost breaker reply, drag placement and the closing meter. |
+| `ae7803bc19c7e53e` | `476e59489e9a18d9` | 1 | 3 | [Keep the refusal for one replacement tick](../../src/network/feedback.rs). Both browsers completed the reboot and single-invoice test. Firefox also passed repair shortcuts and cart restocking. |
+| **Total** | | **32** | **32** | [CI-002](../V2_RELEASE_PLAN.md#ci-002-run-production-regression-tests-on-merge) still requires a complete run against one release candidate. |
 
 ## Trial comparison
 

@@ -55,7 +55,7 @@ The [game](../src/main.rs) installs [`ChargeOpsPlugin`](../src/lib.rs). [`LivePl
 | --- | --- | --- |
 | [`station_app`](../src/systems/station.rs) | A windowless Bevy app can run a real property, pathfinding, arrivals, queues, dispatch and charging at a fixed step. | Keep the site roots, equipment sync, Northstar and existing `schedule::configure` and `schedule::vehicles` calls. It runs without image resources. The host supplies the campaign systems and resources to the shared schedule. |
 | [`dirtworks_full_day`](../src/systems/utility_billing/dirtworks_day.rs) | The station harness runs three MCS cabinets, scripted arrivals, solar, storage, brownouts, utility billing and synthetic OCPP, OCPI and OpenADR observations. | Reuse the scenario, stepping loop and report checks. The fixture explicitly runs closing systems. Preserve that order and close once. |
-| [Energy traces](../tests/energy_trace_test.rs) | Small prepared visits isolate final intervals, interruptions, service limits and pricing. | Keep these expectations independent of the full-day harness. They make a mismatch easier to diagnose. |
+| [Energy traces](../tests/gameplay/energy_trace_test.rs) | Small prepared visits isolate final intervals, interruptions, service limits and pricing. | Keep these expectations independent of the full-day harness. They make a mismatch easier to diagnose. |
 
 The game's `headless` feature enables the [Dirtworks example](../examples/dirtworks.rs), an accelerated campaign day with instant handling and synthetic feeds. The [campaign parity test](../src/systems/station/parity.rs) compares driver movement and outlet states with an independently clocked engine station every tick. The server builds without game features.
 
@@ -99,12 +99,12 @@ Capture the existing full-day results before sharing any more systems. Expect 1,
 
 | Existing fixture | Result to preserve |
 | --- | --- |
-| [Single-tick sale](../tests/energy_trace_test.rs) | A 12 kWh request closes at 12,000 Wh and $5.40. One OCPP start, one stop and one OCPI CDR. |
-| [Interrupted sale](../tests/energy_trace_test.rs) | A 100 kWh request interrupted after 16 kWh closes at 16,000 Wh and $7.20. The next tick adds no second sale. |
+| [Single-tick sale](../tests/gameplay/energy_trace_test.rs) | A 12 kWh request closes at 12,000 Wh and $5.40. One OCPP start, one stop and one OCPI CDR. |
+| [Interrupted sale](../tests/gameplay/energy_trace_test.rs) | A 100 kWh request interrupted after 16 kWh closes at 16,000 Wh and $7.20. The next tick adds no second sale. |
 | [Real-time service](../src/systems/time.rs) | At 30 and 120 frames per second the driver gains 1 kWh over 45 active seconds. Paused time contributes no energy. |
-| [Inactive property](../tests/energy_trace_test.rs) | A stored 65 kW reading contributes zero billed seconds and no new transaction or meter sample. |
+| [Inactive property](../tests/gameplay/energy_trace_test.rs) | A stored 65 kW reading contributes zero billed seconds and no new transaction or meter sample. |
 
-Check receipt, site revenue, company ledger, cash and completed count separately. The $7.20 interruption pays without scoring a completed session. Include [Garage clearance](../src/systems/garage/settlement/clearance.rs) and [closing time](../src/systems/time.rs) alongside ordinary charging. Record today's [partial charge after replacement](../tests/driver_systems_test.rs) before defining new protocol behavior.
+Check receipt, site revenue, company ledger, cash and completed count separately. The $7.20 interruption pays without scoring a completed session. Include [Garage clearance](../src/systems/garage/settlement/clearance.rs) and [closing time](../src/systems/time.rs) alongside ordinary charging. Record today's [partial charge after replacement](../tests/gameplay/driver_systems_test.rs) before defining new protocol behavior.
 
 ### First extraction
 
@@ -189,13 +189,13 @@ The engine models one technician. [`RepairRequestRegistry`](../crates/kwt-engine
 
 Both hosts use [`Crew`](../crates/kwt-engine/src/technician/crew.rs) to check the worker's site, cabinet, phase and bay. The headless worker walks from the entrance without a renderer. The engine checks customer access, connector state and service holds before advancing billable time. The 3D host also supplies physical approach and contact information. [Billing](../crates/kwt-engine/src/technician/billing.rs) charges parts once per request and labour per attempt. [Approved service calls](../crates/kwt-engine/src/technician/service.rs) retain the installation details and price cap.
 
-Run `cargo test --locked -p kwt-engine --test technician` for [standalone dispatch and repair checks](../crates/kwt-engine/tests/technician.rs). Add `--features northstar` for worker positioning. Host regressions cover [offscreen waiting](../tests/day_boundary_hardening_test.rs), [paused booking and billing](../src/systems/hero_incidents.rs) and [headless handoff](../crates/kwt-server/src/tests.rs).
+Run `cargo test --locked -p kwt-engine --test technician` for [standalone dispatch and repair checks](../crates/kwt-engine/tests/technician.rs). Add `--features northstar` for worker positioning. Host regressions cover [offscreen waiting](../tests/gameplay/day_boundary_hardening_test.rs), [paused booking and billing](../src/systems/hero_incidents.rs) and [headless handoff](../crates/kwt-server/src/tests.rs).
 
 Defer a second worker until [equipment lock ownership](../src/systems/garage/settlement/isolation.rs) distinguishes individual technicians across reassignment and restart. Today `Worker::Technician` identifies a role.
 
 ## Regression checks
 
-Run the relevant gates before and after each extraction. Keep [electrical protection](../src/systems/power_dispatch/protection_tests.rs), [save recovery](../src/save/tests/recovery.rs), [site isolation](../tests/multi_site_test.rs), [ledger reconciliation](../tests/ledger_integration_test.rs) and [fleet resume](../src/systems/fleet.rs) covered. Check opening saves, paused and closed stations, interrupted Garage work, site switching and F6.
+Run the relevant gates before and after each extraction. Keep [electrical protection](../src/systems/power_dispatch/protection_tests.rs), [save recovery](../src/save/tests/recovery.rs), [site isolation](../tests/gameplay/multi_site_test.rs), [ledger reconciliation](../tests/gameplay/ledger_integration_test.rs) and [fleet resume](../src/systems/fleet.rs) covered. Check opening saves, paused and closed stations, interrupted Garage work, site switching and F6.
 
 CI tests the engine and server independently and checks the server dependency tree for either game package. The game remains the default workspace member.
 
@@ -218,7 +218,7 @@ cargo test --locked -p kwt-engine -- final_interval_draws_only_the_energy_the_ca
 cargo v2-check -- dirtworks_full_day quick_charge_express_clears first_street_clears
 cargo v2-check -- northstar_movement::tests:: parking_test::clearance::
 cargo v2-check -- schedule:: schedule_test:: systems::time:: protocol_session:: save:: fleet
-cargo test --locked --features v2 --test energy_trace_test --test day_boundary_hardening_test --test driver_systems_test --test multi_site_test --test ledger_integration_test
+cargo test --locked --test gameplay -- energy_trace_test:: day_boundary_hardening_test:: driver_systems_test:: multi_site_test:: ledger_integration_test::
 v2/tools/verify-live.sh --quick --logs-only smoke sites return
 cargo check --locked --target wasm32-unknown-unknown --features v2 --bin kilowatt_tycoon
 ```

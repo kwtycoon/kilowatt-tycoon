@@ -134,7 +134,8 @@ async function peers(manifest, host) {
     const original = JSON.parse(await readFile(join(work, 'input.json')))
     assert.deepEqual(manifest, original, 'Release changed during independent peer testing')
     const runs = JSON.parse(await readFile(join(work, 'runs.json')))
-    report = evidence(manifest, { source: gitHead, browser, kit, runs })
+    const emspTap = await readFile(join(work, 'emsp.tap'), 'utf8')
+    report = evidence(manifest, { source: gitHead, browser, kit, emspTap, runs })
   } else {
     try {
       report = JSON.parse(await readFile(file))
@@ -146,7 +147,10 @@ async function peers(manifest, host) {
   if (mode === 'record-peers') await write(file, report)
   for (const run of report.runs) {
     console.log('Passed', run.version, report.csms, run.csms, 'with', run.rows.length, 'receipts')
+    for (const { station, action, code } of run.call_errors) {
+      console.log('Peer limitation', station, action, code)
+    }
   }
-  console.log('Passed OCPI', report.emsp.protocol, report.emsp.name, report.emsp.version)
+  console.log('Passed OCPI', report.emsp.protocol, report.emsp.name, report.emsp.version, report.emsp.passed, 'eMSP tests')
   console.log('Peer evidence', report.tested_at, 'for host', report.host_sha256)
 }

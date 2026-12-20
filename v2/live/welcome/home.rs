@@ -128,7 +128,6 @@ pub(super) fn picker_action(p: &mut ChildSpawnerCommands, face: &Face, saves: &C
     if saves.summary.is_some() {
         button(p, face, ButtonAction::Menu, "Back to company", "");
     } else {
-        button(p, face, ButtonAction::Weekly, "Weekly challenge", "");
         button(p, face, ButtonAction::Explore, "Explore sites", "");
     }
 }
@@ -140,13 +139,14 @@ pub(super) fn present(
     page: Page,
     saves: &CompanySaves,
     records: &WeeklyRecords,
+    weekly_menu: bool,
 ) {
     let slot = saves.summary.as_ref().filter(|_| saves.show_continue);
     match (page, slot) {
         (Page::Explore, _) => explore(p, face, assets),
         (Page::Challenge(choice), _) => challenge(p, face, assets, choice, records),
         (Page::Replace, Some(summary)) => confirm(p, face, assets, summary),
-        (Page::Home, Some(summary)) => company(p, face, assets, summary, saves),
+        (Page::Home, Some(summary)) => company(p, face, assets, summary, saves, weekly_menu),
         _ => choose(p, face, assets, saves),
     }
 }
@@ -353,6 +353,7 @@ fn company(
     assets: &AssetServer,
     saved: &SaveSummary,
     saves: &CompanySaves,
+    weekly_menu: bool,
 ) {
     p.spawn(split()).with_children(|panel| {
         station(
@@ -429,9 +430,11 @@ fn company(
                 );
                 buttons.spawn(spread()).with_children(|line| {
                     button(line, face, ButtonAction::New, "New game", "");
-                    button(line, face, ButtonAction::Weekly, "Weekly challenge", "");
+                    button(line, face, ButtonAction::Explore, "Explore sites", "");
                 });
-                button(buttons, face, ButtonAction::Explore, "Explore sites", "");
+                if weekly_menu {
+                    button(buttons, face, ButtonAction::Weekly, "Weekly challenge", "");
+                }
             });
         });
     });

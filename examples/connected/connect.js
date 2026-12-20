@@ -50,7 +50,11 @@ function connectGame() {
         try {
           message = await send('/poll', body)
         } catch (error) {
-          if (closed || !intents) throw error
+          // Rendering the first scene can delay a read past its deadline.
+          // Keep the session and cursor for one retry, just as for a lost
+          // command reply. A refused observation still requires a rejoin.
+          const timedOut = error.name === 'TimeoutError' || error.name === 'AbortError'
+          if (closed || (!intents && !timedOut)) throw error
           message = await send('/poll', body)
         }
       }

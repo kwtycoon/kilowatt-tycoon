@@ -1,7 +1,46 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { test } from 'node:test'
+import { runInNewContext } from 'node:vm'
+
+// Drive the installed page script one poll at a time. A slow first render
+// can outlast the HTTP deadline before there is any player input to send.
+test('a timed-out observation keeps its session for one retry', async () => {
+  const page = readFileSync(new URL('connect.js', import.meta.resolve('@kwt/host/serve')), 'utf8')
+  const first = Promise.withResolvers()
+  const polls = []
+  let reads = 0
+  let disconnects = 0
+  const game = {
+    networkTakeIntents() { reads++ },
+    networkSnapshot() {}, networkPresent() {}, networkControl() {},
+    networkDisconnect() { disconnects++ },
+  }
+  runInNewContext(page, {
+    window: { wasmBindings: game }, location: { search: '?network' }, URLSearchParams,
+    AbortSignal, addEventListener() {}, setTimeout: fn => first.resolve(fn),
+    async fetch(path, { headers, body }) {
+      if (path === '/join') return Response.json({
+        token: 'current', snapshot: JSON.stringify({ tick: 8, event_cursor: 5 }), replies: [],
+      })
+      if (path === '/leave') return new Response(null, { status: 204 })
+      polls.push([path, headers['X-Tab'], body])
+      if (polls.length === 2) return Response.json({ replies: [] })
+      throw new DOMException('late response', polls.length === 1 ? 'AbortError' : 'TimeoutError')
+    },
+  })
+  const poll = await first.promise
+  await poll()
+  assert.equal(disconnects, 0)
+  assert.equal(reads, 1)
+  const expected = ['/poll', 'current', JSON.stringify({ tick: 8, cursor: 5 })]
+  assert.deepEqual(polls, [expected, expected])
+  await poll()
+  assert.equal(polls.length, 4, 'two consecutive timeouts exhaust the retry')
+  assert.equal(disconnects, 1)
+  assert.equal(reads, 2)
+})
 
 // Isolated from the Wasm tests on purpose. This service runs no simulation.
 test('the asynchronous page transport uses the supplied backend without loading the Wasm guest', async t => {

@@ -45,7 +45,7 @@ impl Results {
 
 impl CommandsSender for Results {
     async fn command_result(&self, id: String, r: CommandResult, _: RequestContext) -> Handled<()> {
-        self.record(id, json!(r))
+        self.record(id, json!(checked(r)?))
     }
 }
 impl ChargingProfilesSender for Results {
@@ -55,7 +55,7 @@ impl ChargingProfilesSender for Results {
         r: ActiveChargingProfileResult,
         _: RequestContext,
     ) -> Handled<()> {
-        self.record(id, json!(r))
+        self.record(id, json!(checked(r)?))
     }
     async fn charging_profile_result(
         &self,
@@ -63,7 +63,7 @@ impl ChargingProfilesSender for Results {
         r: ChargingProfileResult,
         _: RequestContext,
     ) -> Handled<()> {
-        self.record(id, json!(r))
+        self.record(id, json!(checked(r)?))
     }
     async fn clear_profile_result(
         &self,
@@ -71,7 +71,7 @@ impl ChargingProfilesSender for Results {
         r: ClearProfileResult,
         _: RequestContext,
     ) -> Handled<()> {
-        self.record(id, json!(r))
+        self.record(id, json!(checked(r)?))
     }
     async fn put_active_charging_profile(
         &self,
@@ -79,6 +79,7 @@ impl ChargingProfilesSender for Results {
         r: ActiveChargingProfile,
         _: RequestContext,
     ) -> Handled<()> {
+        r.validate()?;
         self.updates.lock().unwrap().push(json!({"id":id,"body":r}));
         Ok(())
     }
@@ -191,9 +192,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let evse = op["evse"].as_str().unwrap();
                 let lead = op["connector"].as_str().unwrap();
                 json!({
-                    "location":cpo.locations().location(location).await?,
-                    "evse":cpo.locations().evse(location,evse).await?,
-                    "connector":cpo.locations().connector(location,evse,lead).await?,
+                    "location":checked(cpo.locations().location(location).await?)?,
+                    "evse":checked(cpo.locations().evse(location,evse).await?)?,
+                    "connector":checked(cpo.locations().connector(location,evse,lead).await?)?,
                 })
             }
             "locations" => json!(checked(cpo.locations().list(page)?.collect_all().await?)?),
@@ -230,22 +231,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let profile = serde_json::from_value(
                     json!({"response_url":put, "charging_profile":schedule}),
                 )?;
-                json!(
+                json!(checked(
                     cpo.charging_profiles()
                         .set_charging_profile(id, &profile)
                         .await?
-                )
+                )?)
             }
-            "read" => json!(
+            "read" => json!(checked(
                 cpo.charging_profiles()
                     .active_charging_profile(id, 60, &get)
                     .await?
-            ),
-            "clear" => json!(
+            )?),
+            "clear" => json!(checked(
                 cpo.charging_profiles()
                     .clear_charging_profile(id, &delete)
                     .await?
-            ),
+            )?),
             "preferences" => {
                 let preferences = serde_json::from_value(op["body"].clone())?;
                 json!(

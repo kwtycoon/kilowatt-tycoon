@@ -7,15 +7,13 @@
 #![allow(clippy::manual_range_contains)]
 #![allow(clippy::uninlined_format_args)]
 
-mod test_utils;
-
 use kilowatt_tycoon::components::driver::{PatienceLevel, VehicleType};
 use kilowatt_tycoon::resources::{
     DemandState, EnvironmentState, GameState, SiteUpgrades, WeatherType, charge_needed_for_vehicle,
     reputation_factor, time_of_day_multiplier,
 };
 
-use test_utils::*;
+use crate::test_utils::*;
 
 // ============ Time-of-Day Curve Tests ============
 

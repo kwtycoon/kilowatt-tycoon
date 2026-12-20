@@ -106,7 +106,7 @@ Today [`power_dispatch_system`](../src/systems/power_dispatch.rs) derives `Charg
 3. [Charging](../src/systems/driver.rs) meters actual delivery. [Utility billing](../src/systems/utility_billing.rs) consumes the interval. A profile cannot write a meter or overwrite the vehicle's request.
 4. After those tests pass, translate the first station-wide profile from watts in the native adapter. Validate scope, validity and units there. A [two-lead cabinet](../src/ocpp/ports_registry.rs) has one shared outlet. Reject ambiguous targeting. A limit for its idle lead cannot throttle the active lead.
 
-First compare the no-limit case against the [v2 traces](../tests/energy_trace_test.rs). Then test zero, clearing, expiry, taper, density above 100%, isolation, shared capacity and repeated charger names at different sites. The [final-interval calculation](SIMULATION_ENGINE.md#first-extraction) still limits energy after the cap and battery acceptance.
+First compare the no-limit case against the [v2 traces](../tests/gameplay/energy_trace_test.rs). Then test zero, clearing, expiry, taper, density above 100%, isolation, shared capacity and repeated charger names at different sites. The [final-interval calculation](SIMULATION_ENGINE.md#first-extraction) still limits energy after the cap and battery acceptance.
 
 ## Live session lifecycle
 

@@ -191,6 +191,6 @@ The following regression cases are currently covered and should stay covered:
 - same-site fallback preserving queued work
 - auto-redispatch after repair failure with O&M enabled
 
-These regressions currently live primarily in `tests/day_boundary_hardening_test.rs` and `tests/charger_systems_test.rs`.
+These regressions currently live primarily in `tests/gameplay/day_boundary_hardening_test.rs` and `tests/gameplay/charger_systems_test.rs`.
 
 If one of these invariants changes, update both the tests and this document in the same change.

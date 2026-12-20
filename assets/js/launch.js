@@ -98,8 +98,18 @@ async function readGameAsset(path, consume, priority) {
 
 // Use the same logical asset names in both modes. The ordinary tree is
 // already full size when the optional web optimizer isn't installed.
-const detailed = new URLSearchParams(location.search).get("quality") === "full";
+const gameQuality = new URLSearchParams(location.search).get("quality");
+const detailed = gameQuality === "full";
 function useFullQuality() { return detailed; }
+function useLowQuality() { return gameQuality === "low"; }
+
+// Winit observes the canvas's untransformed content box in device pixels.
+// Fit that box to one pixel per CSS pixel and display it at full size.
+// Bevy uses the matching 1x scale for layout and pointer coordinates.
+function fitLowQualityCanvas() {
+  document.body.style.setProperty("--game-dpr", String(window.devicePixelRatio || 1));
+}
+
 function gameArtRoot() {
   return detailed && document.getElementById("game-launch").dataset.full || ".";
 }
@@ -386,6 +396,11 @@ function isNetworkGame() {
 }
 
 async function launchGame(loadGame, siteOpening = false) {
+  if (useLowQuality()) {
+    document.body.classList.add("low-quality");
+    fitLowQualityCanvas();
+    window.addEventListener("resize", fitLowQualityCanvas);
+  }
   const launch = document.getElementById("game-launch");
   const status = document.getElementById("launch-status");
   const percent = document.getElementById("launch-percent");

@@ -187,5 +187,8 @@ export async function reconcile({ group, roaming, links, events, frame, epoch })
     rows.push({ uid, connector: attempt.connector.number, attempt: attempt.number, session: session.serial,
       ...matched, wh: Number(reading.energy_wh.toFixed(3)), cents: cents[i] })
   }
-  return rows
+  return {
+    rows, callbacks: stored.results.length, denied: decisions.filter(d => !d.allow).length,
+    profile_updates_w: stored.updates.map(({ body }) => body.charging_profile.charging_profile_period[0].limit),
+  }
 }

@@ -20,20 +20,29 @@ function digest(manifest, name) {
   return value
 }
 
-export function evidence(manifest, { source, browser, kit, runs }) {
+// Keep the independent suite's result. Its TAP, callbacks and credentials
+// stay in the temporary consumer. A skipped case cannot count as passing.
+function emspCases(tap) {
+  const count = Number(tap.match(/^# tests (\d+)$/m)?.[1])
+  const passed = Number(tap.match(/^# pass (\d+)$/m)?.[1])
+  assert.ok(Number.isSafeInteger(count) && count === passed, 'Incomplete independent eMSP suite')
+  return count
+}
+
+export function evidence(manifest, { source, browser, kit, emspTap, runs }) {
   return {
-    format: 1, tested_at: new Date().toISOString(), source,
+    format: 2, tested_at: new Date().toISOString(), source,
     host_sha256: digest(manifest, 'kwt-host.tar.gz'),
     game_sha256: digest(manifest, 'kwt-game-web.tar.gz'),
     browser: browser ?? null,
     csms: 'EVerest ocpp-csms',
-    emsp: { name: 'ocpi-kit', version: kit, protocol: manifest.protocols.ocpi },
+    emsp: { name: 'ocpi-kit', version: kit, protocol: manifest.protocols.ocpi, passed: emspCases(emspTap) },
     runs,
   }
 }
 
 export function checkEvidence(manifest, report, source) {
-  assert.equal(report.format, 1, 'Unknown peer evidence format')
+  assert.equal(report.format, 2, 'Unknown peer evidence format')
   assert.equal(report.host_sha256, digest(manifest, 'kwt-host.tar.gz'), 'Independent peers tested a different host archive')
   assert.equal(report.game_sha256, digest(manifest, 'kwt-game-web.tar.gz'), 'Independent peers tested a different game archive')
   assert.match(report.source, revision, 'Missing source revision')
@@ -44,6 +53,7 @@ export function checkEvidence(manifest, report, source) {
   assert.equal(report.emsp.name, 'ocpi-kit')
   assert.match(report.emsp.version, /^\d+\.\d+\.\d+$/)
   assert.equal(report.emsp.protocol, manifest.protocols.ocpi, 'Missing matching OCPI evidence')
+  assert.ok(Number.isSafeInteger(report.emsp.passed) && report.emsp.passed >= 17, 'Missing eMSP regressions')
   assert.deepEqual(report.runs.map(run => run.version).sort(), [...manifest.protocols.ocpp].sort(),
     'Expected one independent result per OCPP version')
 
@@ -53,6 +63,17 @@ export function checkEvidence(manifest, report, source) {
     assert.match(run.csms, revision, 'Missing CSMS revision')
     assert.match(run.library, /^\d+\.\d+\.\d+$/)
     assert.equal(run.callbacks, 4, 'Missing remote callbacks')
+    assert.deepEqual(run.profile_updates_w, [3500, 11500], 'Missing effective profile changes')
+    // The pinned 2.0.1 peer has no ClearedChargingLimit handler. AC-01
+    // clears the OCPI profile and the browser can also clear DC-01's cap.
+    const stations = []
+    if (run.version === 'ocpp2.0.1') {
+      if (report.browser && run.call_errors.some(e => e.station === 'OCPP-E01-1-1')) stations.push('OCPP-E01-1-1')
+      stations.push('OCPP-E01-2-1')
+    }
+    assert.deepEqual(run.call_errors, stations.map(station => ({
+      station, action: 'ClearedChargingLimit', code: 'NotImplemented',
+    })), 'Unexpected or unreported CSMS error')
     assert.equal(run.denied, 1, 'Missing denial')
     assert.deepEqual(run.initial, [...INITIAL_KW, 0])
     assert.deepEqual(run.limited, [...LIMITED_KW, 0])

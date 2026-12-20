@@ -88,7 +88,7 @@ A separate 50 Mbps check with 40 ms latency reached the early choice in 162 ms f
 
 ### Startup behavior and coverage
 
-* The launcher uses the three operator portraits, functional radio controls and a name field. Full menu preserves access to previews, weekly challenges and company management. The untouched launcher automatically yields to the game menu. Editing keeps the form and cursor in place across engine startup. The classic game and direct recording and practice links bypass the form.
+* The launcher uses the three operator portraits, functional radio controls and a name field. Full menu opens the operator picker, Explore sites and company management. The untouched launcher automatically yields to the game menu. Editing keeps the form and cursor in place across engine startup. The classic game and direct recording and practice links bypass the form.
 * Only the game validates saves. The launcher looks for a recognizable slot header, holds one request in memory and cannot authorize replacement. A new start requires an empty or disabled slot. A rejected choice returns to the regular menu. The normal tutorial and save handlers perform the handoff.
 * In the initial trial, the first Ant arrival produced a 203 ms frame with an extra WebGL program for eyelid morphing. The renderer now initializes that program during loading. The final runs showed no new program at Ant arrival. Driver caches can survive fresh browser contexts.
 * The tests in `tests/e2e/specs/early-launch.spec.ts` block the engine response and check a custom name and operator in the first checkpoint, Continue from the second slot, a damaged save, a save arriving during download, and an edit spanning canvas creation.

@@ -386,6 +386,8 @@ The host can register adapters before the first tick. Hardware controls require 
 
 ## Test against independent peers
 
+For [OCPI 2.3.0 eMSP testing](../tools/network/interop/README.md#emsp-regressions), run `make web-host` and then `sh tools/network/interop/run.sh --emsp-only`. This exercises the installed host over HTTPS with one provider and no CSMS. It leaves any paired release report untouched.
+
 After `make web`, run `sh tools/network/interop/run.sh` from the checkout. The [setup and trace](../tools/network/interop/README.md) describe the test dependencies, limits and results. Add `--browser chromium` or `--browser firefox` to open two regular game tabs through the same host. It uses one installed company for five real WebSocket connections to EVerest and simultaneous HTTPS exchanges with the ocpi-kit eMSP. The peers run on loopback with temporary test credentials. This optional test downloads the upstream software separately. Neither peer ships with the game or host.
 
 ## Reconcile a charge

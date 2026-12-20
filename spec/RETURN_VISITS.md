@@ -1,7 +1,7 @@
 # Return visits and saves
 
-The main game keeps one local company and a separate set of weekly personal
-bests. Both the 3D and overhead views use the same [save system](../src/save.rs).
+The game keeps one local company. The 3D and overhead views share the
+[same save system](../src/save.rs).
 The Quick Charge Express showcase uses a temporary company.
 
 ## Resume a company
@@ -77,6 +77,10 @@ before quitting. The morning save keeps their assignment at the unit.
 Walking routes are temporary. Work progresses during service.
 
 ## Weekly challenge
+
+Weekly challenges are hidden in the player menus. The isolated native
+[return check](../v2/live/return_test.rs) still enables the challenge menu
+to verify that scores and company checkpoints stay separate.
 
 The [calendar](../src/weekly/calendar.rs) rotates through five stations each
 Monday at 00:00 UTC. The current week fixes the starting equipment, operator,
@@ -173,7 +177,7 @@ v2/tools/verify-live.sh preopen return
 
 The [browser tests](../tests/e2e/specs/gameplay-flow.spec.ts) reload actual
 2D and 3D games, restore a second property, simulate full storage and verify
-that practice keeps the company intact. They also damage one and then both
+that cancelling a new game keeps both saved copies intact. They also damage one and then both
 copies, and check that an older tab cannot replace another tab's purchase
 through either **New game** or **Save now**. The Marina case resumes Ant
 partway through a repair, checks the cabinet and company costs, then reloads

@@ -6,6 +6,8 @@ The home screen and local saves belong to solo play. Connected play enters an ex
 
 ## Home and challenges
 
+The weekly entries below document the [isolated return check](../../v2/live/return_test.rs). The 3D and classic player menus omit weekly challenges and practice weeks.
+
 | Control | Object | Access | Today | Release | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- | --- |
 | Classic start, Enter or Space | Campaign | Solo | Solo | Solo | Start a local run through the classic main menu. The 3D game uses the company flow below. | Start.StartGame, [Fn.main_menu_system](../../src/states/main_menu.rs) |

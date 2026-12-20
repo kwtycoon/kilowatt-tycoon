@@ -557,6 +557,10 @@ fn name(
     });
 }
 
+/// Only the isolated return check opts into the weekly challenge menu.
+#[derive(Resource)]
+pub(super) struct WeeklyMenu;
+
 #[allow(clippy::too_many_arguments)]
 fn setup(
     mut commands: Commands,
@@ -567,6 +571,7 @@ fn setup(
     page: Res<home::Page>,
     saves: Res<kilowatt_tycoon::save::CompanySaves>,
     records: Res<kilowatt_tycoon::weekly::WeeklyRecords>,
+    weekly_menu: Option<Res<WeeklyMenu>>,
     added: Query<(Entity, Option<&Children>), Added<states::CharacterSetupUI>>,
     text: Query<Entity, With<states::NameInputText>>,
     caret: Query<Entity, With<states::BlinkingCursor>>,
@@ -586,7 +591,15 @@ fn setup(
             .insert(overlay())
             .with_children(|screen| match *step {
                 SetupStep::CharacterSelection => {
-                    home::present(screen, &face, &assets, *page, &saves, &records);
+                    home::present(
+                        screen,
+                        &face,
+                        &assets,
+                        *page,
+                        &saves,
+                        &records,
+                        weekly_menu.is_some(),
+                    );
                 }
                 SetupStep::NameInput => name(
                     screen,

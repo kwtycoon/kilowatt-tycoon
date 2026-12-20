@@ -21,7 +21,7 @@ Two parallel parking spaces face each way along the street. The posts sit at opp
 
 - **Campaign** uses the four-bay map above. Rent and equipment belong to your saved company.
 - **Explore sites** starts a separate two-post practice shift. [Imported sites](../BROWSER_VIEWER.md#layout-and-equipment) can extend the street to fit more chargers.
-- **Café regulars** is a [weekly challenge](../RETURN_VISITS.md) with its own 50 kVA limit and $10,000 budget. Three groups leave each day at 9 AM, 3 PM and 9 PM. Each group grows from two drivers to four over the three days.
+- **Café regulars** is a [weekly test scenario](../RETURN_VISITS.md#weekly-challenge) with its own 50 kVA limit and $10,000 budget. Three groups leave each day at 9 AM, 3 PM and 9 PM. Each group grows from two drivers to four over the three days.
 
 ## Editing and verification
 

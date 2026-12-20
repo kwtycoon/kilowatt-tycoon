@@ -5,15 +5,13 @@
 
 #![allow(clippy::field_reassign_with_default)]
 
-mod test_utils;
-
 use bevy::prelude::*;
 
 use kilowatt_tycoon::components::charger::{Charger, ChargerType, Phase};
 use kilowatt_tycoon::components::power::{PhaseLoads, Transformer, VoltageState};
 use kilowatt_tycoon::resources::{GameClock, SiteId};
 
-use test_utils::*;
+use crate::test_utils::*;
 
 #[test]
 fn test_phase_loads_initialization() {

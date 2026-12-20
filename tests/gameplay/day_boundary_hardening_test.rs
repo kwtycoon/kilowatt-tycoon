@@ -1,5 +1,3 @@
-mod test_utils;
-
 use bevy::ecs::message::MessageWriter;
 use bevy::prelude::*;
 
@@ -21,7 +19,7 @@ use kilowatt_tycoon::systems::{
     technician_repair_system, technician_travel_system,
 };
 
-use test_utils::{
+use crate::test_utils::{
     create_repair_request, create_test_app, create_test_charger, set_technician_en_route,
     set_technician_repairing,
 };

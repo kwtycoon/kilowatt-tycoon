@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { installedCompany } from './installed-company.mjs'
-import { button, click, feedback, key, mesa, paint, shown, state, tap } from './game-page.mjs'
+import { button, capture, click, feedback, key, mesa, paint, shown, state, tap } from './game-page.mjs'
 import { observe } from './company-page.mjs'
 
 function serviceHost(t, networkId) {
@@ -250,6 +250,8 @@ test('reboots follow the current fault and a returning observer sees one repair 
   // Offering the cart must leave the diagnosis visible in both tabs.
   await reading('Guidance', 'Ground Fault.')
   await reading('Guidance', 'Bring cart')
+  await capture(a, 'controller', 'ground-fault')
+  await capture(b, 'observer', 'ground-fault')
   const before = frame.cash_cents
   const postings = frame.postings
   const incident = frame.sites[1].incidents[0]

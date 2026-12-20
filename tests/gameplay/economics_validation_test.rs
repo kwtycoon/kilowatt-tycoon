@@ -11,8 +11,6 @@
 //! - Chargers have achievable ROI
 //! - Daily cash flow is positive under normal conditions
 
-mod test_utils;
-
 use kilowatt_tycoon::components::charger::{Charger, ChargerTier};
 use kilowatt_tycoon::resources::{
     DEFAULT_CUSTOMERS_PER_HOUR, GameState, ReputationSource, STARTING_CASH, ServiceStrategy,

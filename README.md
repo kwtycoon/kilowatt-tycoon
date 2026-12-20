@@ -26,7 +26,7 @@ In **Kilowatt Tycoon** you set prices, buy equipment and decide which problems d
 | [<img src="v2/live/locations/fleet.jpg" align="left" width="192" alt="Electric fleet depot">](assets/maps/03_central_fleet_plaza.tmx) **Central Fleet Plaza**<br>24 bays · Keep the fleet on schedule. | [<img src="v2/live/locations/dirtworks.jpg" align="left" width="192" alt="Haul truck in the quarry">](v2/DIRTWORKS.md) **Dirtworks Depot**<br>6 bays · Charge the haul trucks. |
 | [<img src="v2/live/locations/curbside.jpg" align="left" width="192" alt="Ottawa street beside the canal">](assets/maps/08_canal_street.tmx) **Canal Street**<br>4 bays · Share 100 kVA across both curbs. | [<img src="v2/live/locations/frostpeak.jpg" align="left" width="192" alt="Snow-covered ski lodge">](v2/FROSTPEAK.md) **Frostpeak Resort**<br>10 bays · Serve cars and snowmobiles. |
 
-These are [campaign properties](spec/levels/levels.md). **Explore sites** lets you try a location without spending company cash. The [practice layouts](spec/charging-sites/README.md) can start smaller. **Weekly challenge** gives you three days, a fixed budget and a departure board to beat.
+These are [campaign properties](spec/levels/levels.md). **Explore sites** lets you try a location without spending company cash. The [practice layouts](spec/charging-sites/README.md) can start smaller.
 
 ### Returning to your company
 
@@ -99,7 +99,7 @@ npm ci --prefix v2
 trunk serve --locked
 ```
 
-Open [3D](http://127.0.0.1:8080/?mute=1#play) in a browser with WebGL 2 and hardware acceleration, or [start in 2D](http://127.0.0.1:8080/?view=2d&mute=1#play) to skip the 3D downloads.
+Open [3D](http://127.0.0.1:8080/?mute=1#play) in a browser with WebGL 2 and hardware acceleration. On a high-resolution tablet, try [3D at 1× resolution](http://127.0.0.1:8080/?quality=low&mute=1#play) to reduce graphics load. [Start in 2D](http://127.0.0.1:8080/?view=2d&mute=1#play) to skip the 3D downloads.
 
 Run `make web` to build a matching pair of releases. Use `make web-game` or `make web-host` for just one. Both use the pinned tools from `npm ci --prefix v2`. The installed host has no runtime npm dependencies.
 

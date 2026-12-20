@@ -51,7 +51,9 @@ openssl dgst -sha256 "$archive"
 kit=$(cargo tree --locked --prefix none --depth 1 -p kwt-interop-emsp | awk '$1 == "ocpi-kit" {sub(/^v/, "", $2); print $2}')
 test -n "$kit"
 echo "ocpi-kit $kit"
-node emsp-test.mjs "$interop/debug/emsp"
+node --test-reporter=tap --test-reporter-destination=stdout \
+  --test-reporter=tap --test-reporter-destination=emsp.tap \
+  emsp-test.mjs "$interop/debug/emsp"
 if [ "${1:-}" = --emsp-only ]; then exit 0; fi
 
 csms=3f3240c505df906867833ba63fd0fb28fba9ade8

@@ -190,6 +190,7 @@ pub(super) fn install(app: &mut App) {
         second,
         "wrong launch order"
     );
+    app.insert_resource(crate::live::welcome::WeeklyMenu);
     app.insert_resource(Probe {
         dir,
         steps: if first { FIRST } else { SECOND },

@@ -22,7 +22,7 @@ The game saves each morning locally. During build mode, **Menu → Save now** ch
 
 Your next job appears on the report and the welcome screen. At the station, choose **Take booking** before opening or skip the morning. Meet the energy target for every arrival by the deadline to earn a stop at the station and regular customers. A struggling station may get a repair goal instead. The job stays with that property if you switch sites.
 
-Choose **Weekly challenge** to take on three shifts with a fixed budget, weather and departures. The best on-time count wins, with operating profit breaking ties. **Previous week** lets you practice the last four events. Your company stays saved separately and the clock stops while you're away. See [return visits](../spec/RETURN_VISITS.md) for the rules and save locations.
+**Explore sites** lets you try a location while keeping your saved company intact. See [return visits](../spec/RETURN_VISITS.md) for booking rules and save locations.
 
 ### Controls
 
@@ -331,7 +331,7 @@ The utility view compares apparent grid import against the site's dispatch limit
 
 **Using storage.** Automatic modes keep a 10% reserve. Peak Shaving uses the peak excluding battery refill to limit off-peak charging. TOU Arbitrage spreads the available energy across the peak period. Grid Export can sell stored energy during a qualifying grid event. The solar setting **Never** curtails excess solar and leaves battery sales enabled.
 
-**Checking a shift.** In the day-end **Operations** view, compare grid imports and solar generation with vehicle deliveries, service tests, losses, exports and the change in stored energy. Revenue per delivered kWh uses settled visits. Revenue per imported kWh shows how much charging revenue the station earned for every kWh purchased from the grid. The [end-to-end tests](../tests/energy_trace_test.rs) also check OCPP meter readings, OCPI receipts and OpenADR signals against the simulated station.
+**Checking a shift.** In the day-end **Operations** view, compare grid imports and solar generation with vehicle deliveries, service tests, losses, exports and the change in stored energy. Revenue per delivered kWh uses settled visits. Revenue per imported kWh shows how much charging revenue the station earned for every kWh purchased from the grid. The [end-to-end tests](../tests/gameplay/energy_trace_test.rs) also check OCPP meter readings, OCPI receipts and OpenADR signals against the simulated station.
 
 - [SiteGrid](../crates/kwt-engine/src/grid.rs) and the TMX maps drive the [terrain](live/terrain.rs). [Projection](../src/helpers/projection.rs) accounts for UI scale, the site offset and four metres per tile.
 - [Vehicles](live/traffic.rs), [people](live/people.rs) and [chargers](live/equipment.rs) follow game entities. Northstar handles paths and [traffic spacing](../src/systems/northstar_movement.rs) in both views. The renderer handles bends, wheels, articulated trailers, driver poses and cable attachment.

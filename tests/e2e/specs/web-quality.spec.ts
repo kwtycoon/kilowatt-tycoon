@@ -1,5 +1,36 @@
 import { expect } from "@playwright/test";
-import { bridge, test } from "../game";
+import { bridge, test, waitForElement } from "../game";
+
+test("low quality keeps tablet touch targets aligned at 1x after resize", async ({ page }, info) => {
+  test.skip(info.project.name !== "ipad-air-landscape-retina");
+  await page.goto("/?quality=low&mute=1#play", { waitUntil: "domcontentloaded" });
+  const canvas = page.locator("body > canvas");
+  const checkSize = async () => {
+    const { width, height } = page.viewportSize()!;
+    await expect.poll(() => canvas.evaluate((c: HTMLCanvasElement) => {
+      const box = c.getBoundingClientRect();
+      const gl = c.getContext("webgl2")!;
+      return [devicePixelRatio, Math.round(box.width), Math.round(box.height),
+        gl.drawingBufferWidth, gl.drawingBufferHeight];
+    }), { timeout: 30_000 }).toEqual([2, width, height, width, height]);
+  };
+  const tap = async (id: string) => {
+    const box = await waitForElement(page, id);
+    await page.touchscreen.tap(box.x + box.width / 2, box.y + box.height / 2);
+  };
+
+  await waitForElement(page, "NextButton", 90_000);
+  await checkSize();
+  await tap("NextButton");
+  const before = await waitForElement(page, "StartButton");
+  await page.setViewportSize({ width: 1024, height: 720 });
+  await checkSize();
+  await expect.poll(async () => (await waitForElement(page, "StartButton")).x)
+    .toBeLessThan(before.x);
+  await tap("StartButton");
+  await waitForElement(page, "TutorialSkipButton");
+  await expect.poll(async () => (await bridge(page))?.perspective).toBe(true);
+});
 
 for (const mode of ["1", "film"]) {
   for (const full of [false, true]) {

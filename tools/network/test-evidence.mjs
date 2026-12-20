@@ -12,11 +12,15 @@ const manifest = {
   protocols: { ocpp: ['ocpp1.6', 'ocpp2.0.1'], ocpi: '2.3.0' },
 }
 
-function sample() {
+function sample(emspTap = '# tests 17\n# pass 17\n# fail 0\n') {
   return evidence(manifest, {
-    source, kit: '0.10.0',
+    source, kit: '0.10.0', emspTap,
     runs: manifest.protocols.ocpp.map(version => ({
       version, csms: 'c'.repeat(40), library: '2.0.0', denied: 1, callbacks: 4,
+      profile_updates_w: [3500, 11500],
+      call_errors: version === 'ocpp2.0.1' ? [
+        { station: 'OCPP-E01-2-1', action: 'ClearedChargingLimit', code: 'NotImplemented' },
+      ] : [],
       initial: [138, 19.32, 11.5, 11.5, 0], limited: [20, 137.32, 11.5, 11.5, 0],
       rows: [
         ['E01-1-1', 3034.444, 137], ['E01-1-2', 5000, 225], ['E01-2-1', 500, 22], ['E01-2-2', 297.083, 13],
@@ -30,6 +34,22 @@ test('accept a complete report with scoped transaction numbers', () => {
   assert.deepEqual(checkEvidence(manifest, structuredClone(report), source), report)
 })
 
+test('require a full eMSP run and retain only the passing count', () => {
+  assert.throws(() => sample(''), /Incomplete independent eMSP suite/)
+  assert.throws(() => sample('# tests 18\n# pass 17\n# skipped 1\n'), /Incomplete independent eMSP suite/)
+  const report = sample('TAP version 13\n# private diagnostic\n# tests 18\n# pass 18\n')
+  assert.equal(report.emsp.passed, 18)
+  assert.ok(!JSON.stringify(report).includes('private diagnostic'))
+})
+
+test('a browser may also clear the DC operator limit', () => {
+  const report = sample()
+  report.runs[1].call_errors.unshift({ ...report.runs[1].call_errors[0], station: 'OCPP-E01-1-1' })
+  assert.throws(() => checkEvidence(manifest, report, source))
+  report.browser = 'chromium'
+  checkEvidence(manifest, report, source)
+})
+
 for (const [field, mutate] of [
   ['source revision', r => { r.source = 'a'.repeat(40) }],
   ['mixed peers', r => { r.runs[1].csms = 'd'.repeat(40) }],
@@ -40,6 +60,11 @@ for (const [field, mutate] of [
   ['absent OCPP version', r => r.runs.pop()],
   ['repeated OCPP version', r => { r.runs[0] = r.runs[1] }],
   ['wrong OCPI version', r => { r.emsp.protocol = '2.2.1' }],
+  ['absent eMSP suite', r => { delete r.emsp.passed }],
+  ['truncated eMSP suite', r => { r.emsp.passed-- }],
+  ['missing restored charging profile', r => { r.runs[1].profile_updates_w.pop() }],
+  ['hidden peer failure', r => { r.runs[1].call_errors.length = 0 }],
+  ['different peer error', r => { r.runs[1].call_errors[0].code = 'InternalError' }],
   ['missing peer revision', r => { delete r.runs[0].csms }],
   ['missing callback', r => { r.runs[1].callbacks-- }],
   ['wrong power', r => { r.runs[0].limited[0] = 60 }],

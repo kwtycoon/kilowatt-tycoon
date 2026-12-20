@@ -6,6 +6,20 @@ the full pipeline.
 
 ---
 
+## Tablet graphics
+
+Use `?quality=low#play` to try 3D with one drawing pixel per CSS pixel.
+The canvas still covers the screen. On a 2× tablet at 1180 × 820 this reduces
+the drawing buffer from 2360 × 1640 to 1180 × 820. The station uses one light
+list and skips FXAA. Remove the parameter to restore the default graphics.
+This setting changes only the current page and works with a connected game.
+
+To check a report of flashing squares, record the tablet, OS, browser and
+build from `version.txt`. Compare the same picker, stationary lot, camera pan
+and pricing panel at both settings. Check whether the squares cover the HUD
+and whether they stay in place while the lot moves. Use a short recording
+if a single screenshot misses the flash.
+
 ## 1. Touch Event Pipeline
 
 A single finger tap on the iPad screen passes through five layers before a
@@ -280,7 +294,7 @@ that shows the "Rotate Your Device" prompt.
 | `early-launch.spec.ts` | Start and Continue during engine startup, preserve existing companies and recover from damaged saves |
 | `loading-screen.spec.ts` | Try a failed model again and fall back from a damaged engine or map download |
 | `station-entry.spec.ts` | Place equipment during a new or resumed company while models are still downloading |
-| `web-quality.spec.ts` | Check quick and full artwork in Dirtworks |
+| `web-quality.spec.ts` | Check quick and full artwork in Dirtworks and touch on a resized 2× tablet with low graphics |
 | `mobile-viewport.spec.ts` | Both launch options, rotation prompt, WebGL 2 startup errors and the canvas size in CSS and physical pixels |
 | `gameplay-flow.spec.ts` | Launch 3D, build, switch cameras, inspect live protocol messages and reconcile Garage invoices separately from charging revenue. Run the classic UI through construction, day-end reporting, day two and a second location. |
 | `protocol-feed.spec.ts` | Exercise the nerd curtain with known messages, compare receipts with meter readings, inspect grid reports and verify exported files |

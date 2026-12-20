@@ -3,6 +3,11 @@
 # source tree, node_modules, or playtest recordings.
 set -eu
 stage=${TRUNK_STAGING_DIR:?Run this hook through Trunk}
+# Only a local debug preview may skip model simplification and compression.
+preview=false
+if [ "${TRUNK_PROFILE:-}" = debug ] && [ "${KWT_WEB_PREVIEW:-}" = 1 ]; then
+    preview=true
+fi
 cp LICENSE NOTICE.md "$stage/"
 find "$stage/assets" \( -name 'asset_preview.html' -o -name '*.tiled-session' -o -name '*.tiled-project' -o -name '*.svg' -o -name '*.hash' -o -name '.DS_Store' \) -delete
 
@@ -18,12 +23,14 @@ cp v2/art/Lato-Bold.ttf v2/art/OFL.txt v2/art/contact.png v2/art/sign.png \
 for folder in v2/art/*/; do
     mkdir -p "$stage/$folder"
     # Gait tracks, letter meshes and vehicle AO are embedded in the binary.
+    set --
     for file in "$folder"*; do
         case "$file" in
             *.glb|*.png|*.jpg|*.ktx2|*.wesl|*/LICENSE|*/README.md)
-                cp "$file" "$stage/$folder" ;;
+                set -- "$@" "$file" ;;
         esac
     done
+    if [ "$#" -gt 0 ]; then cp "$@" "$stage/$folder"; fi
 done
 cp v2/live/locations/*.jpg "$stage/v2/live/locations/"
 
@@ -33,7 +40,9 @@ boot=
 station=
 full=
 if command -v node >/dev/null && node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)'; then
-    if [ -d v2/node_modules/@gltf-transform/functions ]; then
+    if [ "$preview" = true ]; then
+        echo "Local preview uses original models without gzip." >&2
+    elif [ -d v2/node_modules/@gltf-transform/functions ]; then
         # Preserve the same logical paths for both qualities. Only copy
         # staged runtime assets, before any LOD or pack generation.
         full=full
@@ -51,7 +60,7 @@ fi
 # Keep plain files for browsers without streaming gzip and for failed fetches.
 engine=$(wc -c "$stage"/*.wasm | awk 'END { print $1 }')
 packed=
-if command -v gzip >/dev/null; then
+if [ "$preview" = false ] && command -v gzip >/dev/null; then
     for file in "$stage"/*.wasm "$stage"/v2/art/*/*.glb; do
         gzip -n -6 -c "$file" > "$file.gz"
     done

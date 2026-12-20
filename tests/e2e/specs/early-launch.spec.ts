@@ -91,6 +91,8 @@ test("early Start cannot overwrite a save that arrives during download", async (
     await page.evaluate(value => localStorage.setItem("kwtycoon.company.a", value), saved);
   });
   await waitForElement(page, "Button_Continue company");
+  await waitForElement(page, "Button_Explore sites");
+  expect((await bridge(page))!.elements["Button_Weekly challenge"]).toBeUndefined();
   expect(await page.evaluate(() => localStorage.getItem("kwtycoon.company.a"))).toBe(saved);
 });
 
@@ -106,7 +108,8 @@ test("engine readiness preserves an unfinished name and the full menu", async ({
   await page.getByRole("button", { name: "Full menu" }).click();
   await expect(page.locator("#game-launch")).toBeHidden();
   await waitForElement(page, "NextButton");
-  await waitForElement(page, "Button_Weekly challenge");
+  await waitForElement(page, "Button_Explore sites");
+  expect((await bridge(page))!.elements["Button_Weekly challenge"]).toBeUndefined();
 });
 
 test("early Start accepts one press during engine startup", async ({ page }) => {
