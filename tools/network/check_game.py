@@ -22,6 +22,7 @@ DESKTOP_GROUPS = {
     "hosts": ("solo", "embedded"),
     "explore": ("explore", "frostpeak"),
     "charging": ("charging",),
+    "placement": ("placement",),
 }
 MOBILE_GROUPS = tuple(f"mobile-{i}" for i in range(1, 8))
 

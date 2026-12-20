@@ -143,9 +143,12 @@ function compareRestores() {
     assert.equal(reply.status, status, reply.reason)
     assert.deepEqual(JSON.parse(resumed.operate(json)), reply)
   }
-  for (let i = 1; i <= 320; i++) {
+  // Exercise the same load changes, then allow up to one simulated minute
+  // for the final visits to settle. Compare every event during both phases.
+  const mixedSteps = 320
+  for (let i = 1; i <= mixedSteps + 60; i++) {
     // Vary delivery cadence independently of the 30 Hz simulation.
-    const ticks = i % 7 === 0 ? 17 : 30
+    const ticks = i <= mixedSteps && i % 7 === 0 ? 17 : 30
     frame = JSON.parse(live.advance(ticks))
     assert.deepEqual(JSON.parse(resumed.advance(ticks)), frame, 'company tick ' + frame.tick)
     const batch = JSON.parse(live.events_since(BigInt(cursor)))
@@ -172,13 +175,14 @@ function compareRestores() {
           // Restore between a grant and its first physical effect.
           if (restores < 10) restart()
         }
-        if (outlet.charging && i % 11 === 0) {
+        if (i <= mixedSteps && outlet.charging && i % 11 === 0) {
           const kw = i % 22 === 0 ? 0 : 23.5
           send({ kind: 'limit', charger: outlet.charger_id, kw, until: frame.tick + 31 }, 'applied')
         }
       }
     }
     if (i % 25 === 0) restart()
+    if (i >= mixedSteps && stopped.size === started.size) break
   }
   restart()
   assert.equal(frame.company.day, 2)

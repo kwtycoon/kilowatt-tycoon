@@ -41,7 +41,7 @@ class NativeNetwork(TestCase):
             tmx = maps / "02_quick_charge_express.tmx"
             tsx = tilesets / "kilowatt_tiles.tsx"
 
-            def start(request, error=None):
+            def start(request, error=None, *, context="site 1"):
                 result = subprocess.run(
                     [BINARY, "pump"], input=json.dumps(request) + "\n",
                     env={**os.environ, "KWT_MAPS": str(maps)}, text=True,
@@ -50,7 +50,7 @@ class NativeNetwork(TestCase):
                 if error:
                     self.assertEqual(result.returncode, 2, result.stderr)
                     self.assertIn(error, result.stderr)
-                    self.assertIn("site 1", result.stderr)
+                    self.assertIn(context, result.stderr)
                 else:
                     self.assertEqual(result.returncode, 0, result.stderr)
                     return json.loads(result.stdout)
@@ -71,14 +71,19 @@ class NativeNetwork(TestCase):
             tmx.write_bytes(original)
             self.assertEqual(start(restore)["restored"], reply["state"])
 
-            # A station saved before layout revisions cannot establish that
-            # its source files match, even if the current grid has the same size.
-            old = json.loads(zlib.decompress(base64.b64decode(restore["restore"])))
-            station = old["sites"][0]["station"]
-            del station["layout_revision"]
-            station["version"] = 1
-            encoded = base64.b64encode(zlib.compress(json.dumps(old).encode())).decode()
-            start({"restore": encoded}, "incompatible station checkpoint")
+            saved = json.loads(zlib.decompress(base64.b64decode(restore["restore"])))
+
+            def modified(station):
+                saved["sites"][0]["station"] = station
+                encoded = zlib.compress(json.dumps(saved).encode())
+                return {"restore": base64.b64encode(encoded).decode()}
+
+            # Only a complete payload reaches the station's version check.
+            station = saved["sites"][0]["station"]
+            start(modified({**station, "version": 1}), "incompatible station checkpoint version 1")
+            missing = station.copy()
+            del missing["layout_revision"]
+            start(modified(missing), "missing field `layout_revision`", context="invalid checkpoint:")
 
             # Even changes invisible to the old grid shape comparison matter.
             tsx.write_bytes(tiles + b"\n<!-- changed tileset -->")
