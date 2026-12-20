@@ -271,16 +271,17 @@ fn diner(house: &House, b: &mut Block) {
             q,
             trim,
         );
+        let bulb_base = 0.306;
         label(
             &mut b.windows,
             "KILOWATT",
-            at(0., 0., 0.318),
+            at(0., 0., bulb_base + 0.012),
             vec2(6.76, 1.01),
             q,
         );
         for k in -10..=10 {
             for t in [-1., 1.] {
-                let p = at(k as f32 * 0.338, t * 0.716, 0.306);
+                let p = at(k as f32 * 0.338, t * 0.716, bulb_base);
                 b.lights.rod(p, p + Vec3::Z * s * 0.069, 0.057, IVORY);
             }
         }

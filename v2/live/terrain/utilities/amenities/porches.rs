@@ -18,8 +18,9 @@ pub(super) fn build(h: &House, b: &mut Block, s: f32) {
     match h.kind {
         AmenityLoungeSnacks => {
             // The café deck continues out over the serving windows.
+            let deck_y = 3.19;
             b.fixtures
-                .block([x, 3.19, center], [w + 0.55, 0.26, 1.82], TEAL);
+                .block([x, deck_y, center], [w + 0.55, 0.26, 1.82], TEAL);
             b.paint
                 .block([x, 3.36, center], [w + 0.58, 0.093, 1.85], MINT);
             for side in [-1., 1.] {
@@ -31,7 +32,7 @@ pub(super) fn build(h: &House, b: &mut Block, s: f32) {
                 b.fixtures.block([u, 1.62, lip], [0.145, 3.06, 0.145], NAVY);
                 b.fixtures.rod(
                     vec3(u, 2.32, lip),
-                    vec3(u - side * 0.78, 3.14, lip),
+                    vec3(u - side * 0.78, deck_y - 0.05, lip),
                     0.058,
                     TEAL,
                 );
