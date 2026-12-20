@@ -50,7 +50,7 @@ if [ "$clean" = no ]; then
     node --input-type=module -e "import './v2/tools/frostpeak-cut.mjs'"
 fi
 if [ -z "${KW_GAME:-}" ]; then
-    cargo build --locked --features v2 --bin kilowatt_tycoon --config .cargo/v2-fast.toml
+    cargo build --locked --features v2 --bin kilowatt_tycoon
     KW_GAME="${CARGO_TARGET_DIR:-target}/debug/kilowatt_tycoon"
 fi
 test -x "$KW_GAME"

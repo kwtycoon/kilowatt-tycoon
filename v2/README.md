@@ -357,7 +357,7 @@ cargo v2-check --no-fail-fast
 
 For a focused test use a filter such as `cargo v2-check hero_incidents`. Run `cargo v2-check -- --ignored` for extended traffic, weekly and cable coverage.
 
-For visual iteration, run `cargo v2-dev` from the repository root. This launches the game muted with the same lightweight build settings. Use `v2/tools/verify-live.sh --quick smoke sites` to replay those scenarios. Use the standard commands below for performance checks and debug symbols.
+For visual iteration, run `cargo v2-dev` from the repository root. This launches the game muted. Use `v2/tools/verify-live.sh --logs-only smoke sites` to replay those scenarios with the same development build. For full workspace debug information, set `CARGO_PROFILE_DEV_DEBUG=2` before building. Use a release build for performance checks.
 
 ```sh
 cargo test --locked --features v2 --tests
@@ -377,8 +377,8 @@ Logs and stills normally go to `v2/captures/`. For a separate comparison run, se
 Use `--logs-only` before the stage names or `--all` for a smaller run on disk. The game still renders, reads back frames and runs the same assertions. It skips saving image files and leaves existing stills alone. To review a failure visually, rerun its stage without that option.
 
 ```sh
-KW_VERIFY_DIR="$PWD/target/compare-a" v2/tools/verify-live.sh --quick smoke garage-50 garage-350
-KW_VERIFY_DIR="$PWD/target/preflight" v2/tools/verify-live.sh --quick --logs-only --all
+KW_VERIFY_DIR="$PWD/target/compare-a" v2/tools/verify-live.sh smoke garage-50 garage-350
+KW_VERIFY_DIR="$PWD/target/preflight" v2/tools/verify-live.sh --logs-only --all
 ```
 
 | Stages | Coverage |
@@ -411,7 +411,7 @@ KW_VERIFY_DIR="$PWD/target/preflight" v2/tools/verify-live.sh --quick --logs-onl
 | hero | Walking orders, guarding, incident response, cable damage, solo repair, watching the technician and recall. Use `KW_HERO=ant` or `KW_HERO=mallard` to switch from Doc. |
 | people | Six groups of four at the station, with hand and shoe close-ups covering all 20 character models |
 | moods | Compare driver faces and charge meters at two zoom levels, a moving vehicle changing mood, and a fault pulse in daylight and after dark. Rebuild marker textures with `node v2/tools/reactions.mjs`. |
-| moods-road, moods-snow, moods-quarry, moods-water | Inspect the light under each of the 18 vehicle types in the depot, at Frostpeak, at Dirtworks and on the lake. Run `v2/tools/verify-live.sh --quick moods moods-road moods-snow moods-quarry moods-water`. |
+| moods-road, moods-snow, moods-quarry, moods-water | Inspect the light under each of the 18 vehicle types in the depot, at Frostpeak, at Dirtworks and on the lake. Run `v2/tools/verify-live.sh moods moods-road moods-snow moods-quarry moods-water`. |
 | lighting, cast, incidents | Weather, time of day, all eleven road vehicle classes, people, staged theft, hacking, transformer ignition, the fine and notification, fire suppression, the truck’s return, site blackout and power restoration |
 | frostpeak, frostpeak-film, frostpeak-takeoff | Four paid visits, both vehicle routes, connector contacts, the full rehearsal, Mallard’s getaway and return to normal play |
 | sites, open-days | Eight days with scheduled customers, vehicle, driver and row cameras, 24 neighborhood views and a separate eight-day run with procedural demand |

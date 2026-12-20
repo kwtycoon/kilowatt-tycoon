@@ -101,18 +101,18 @@ Downstream, `generate_hovermap` and `update_interactions` turn hits into
 
 ### Unified pointer (`GamePointer`)
 
-`src/helpers/pointer.rs` provides a single `Res<GamePointer>` updated in
-`PreUpdate`. It collapses mouse and touch into one struct with
+The [pointer plugin](../src/helpers/pointer.rs) updates `Res<GamePointer>`
+in `PreUpdate` for both the classic and 3D games. It combines mouse and touch in
 `screen_position`, `just_pressed`, `pressed`, `just_released`, and
 `is_touch`.
 
-Priority rules:
-
-1. **2+ fingers** -- clear all state so two-finger camera gestures never
-   accidentally place tiles or press buttons.
-2. **Mouse cursor + left button** -- desktop path.
-3. **Single finger** -- mobile/tablet path; position comes from
-   `Res<Touches>`.
+1. Two or more fingers suppress placement until the gesture ends.
+2. A single finger takes priority over a parked mouse. A quick tap uses
+   the finger's starting position for UI focus even if it has already lifted.
+3. For a left click, the game reads cursor movement and button events in
+   order. It uses the position at press time for both UI and world input,
+   then restores the latest cursor position. A click on the toolbar followed
+   by a move over a pad in the same frame must never buy equipment.
 
 Systems that need raw world interaction (build placement, radial menu
 dismiss) read `GamePointer` instead of querying mouse/touch separately.

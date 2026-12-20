@@ -117,9 +117,21 @@ for (const { mode, width, height, touch } of cases) {
       assert.equal(opened.game_time, 8 * 3600)
       assert.equal(opened.sessions_completed, 0)
       assert.equal(opened.energy_kwh, 0)
+      assert.equal(opened.active_kwh, 0)
       await button('StartDayButton')
-      await page.waitForFunction(() => window.__kwtycoon_bridge.energy_kwh > 0, null, { timeout: 60_000 })
-      assert.ok((await state()).game_time > opened.game_time)
+      // The desktop speed controls are already visible before opening.
+      // Wait for Start to take effect before sending another press.
+      await page.waitForFunction(start => {
+        const b = window.__kwtycoon_bridge
+        return b.station_open && b.game_time > start && b.elements.SpeedButton_Fast?.width > 0
+      }, opened.game_time, { timeout: 60_000 })
+      await button('SpeedButton_Fast')
+      // Give the first driver time to park, charge and check out under the
+      // same browser timeout as the other station checks.
+      await page.waitForFunction(() => {
+        const { energy_kwh, sessions_completed, speed } = window.__kwtycoon_bridge
+        return speed === 'Fast' && sessions_completed > 0 && energy_kwh > 0
+      })
       // Load just the visible badge. A normal day needs no film wardrobe.
       assert.deepEqual([...crests], mode === '1' ? [] : [touch ? 'fr-CA' : 'en'])
       assert.deepEqual(await page.evaluate(() => Object.keys(localStorage)), [])

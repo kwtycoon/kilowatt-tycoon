@@ -89,41 +89,4 @@ net loss.
 
 ## OCPI 2.3.0 Integration
 
-Fleet sessions produce protocol-accurate OCPI data that distinguishes them from walk-in
-(retail) sessions. OCPP 1.6J needs no fleet-specific changes -- fleet vehicles are local
-sessions using the standard `StartTransaction` / `StopTransaction` flow.
-
-### Fleet Token Identity
-
-Walk-in local drivers use `party_id = "KWT"` and `contract_id = "US-KWT-{evcc_id}"`.
-Fleet drivers use a distinct party ID so CDR exports can be filtered:
-
-| Field | Walk-in (local) | Fleet |
-|-------|-----------------|-------|
-| `party_id` | `KWT` | `FLT` |
-| `contract_id` | `US-KWT-{evcc_id}` | `US-FLT-{evcc_id}` |
-| `auth_method` | `Whitelist` | `Whitelist` |
-
-Roaming drivers remain unchanged (`party_id = "EVC"`, `contract_id = "US-EVC-{evcc_id}"`).
-
-### Fleet Tariff
-
-Site-based tariffs (e.g. `KWT-FLAT-1`, `KWT-TOU-2`) reflect the player's retail pricing.
-Fleet contracts negotiate a fixed per-kWh rate, so a separate tariff is emitted:
-
-| Tariff ID | Description |
-|-----------|-------------|
-| `KWT-FLEET-metro_transit` | Metro Transit Authority @ $0.25/kWh |
-| `KWT-FLEET-grabfood_saigon` | GrabFood Saigon @ $0.10/kWh |
-
-Fleet sessions and CDRs reference the fleet tariff instead of the site tariff. This ensures
-the OCPI data accurately reflects the contracted price, not the retail rate.
-
-### What Changes Where
-
-| OCPI Message | Walk-in | Fleet |
-|--------------|---------|-------|
-| Session PUT | `cdr_token.party_id = "KWT"`, site tariff | `cdr_token.party_id = "FLT"`, fleet tariff |
-| Session PATCH | Site pricing, site tariff | Contracted pricing, fleet tariff |
-| CDR POST | `cdr_token.party_id = "KWT"`, site tariff | `cdr_token.party_id = "FLT"`, fleet tariff |
-| Tariff PUT | Site tariffs only | Site tariffs + fleet tariffs |
+A fleet visit is an ordinary session. The contract shows in its price: the charging period and the charge detail record reference a tariff named `KWT-FLEET-<site>-<price>` with the agreed price per kWh, and a retail visit references the site's current tariff. OCPP has no prices, so nothing differs there.

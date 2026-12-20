@@ -248,7 +248,7 @@ player (who has full visibility into charger health, grid allocation, etc.).
 #### Rule 1: OCPI-Only Information (pre-plug-in)
 
 Before plugging in, a driver can only use data visible on a public charging
-app backed by the OCPI 2.3 feed (`src/ocpi/types.rs`):
+app backed by the OCPI 2.3 feed (`src/protocols/ocpi.rs`):
 
 | Available (OCPI)                | NOT available (internal)         |
 |---------------------------------|----------------------------------|

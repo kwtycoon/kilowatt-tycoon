@@ -113,6 +113,15 @@ pub(super) fn refresh(
 }
 
 impl Outlet {
+    /// What everyone but `source` allows, including the operator's pause.
+    pub fn limits_except(&self, source: &str) -> impl Iterator<Item = PowerConstraint> + Clone {
+        let pause = self.paused_session.map(|_| PowerConstraint {
+            kw: 0.,
+            until: None,
+        });
+        let others = self.constraints.iter().filter(move |(s, _)| *s != source);
+        pause.into_iter().chain(others.map(|(_, &limit)| limit))
+    }
     pub(super) fn effective_limit(&self) -> (Option<f32>, Option<u64>) {
         if self.paused_session.is_some() {
             return (Some(0.), None);

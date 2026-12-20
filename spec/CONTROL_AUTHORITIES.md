@@ -1,28 +1,28 @@
 # Control authorities for virtual chargers
 
-**Design and local pilot · v2 design baseline `a265a27` · [run the pilot](../tools/network/README.md)**
+**Design · v2 design baseline `a265a27` · [run a live network](../tools/network/README.md#run-a-live-network-on-your-own-servers)**
 
 The game is the first consumer of [`kwt-engine`](SIMULATION_ENGINE.md#crate-boundaries). The same Bevy simulation decides where vehicles are, which bays they occupy and whether contact is ready. Keep decisions local for the [one-site proof](NETWORK_SIMULATOR.md#one-site-proof) and [ten-site benchmark](NETWORK_SIMULATOR.md#ten-site-benchmark). At E7 test limits and admission in memory before connecting a CSMS.
 
-## Current pilot
+## Current hosts
 
-The [operator service](../tools/network/server.py) checks the role and effective control preset before accepting a command. The [adapter](../tools/network/stations.py) correlates physical attempts, backend IDs and retries. [Site validation](../crates/kwt-server/src/control.rs) runs again at a completed tick boundary. Live sockets are opt-in. The [protocol guide](../tools/network/README.md#authority) lists the exact supported subsets.
+Players send game commands through a [player session](../crates/kwt-company/src/player.rs), and protocol peers submit operations through their adapters. The host authorizes both. [Site validation](../crates/kwt-server/src/control.rs) runs again at a completed tick boundary. The [support tables](PROTOCOL_SUPPORT.md) list what each protocol can do.
 
 | Scope | Current writer | Behavior |
 | --- | --- | --- |
 | Contact, faults and delivery | Site world | No start or power before successful fitting and admission. |
-| Station output | Operator in local mode, CSMS in connected modes | One station-wide ceiling in kW, with a separate expiry. |
-| Utility import | [OpenADR VEN](../tools/network/openadr.py) | Targeted real kW at the site meter, constrained independently of station ceilings and service kVA. |
-| Inventory and tariffs | Local operator | The [OCPI adapter](../tools/network/inventory.py) publishes a read-only CPO view and stages partner pulls separately. |
-| Order and dispatch | Dispatcher, operator or admin | [Service events](../tools/network/work.py) have a durable cursor. The network assigns one worker. The site controls repair and release. |
+| Station output | Player or host, and the CSMS if there is one. The lowest limit counts. | One station-wide ceiling in kW, with a separate expiry. |
+| Utility import | The utility, through the [OpenADR VEN](../crates/kwt-openadr/src/ven.rs) | Targeted real kW at the site meter, constrained independently of station ceilings and service kVA. |
+| Inventory and tariffs | Player or host | The [OCPI adapter](../crates/kwt-ocpi/src/projection.rs) publishes them to partners. |
+| Order and dispatch | Player or host | The network assigns one worker. The site controls repair and release. |
 
-The simulated driver token is visible to observers and retained in exports. It identifies a vehicle or a remote start. It grants no console permissions. The station associates a remote token with the current physical attempt only. [Examples](../tools/network/README.md#follow-a-driver) show how to correlate the two wire formats.
+The simulated driver token is visible to observers and retained in exports. It identifies a vehicle or a remote start. It grants no console permissions. The station associates a remote token with the current physical attempt only.
 
 ## What v2 does today
 
 - [`driver_arrival_system`, `queue_assignment_system` and `frustrated_driver_system`](../src/systems/driver.rs) share `Connections::start`. Without an outlet controller they keep the offline decision and original schedule positions.
 - [`action_system`](../src/systems/actions.rs) applies cooldowns, success rolls and fault effects. Keep the [player's request and result](../src/events/mod.rs) separate from a protocol acknowledgement.
-- [OCPP generation](../src/ocpp/message_gen.rs) simulates both peers and generates transaction IDs. `OCPP_ENDPOINT` streams records. The [native reader](../src/ocpp/connection.rs) discards inbound traffic. [OCPI generation](../src/ocpi/message_gen.rs) also includes synthetic exchanges. Keep these feeds for gameplay and exports.
+- In the solo game, [`kwt-ocpp` stations](../src/protocols/ocpp.rs) talk to a local CSMS that assigns the transaction IDs, and the [`kwt-ocpi` operator](../src/protocols/ocpi.rs) publishes to a local eMSP. `OCPP_ENDPOINT` streams a copy, and the [mirror](../src/protocols/mirror.rs) discards inbound traffic. Keep these feeds for gameplay and exports.
 
 ## Responsibilities by crate
 
@@ -54,7 +54,7 @@ For example, a charging station management system (CSMS) can authorize starts wh
 
 ## Operating presets
 
-The [browser handoff](BROWSER_VIEWER.md#ownership) can read a snapshot from any preset that publishes the pilot's OCPI objects. A CSMS can supply the same fields from its own API. The browser plays an independent copy. Its actions have no authority over the source network.
+The [browser handoff](BROWSER_VIEWER.md#ownership) can read a snapshot from any preset that publishes its OCPI objects. A CSMS can supply the same fields from its own API. The browser plays an independent copy. Its actions have no authority over the source network.
 
 | Preset | Admission and transaction identity | Other decisions |
 | --- | --- | --- |
@@ -99,18 +99,18 @@ Recheck installation, lead, physical contact, outstanding attempt and authority 
 
 ## Power limits
 
-Today [`power_dispatch_system`](../src/systems/power_dispatch.rs) derives `Charger::profile_kw` from the cabinet's electrical path. [`ocpp_charging_profile_system`](../src/ocpp/message_gen.rs) represents that ceiling as a synthetic `SetChargingProfile` exchange. Preserve that field and transcript for the game. Store a received profile separately.
+Today [`power_dispatch_system`](../src/systems/power_dispatch.rs) derives `Charger::profile_kw` from the cabinet's electrical path. The solo game's [local CSMS](../src/protocols/ocpp.rs) sends that ceiling to the station as a `SetChargingProfile`. Preserve that field and transcript for the game. Store a received profile separately.
 
 1. Start E7 with an optional ceiling in kW supplied in memory. Absence leaves local allocation unchanged. Zero is a real limit on an admitted transaction. Clearing or expiring one limit recomputes any remaining ceiling.
 2. Clamp the customer offer after density and weather adjustments and before battery acceptance, the fractional final step and allocation of shared capacity. Keep conversion losses, hardware ratings, grid limits, storage and the separate Garage test load intact.
 3. [Charging](../src/systems/driver.rs) meters actual delivery. [Utility billing](../src/systems/utility_billing.rs) consumes the interval. A profile cannot write a meter or overwrite the vehicle's request.
-4. After those tests pass, translate the first station-wide profile from watts in the native adapter. Validate scope, validity and units there. A [two-lead cabinet](../src/ocpp/ports_registry.rs) has one shared outlet. Reject ambiguous targeting. A limit for its idle lead cannot throttle the active lead.
+4. After those tests pass, translate the first station-wide profile from watts in the native adapter. Validate scope, validity and units there. A [two-lead cabinet](../src/protocols/ocpp.rs) has one shared outlet. Reject ambiguous targeting. A limit for its idle lead cannot throttle the active lead.
 
 First compare the no-limit case against the [v2 traces](../tests/gameplay/energy_trace_test.rs). Then test zero, clearing, expiry, taper, density above 100%, isolation, shared capacity and repeated charger names at different sites. The [final-interval calculation](SIMULATION_ENGINE.md#first-extraction) still limits energy after the cap and battery acceptance.
 
 ## Live session lifecycle
 
-The native pilot connects through [OCPP 2.0.1](../tools/network/ocpp201.py) by default, with [OCPP 1.6J](../tools/network/stations.py) available explicitly. The 1.6J exchange below has one counterpart in 2.0.1, an ordered sequence of TransactionEvent messages (Started, Updated and Ended) with a persistent station-generated ID. The CSMS issues the ID in 1.6J. Keep each visit, outlet transaction and settlement distinct.
+A network connects through [OCPP](../crates/kwt-ocpp/src/station.rs) 2.0.1 or 1.6J. The 1.6J exchange below has one counterpart in 2.0.1, an ordered sequence of TransactionEvent messages (Started, Updated and Ended) with a persistent station-generated ID. The CSMS issues the ID in 1.6J. Keep each visit, outlet transaction and settlement distinct.
 
 1. **Register.** Open one connection per station. Wait for accepted boot and track its heartbeat interval.
 2. **Start.** Apply [admission](#charging-admission), capture the opening register and send `StartTransaction`. Bind the accepted backend ID to this outlet transaction. Denial, timeout or unplug cannot energize the vehicle.
@@ -118,7 +118,7 @@ The native pilot connects through [OCPP 2.0.1](../tools/network/ocpp201.py) by d
 4. **Stop.** On remote stop, fault, outlet change or departure, end delivery as appropriate at the next eligible boundary. Close a terminating transaction once, retaining its reason and final Wh. Send `StopTransaction` for the bound ID. A retry cannot close the next transaction.
 5. **Settle and release.** Apply [`settle_meter`](../src/systems/driver.rs) at the customer's billable endpoint. Closing an outlet for transfer leaves the visit open. Preserve unpaid delivery on abandonment. Track transaction closure and physical departure separately. A scheduled withdrawal blocks new admissions and lets the current visit finish. A reset cannot clear an unresolved physical fault.
 
-A [synthetic reporter](../src/protocol_session.rs) can recover short visits from receipts. A live adapter must preserve each outlet's own measurements even if the final receipt covers multiple outlets.
+The [solo collector](../src/protocols.rs) can recover short visits from receipts. A live adapter must preserve each outlet's own measurements even if the final receipt covers multiple outlets.
 
 ### Failure policy
 

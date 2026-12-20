@@ -2,7 +2,7 @@
 
 These are fixes for `kwt-engine`, from a source review of the engine and the systems around it on 2026-12-20. Background is in [V2_ARCH_ENGINE.md](V2_ARCH_ENGINE.md).
 
-**Engine fixes 1 to 7 and OCPP fixes A to D are applied and tested.** The engine tests are in [refit.rs](../crates/kwt-engine/tests/refit.rs), [technician.rs](../crates/kwt-engine/tests/technician.rs) and beside the code they cover. The tests for fixes 1 to 4 were seen to fail before the fixes. The OCPP tests are in [smart_charging.rs](../crates/kwt-ocpp/tests/smart_charging.rs). The solo game's own test suite has not been run with these changes. The [choices](#choices-for-you) are not applied.
+**Engine fixes 1 to 7 and OCPP fixes A to D are applied and tested.** The engine tests are in [refit.rs](../crates/kwt-engine/tests/simulation/refit.rs), [technician.rs](../crates/kwt-engine/tests/simulation/technician.rs) and beside the code they cover. The tests for fixes 1 to 4 were seen to fail before the fixes. The OCPP tests are in [smart_charging.rs](../crates/kwt-ocpp/tests/smart_charging.rs). The solo game's own test suite has not been run with these changes. The [choices](#choices-for-you) are not applied.
 
 ## Decisions already made
 

@@ -61,7 +61,8 @@ impl Cpo {
         let mut ready = None;
         for (uid, port) in &self.ports {
             let charger = port.equipment.id;
-            if !self.supervised.contains(&charger.location.0)
+            if !port.reachable()
+                || !self.supervised.contains(&charger.location.0)
                 || !self.locations[&charger.location.0]
                     .id
                     .eq_ignore_ascii_case(location)

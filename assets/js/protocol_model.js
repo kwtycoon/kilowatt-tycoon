@@ -5,7 +5,7 @@ export const protocols = {
     view: "Chargers", headings: ["Charger", "Status", "Updated", "Last reading"],
     hint: "Build a charger to see it start up. Open the station for transactions and meter readings.",
     columns: ["timestamp", "id", "action", "msg"] },
-  openadr: { title: "OpenADR", version: "3.0", scope: "All sites", label: "Site",
+  openadr: { title: "OpenADR", version: "3.1", scope: "All sites", label: "Site",
     view: "Signals", headings: ["UTC", "Signal", "Source", "Latest value"],
     hint: "Grid rates arrive when a station opens. Add solar or storage to see generation and battery reports.",
     columns: ["timestamp", "ven_id", "message_type", "action", "msg"] },
@@ -114,6 +114,7 @@ function decodeOcpp(entry, frame) {
       if (payload.meterStop != null) row.register = payload.meterStop / 1000;
       row.note = join(row.note, payload.reason);
       break;
+    case "DataTransfer": row.note = payload.data ?? row.note; break;
     case "SetChargingProfile": {
       const profile = payload.csChargingProfiles ?? payload.cs_charging_profiles ?? payload.chargingProfile;
       const schedules = profile?.chargingSchedule ?? profile?.charging_schedule;
@@ -180,7 +181,7 @@ function decodeAdr(entry, obj) {
   const action = entry.action || obj.eventName || entry.message_type || "Message";
   const source = entry.ven_id || obj.clientName || "vtn";
   const group = entry.message_type || pretty(obj.objectType) || "Other";
-  const site = siteOf(source) || siteOf(obj.targets?.[0]?.values?.[0]);
+  const site = siteOf(source) || siteOf(obj.targets?.[0]?.values?.[0] ?? obj.targets?.[0]);
   let note = join(...readings.slice(0, 2).map(r => r.text)) || obj.programLongName ||
     obj.programName || obj.resourceName || obj.venName || obj.eventName;
   if (action === "Grid Telemetry") {
@@ -202,7 +203,9 @@ function decodeOcpi(entry, obj, sessions) {
   const session = entry.session_id ?? obj.session_id ?? (entry.object_type === "Session" ? obj.id : null);
   const start = sessions.get(session);
   const party = entry.party_id || obj.party_id;
-  const charger = obj.evse_uid ?? obj.cdr_location?.evse_uid ?? obj.evses?.[0]?.uid ?? start?.charger;
+  // The game adds the name its charger has in the OCPP log.
+  const charger = entry.charger ?? obj.evse_uid ?? obj.cdr_location?.evse_uid ??
+    (entry.action === "Location PUT" ? null : obj.evses?.[0]?.uid) ?? start?.charger;
   const site = siteOf(obj.site_id ?? obj.location_id ?? obj.cdr_location?.id ?? obj.id) ?? start?.site;
   const tariff = entry.object_type === "Tariff" ? obj.id : obj.charging_periods?.[0]?.tariff_id;
   const dimensions = list(obj.charging_periods?.[0]?.dimensions);
@@ -220,7 +223,8 @@ function decodeOcpi(entry, obj, sessions) {
     case "Tariff PUT (Fleet)": note = obj.tariff_alt_text?.[0]?.text || obj.id; break;
     case "EVSE Status": note = status; break;
     case "Session started": note = join(session, obj.cdr_token?.uid); break;
-    case "Session PUT": note = join(session, obj.cdr_token?.party_id, obj.auth_method); break;
+    case "Session PUT": note = energy ? join(measure(energy, "kWh", 2), status) :
+      join(session, obj.cdr_token?.party_id, obj.auth_method); break;
     case "Session update":
     case "CDR":
     case "Session PATCH":
@@ -721,7 +725,7 @@ const explanations = {
   "BESS Dispatch": "The grid operator requests a battery power level and state of charge.",
   "Dispatch Setpoint": "The grid operator requests a battery output and charge level.",
   "GHG Signal": "Carbon intensity describes the emissions associated with each kWh of grid energy.",
-  "Session PUT": "The operator opens a session with the driver’s authorization and the physical connector.",
+  "Session PUT": "The operator opens a session with the driver’s authorization and the physical connector. Later ones replace its energy so far.",
   "Session PATCH": "This update replaces the session’s running energy and cost totals.",
   "CDR POST": "The final charge detail record (CDR) brings together the location, tariff, duration and cost.",
   "Location PUT": "The operator publishes a location, its charging equipment and the available connectors.",

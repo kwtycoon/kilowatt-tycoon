@@ -233,6 +233,53 @@ impl OcpiCpo {
     }
 }
 
+use kwt_openadr::Ven;
+adapter!(OpenAdrVen, Ven);
+
+#[wasm_bindgen]
+impl OpenAdrVen {
+    /// One VEN per network. Pass its program, name and resources as JSON.
+    #[wasm_bindgen(constructor)]
+    pub fn new(company: &GameCompany, config: &str, epoch: Option<String>) -> Result<Self, String> {
+        Ven::new(
+            company.0.network(),
+            decode(config)?,
+            origin(company, epoch)?,
+        )
+        .map(Self)
+    }
+    pub fn identity(&self) -> Result<String, String> {
+        encode(&serde_json::json!({
+            "network_id": self.0.network_id(),
+            "program_id": self.0.config().program_id,
+            "ven_id": self.0.ven_id(),
+            "protocol": kwt_openadr::VERSION,
+        }))
+    }
+    /// JSON list of name and value pairs for one page of GET /events.
+    pub fn events_query(&self, skip: usize) -> Result<String, String> {
+        encode(&self.0.events_query(skip))
+    }
+    /// Pass the events of all pages at once. A missing event is cancelled.
+    pub fn receive_events(&mut self, events: &str) -> Result<(), String> {
+        self.0
+            .receive_events(&decode::<Vec<serde_json::Value>>(events)?)
+    }
+    /// JSON list of bodies to POST to the VTN.
+    pub fn take_outbound(&mut self) -> Result<String, String> {
+        encode(&self.0.take_outbound())
+    }
+    pub fn receive_response(&mut self, id: u64, object: &str) -> Result<(), String> {
+        self.0.receive_response(id, &decode(object)?)
+    }
+    pub fn retry(&mut self, id: u64) -> Result<(), String> {
+        self.0.retry(id)
+    }
+    pub fn missed_reports(&self) -> u64 {
+        self.0.missed_reports()
+    }
+}
+
 /// Metadata from this specific linked guest, including every embedded plan.
 #[wasm_bindgen]
 pub fn release_manifest() -> Result<String, String> {
@@ -241,14 +288,16 @@ pub fn release_manifest() -> Result<String, String> {
     let mut info = Company::compatibility()?;
     info["format"] = json!(1);
     info["company"] = json!(env!("CARGO_PKG_VERSION"));
-    info["protocols"] = json!({"ocpp": Version::ALL, "ocpi": kwt_ocpi::VERSION});
+    info["protocols"] =
+        json!({"ocpp": Version::ALL, "ocpi": kwt_ocpi::VERSION, "openadr": kwt_openadr::VERSION});
     info["checkpoints"] = json!({
         "company": Company::CHECKPOINT_VERSION,
         "players": kwt_company::player::PlayerSessions::CHECKPOINT_VERSION,
         "network": kwt_server::Network::CHECKPOINT_VERSION,
         "station": StationCheckpoint::VERSION,
         "ocpp": Station::CHECKPOINT_VERSION,
-        "ocpi": kwt_ocpi::CHECKPOINT_VERSION
+        "ocpi": kwt_ocpi::CHECKPOINT_VERSION,
+        "openadr": kwt_openadr::CHECKPOINT_VERSION
     });
     encode(&info)
 }

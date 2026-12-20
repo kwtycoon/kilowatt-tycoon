@@ -34,11 +34,30 @@ The [company library](../crates/kwt-company/src/lib.rs) owns campaign data, quot
 
 ## Small verification loops
 
-Run commands from the repository root. The [quick commands](../.cargo/config.toml) reuse the normal dependency cache. Their [build settings](../.cargo/v2-fast.toml) skip optimization and debug symbols for the game package. For profiling or debugging, use the regular `cargo v2 --mute` or omit `--quick` from the script. Release builds are unchanged.
+Pick the test target before filtering by name. An unqualified `cargo test <name>` can compile every integration executable first. Check the count in the result, especially for feature-gated tests. If you already know which test you need, run it directly. [Cargo check](https://doc.rust-lang.org/cargo/commands/cargo-check.html) skips the final executable and can have its own cold start.
+
+| What changed | Fast feedback from the repository root | When to go wider |
+| --- | --- | --- |
+| Engine rules | `cargo test --locked -p kwt-engine --lib charging::` | For a running station use `cargo test --locked -p kwt-engine --features northstar --test simulation -- driver_plans::`. |
+| Network or campaign | `cargo test --locked -p kwt-server --lib operations::` or `cargo test --locked -p kwt-company --lib demand::` | Exercise the network with `cargo test --locked -p kwt-server --test network -- traffic::`. Include affected callers if a shared type, operation or save changed. |
+| Several simulation layers | `cargo sim-check` for compiler errors or `cargo sim-test weather::` for behavior | `cargo sim-test --tests` includes integration tests. These commands keep one engine, server and company dependency graph without graphics. |
+| Protocol adapters | `cargo test --locked -p kwt-ocpp --test roundtrip`, `cargo test --locked -p kwt-openadr --test ven` or `cargo test --locked -p kwt-ocpi --test integration` | Check [host contracts](../tools/network/README.md#changing-the-embedding-contract) for public API changes. |
+| Game systems or classic UI in `src/` | `cargo test --locked --lib camera_controller` | `cargo test --locked --test gameplay -- marina_test::` selects a module in the shared gameplay executable. Drop the filter to run all groups. |
+| Desktop entry point or `v2/live/` | `cargo check --locked --bin kilowatt_tycoon` or `cargo test --locked --bin kilowatt_tycoon parts_instructions` | `cargo v2-check` runs both client unit-test targets. Check the changed interaction in play. |
+| Control declarations or evidence links | `cargo test --locked --test control_inventory` | This [test-only package](../tests/inventory/Cargo.toml) reads the source and catalog. Run the linked behavior checks separately. |
+| Local browser behavior | `make web-dev` | `trunk serve --locked` exercises both art qualities and gzip. Use the paired release for installed-host checks. |
+
+Keep using the same package selection during an edit session. Switching packages can [change dependency features](https://doc.rust-lang.org/cargo/reference/features.html#feature-unification). In the simulation tests a private company change rebuilds the company, a server change can rebuild the server and company, and an engine change can rebuild all three. Moving to the game adds the Bevy renderer. Put related cases in the existing [integration test targets](https://doc.rust-lang.org/cargo/reference/cargo-targets.html#integration-tests) to share a link step. Each module name works as a filter.
+
+Keep the existing Cargo target directory. Separate captures with `KW_VERIFY_DIR` and saves with `KW_SAVE_DIR`. For multiple package outputs in the same checkout, use the same absolute [`CARGO_BUILD_BUILD_DIR`](https://doc.rust-lang.org/cargo/reference/build-cache.html) across builds while changing `CARGO_TARGET_DIR`. This shares intermediate files. Each output still owns its staged web assets and archives. Check `cargo build --locked --timings` or add `--timings` to the slow test command to see what Cargo rebuilt.
+
+The [Cargo shortcuts](../.cargo/config.toml), native playtests and plain Cargo commands use the same [development settings](../Cargo.toml). Local builds keep file and line information in workspace backtraces. Use `CARGO_PROFILE_DEV_DEBUG=2 cargo build --locked` for full workspace debug info. That choice incurs a rebuild. Profile frame rates in a release build.
+
+The normal desktop build and the full workspace tests share the renderer. `cargo run-native` opts into [Bevy dynamic linking](https://bevy.org/learn/quick-start/getting-started/setup/#enable-fast-compiles-optional) separately. Switching to it mid-session can compile a second copy of much of Bevy. For faster feedback on game logic, select the owning test target above before switching linkers.
 
 Use `cargo v2-dev` for muted play with your normal native company. For a disposable playthrough use `KW_NO_SAVE=1 cargo v2-dev`. To test persistence without touching that company, set `KW_SAVE_DIR` to a separate folder for both launches. The [return check](../v2/tools/verify-live.sh) creates and cleans up its own test folder. Browser saves belong to the origin, so use the same hostname and port when testing a reload.
 
-Use `v2/tools/verify-live.sh --list` to find a rendered check. For routine verification, `v2/tools/verify-live.sh --quick --logs-only smoke upgrades` renders and reads back frames while skipping image encoding and storage. Omit `--logs-only` to inspect screenshots. Set `KW_VERIFY_DIR` to a fresh folder per run for isolated output.
+Use `v2/tools/verify-live.sh --list` to find a rendered check. For routine verification, `v2/tools/verify-live.sh --logs-only smoke upgrades` renders and reads back frames while skipping image encoding and storage. Omit `--logs-only` to inspect screenshots. Set `KW_VERIFY_DIR` to a fresh folder per run for isolated output.
 
 Register each new scenario once in the runner's standard or variant list. Attach [save_still](../v2/live/verify.rs) to the screenshot request. Keep checks and completion callbacks on `ScreenshotCaptured` so they run in both modes. A file write failure fails an image-producing run.
 
@@ -318,7 +337,7 @@ To reproduce a failed run, copy the involved vehicles into a [closing queue test
 
 Keep [turn clearance](../crates/kwt-engine/src/traffic/sweep.rs) separate from [deadlock recovery](../crates/kwt-engine/src/traffic/junction.rs). A stopped rider can reserve another driver's only retreat. The junction follows those reservations and chooses one safe move. Cancelled road arrivals can return to the centre they still own. A through driver at the entrance can back up and wait on the same route. Boats keep their separate fairway rules.
 
-Grid positions alone miss the rear swing of a reversing model. Run `cargo v2-check reversing_rider_clears` for a [headless collision check](../v2/live/parking_test/clearance.rs) using the actual turning curve and body dimensions. Follow with `v2/tools/verify-live.sh --quick fleet fleet-fast` to check the rendered vehicles at both speeds.
+Grid positions alone miss the rear swing of a reversing model. Run `cargo v2-check reversing_rider_clears` for a [headless collision check](../v2/live/parking_test/clearance.rs) using the actual turning curve and body dimensions. Follow with `v2/tools/verify-live.sh fleet fleet-fast` to check the rendered vehicles at both speeds.
 
 ## Multi-site architecture
 
@@ -388,10 +407,9 @@ For connected play, the [private host package](PROTOCOL_INTEGRATION.md) compiles
 
 ### Solo protocol feeds
 
-[OCPP](../src/ocpp/), [OCPI](../src/ocpi/) and [OpenADR](../src/openadr/) are feature gated. The [browser feed tests](../tests/e2e/specs/protocol-feed.spec.ts) check identity across properties and transactions. The OCPP module includes the following features.
+[OCPP](../src/protocols/ocpp.rs), [OCPI](../src/protocols/ocpi.rs) and [OpenADR](../src/openadr.rs) are feature gated. The solo chargers run the [kwt-ocpp](../crates/kwt-ocpp/src/station.rs) and [kwt-ocpi](../crates/kwt-ocpi/src/projection.rs) adapters of the connected game. [kwt-openadr](../crates/kwt-openadr/src/publish.rs) writes the OpenADR messages. The [browser feed tests](../tests/e2e/specs/protocol-feed.spec.ts) check identity across properties and transactions. The OCPP module includes the following features.
 
-- `OcppPlugin`: OCPP 1.6J protocol support
-- Generates OCPP messages from game events
+- `ProtocolsPlugin`: one OCPP 1.6J station per charger, answered by a local CSMS
 - WebSocket streaming to Central System
 - Optional disk writer for native builds
 

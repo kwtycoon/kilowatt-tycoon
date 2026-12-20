@@ -1,4 +1,4 @@
-import type { GameCompany, OcpiCpo, OcppStation } from './api.mjs'
+import type { GameCompany, OcpiCpo, OcppStation, OpenAdrVen } from './api.mjs'
 import type {
   BusinessReport, ChargerId, CommandOutcome, GameCommand, InstalledCharger, NetworkClock,
   NetworkId, OcpiCommand, OcpiConfig, OcpiRequest, OcpiResponse, OcppAction, OcppHostAction,
@@ -48,6 +48,15 @@ export function receiveOcpp(station: OcppStation, frame: OcppFrame): void
 export function takeOcpp(station: OcppStation): OcppFrame[]
 
 export function createCpo(company: GameCompany, config?: OcpiConfig): OcpiCpo
+
+export interface OpenAdrConfig {
+  program_id: string
+  ven_name: string
+  /** The OpenADR resource name of each site that takes part. */
+  resources: Record<number, string>
+  report_seconds?: number
+}
+export function createVen(company: GameCompany, config: OpenAdrConfig): OpenAdrVen
 type Callback = { response_url: string }
 export type OcpiCommandBody = {
   [OcpiCommand.StartSession]: OcpiStartSession

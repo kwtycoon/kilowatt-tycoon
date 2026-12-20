@@ -4,9 +4,12 @@ use crate::components::{Charger, Transformer};
 use crate::{
     components::{ConnectorStandard, PatienceLevel, VehicleType},
     events::TransformerWarningEvent,
-    ocpi::{message_gen::*, queue::OcpiMessageQueue},
-    ocpp::{message_gen::*, ports_registry::PortsRegistry, queue::OcppMessageQueue},
-    openadr::{message_gen::*, queue::OpenAdrMessageQueue},
+    openadr::{OpenAdrMessageQueue, openadr_system},
+    protocols::{
+        Outlets, collect_outlets,
+        ocpi::{Ocpi, ocpi_system},
+        ocpp::{Ocpp, ocpp_system},
+    },
     resources::*,
     states::{AppState, day_end::report::prepare_day_end_report},
     systems::{
@@ -74,9 +77,10 @@ fn station() -> App {
         .pause();
     app.insert_resource(ScriptRandom(rand::SeedableRng::seed_from_u64(42)))
         .init_resource::<TransformerSyncRevision>()
-        .init_resource::<PortsRegistry>()
-        .init_resource::<OcppMessageQueue>()
-        .init_resource::<OcpiMessageQueue>()
+        .add_message::<crate::events::RemoteActionResultEvent>()
+        .init_resource::<Outlets>()
+        .init_resource::<Ocpp>()
+        .init_resource::<Ocpi>()
         .init_resource::<OpenAdrMessageQueue>()
         .init_resource::<CarbonCreditMarket>()
         .init_resource::<AchievementState>()
@@ -86,40 +90,10 @@ fn station() -> App {
             Update,
             (
                 power_system.in_set(GameSystemSet::PowerUpdate),
-                (
-                    ocpp_boot_system,
-                    ocpp_heartbeat_system,
-                    ocpp_start_transaction_system,
-                    ocpp_stop_transaction_system,
-                    ocpp_status_system,
-                    ocpp_meter_values_system,
-                    ocpp_charging_profile_system,
-                )
+                (collect_outlets, ocpp_system, ocpi_system)
                     .chain()
                     .after(day_ending_system),
-                (
-                    ocpi_location_system,
-                    ocpi_session_start_system,
-                    ocpi_session_update_system,
-                    ocpi_cdr_system,
-                    ocpi_tariff_system,
-                )
-                    .chain()
-                    .after(day_ending_system),
-                (
-                    openadr_program_system,
-                    openadr_register_system,
-                    openadr_solar_telemetry_system,
-                    openadr_bess_telemetry_system,
-                    openadr_grid_telemetry_system,
-                    openadr_event_system,
-                    openadr_event_response_system,
-                    openadr_export_event_system,
-                    openadr_customer_price_system,
-                    openadr_bess_grid_export_system,
-                )
-                    .chain()
-                    .after(utility_billing_system),
+                openadr_system.after(utility_billing_system),
             ),
         );
     app
@@ -150,7 +124,7 @@ fn run(mut observe: impl FnMut(usize, &mut World)) -> (App, f32) {
     }
     let w = app.world_mut();
     let mut close = Schedule::default();
-    close.add_systems((ocpp_day_end_system, prepare_day_end_report).chain());
+    close.add_systems(prepare_day_end_report);
     close.run(w);
     (app, opening)
 }
@@ -165,14 +139,15 @@ pub fn dirtworks_report() -> serde_json::Value {
         if !w.resource::<GameClock>().energy_closed() {
             intervals += 1;
         }
-        for line in w.resource_mut::<OcppMessageQueue>().event_log.drain(..) {
+        for line in w.resource_mut::<Ocpp>().log.take() {
             transactions += usize::from(line.action == "StartTransaction");
             stops += usize::from(line.action == "StopTransaction");
         }
         cdrs += w
-            .resource_mut::<OcpiMessageQueue>()
-            .event_log
-            .drain(..)
+            .resource_mut::<Ocpi>()
+            .log
+            .take()
+            .iter()
             .filter(|l| l.action == "CDR POST")
             .count();
         w.resource_mut::<OpenAdrMessageQueue>().event_log.clear();
@@ -197,9 +172,9 @@ fn dirtworks_full_day() {
     let (app, opening) = run(|minute, w| {
         let mut chargers = w.query::<&Charger>();
         let mut transformers = w.query::<&Transformer>();
-        let ocpp = std::mem::take(&mut w.resource_mut::<OcppMessageQueue>().event_log);
+        let ocpp = w.resource_mut::<Ocpp>().log.take();
         let adr = std::mem::take(&mut w.resource_mut::<OpenAdrMessageQueue>().event_log);
-        let ocpi = std::mem::take(&mut w.resource_mut::<OcpiMessageQueue>().event_log);
+        let ocpi = w.resource_mut::<Ocpi>().log.take();
         let clock = w.resource::<GameClock>();
         let game = w.resource::<GameState>();
         let site = w.resource::<MultiSiteManager>().active_site().unwrap();
@@ -230,7 +205,7 @@ fn dirtworks_full_day() {
                         .as_f64()
                         .unwrap()
                 };
-                match line.action.as_str() {
+                match line.action {
                     "Grid Telemetry" => {
                         let kw = get("NET_IMPORT_KW");
                         assert_eq!(kw, f64::from(grid.current_kw));
@@ -289,7 +264,7 @@ fn dirtworks_full_day() {
     let w = app.world();
     let game = w.resource::<GameState>();
     let record = game.daily_history.records.last().unwrap();
-    let summary = json!({"record":record,"opening":opening,"cash":game.cash,"journal_cash":game.ledger.cash_balance().to_string(),"profit":record.net_profit(),"sessions":game.sessions_completed,"failed":game.sessions_failed,"ledger":game.ledger.is_balanced(),"cash_ok":game.ledger.verify_cash(game.cash).is_ok(),"ocpp":w.resource::<OcppMessageQueue>().event_log});
+    let summary = json!({"record":record,"opening":opening,"cash":game.cash,"journal_cash":game.ledger.cash_balance().to_string(),"profit":record.net_profit(),"sessions":game.sessions_completed,"failed":game.sessions_failed,"ledger":game.ledger.is_balanced(),"cash_ok":game.ledger.verify_cash(game.cash).is_ok(),"ocpp":w.resource::<Ocpp>().log.rows});
     if let Some(file) = &mut out {
         writeln!(file, "{summary}").unwrap();
     }

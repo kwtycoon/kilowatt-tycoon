@@ -118,17 +118,14 @@ impl Outlet {
         grid: &kwt_engine::grid::SiteGrid,
         pad: (i32, i32),
     ) -> Self {
-        let mut outlet = Self {
-            charger_id,
-            pad,
-            ..default()
-        };
-        if let Some(model) = grid.get_tile(pad.0, pad.1).and_then(|t| t.charger_type) {
-            let leads = model.lead_set();
-            outlet.rating = model.power_kw();
-            outlet.leads = (0..leads.count()).map(|i| leads.standard(i)).collect();
+        match grid.get_tile(pad.0, pad.1).and_then(|t| t.charger_type) {
+            Some(model) => Self::new(charger_id, pad, model.power_kw(), model.lead_set(), 0, 0.),
+            None => Self {
+                charger_id,
+                pad,
+                ..default()
+            },
         }
-        outlet
     }
 }
 
@@ -299,11 +296,7 @@ fn observe(
                 },
             };
             rates.insert(index, rate);
-            if meter.metered_attempt != Some(meter.attempt) {
-                meter.register.open(before);
-                meter.metered_attempt = Some(meter.attempt);
-            }
-            meter.register.read(state.kwh);
+            meter.deliver(before, state.kwh);
         }
         if old.as_ref().is_none_or(|s| {
             s.stage != stage
@@ -338,10 +331,7 @@ fn observe(
             .get_by_position(outlet.charger_id.location, x, y)
             .expect("installed pad");
         let (c, mut binding, mut control) = chargers.get_mut(id).expect("configured cabinet");
-        if outlet.attempt != binding.attempt {
-            outlet.opening_wh = outlet.wh;
-            outlet.attempt = binding.attempt;
-        }
+        outlet.begin_attempt(binding.attempt);
         if let Some(head) = c.connectors.engaged
             && outlet.contact.is_none()
             && let Some((driver, ..)) = drivers.iter().find(|(_, _, _, op, _, _)| {
@@ -357,7 +347,7 @@ fn observe(
                 &mut pending.0,
             );
         }
-        outlet.read_meter(c, rates.get(&i).copied(), &mut pending.0);
+        outlet.read_meter(c, rates.get(&i).copied(), None, &mut pending.0);
         if let Some(&fault) = auto_repairs.get(&id)
             && outlet.active_fault != Some(fault)
         {
@@ -378,6 +368,6 @@ fn observe(
                 (control.ceiling_kw, binding.expires) = outlet.effective_limit();
             }
         }
-        outlet.hardware(c, &binding, &control, &mut pending.0);
+        outlet.hardware(c, binding.expires, &control, &mut pending.0);
     }
 }

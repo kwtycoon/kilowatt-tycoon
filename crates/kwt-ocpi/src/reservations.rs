@@ -94,24 +94,26 @@ impl Cpo {
         if let Some(old) = previous
             && (!old.matches(&token)
                 || old.hold.visit != *visit
+                || !self.ports[&old.uid].reachable()
                 || self.ports[&old.uid].reservation.as_ref() != Some(&old.hold)
                 || !site.evses.iter().any(|e| e.uid == old.uid))
         {
             return self.command_response(Rejected);
         }
         let selected = evse.or_else(|| previous.map(|b| b.uid.as_str()));
-        let Some((uid, port)) = site
-            .evses
-            .iter()
-            .filter(|e| selected.is_none_or(|s| s.eq_ignore_ascii_case(&e.uid)))
-            .filter_map(|e| self.ports.get(&e.uid).map(|p| (&e.uid, p)))
-            .find(|(uid, p)| {
-                (p.status == ChargerStatus::Available || previous.is_some_and(|b| b.uid == **uid))
-                    && !self
-                        .commands
-                        .contexts()
-                        .any(|e| matches!(e,Effect::Reserve{booking,..} if booking.uid == **uid))
-            })
+        let Some((uid, port)) =
+            site.evses
+                .iter()
+                .filter(|e| selected.is_none_or(|s| s.eq_ignore_ascii_case(&e.uid)))
+                .filter_map(|e| self.ports.get(&e.uid).map(|p| (&e.uid, p)))
+                .find(|(uid, p)| {
+                    p.reachable()
+                        && (p.status == ChargerStatus::Available
+                            || previous.is_some_and(|b| b.uid == **uid))
+                        && !self.commands.contexts().any(
+                            |e| matches!(e,Effect::Reserve{booking,..} if booking.uid == **uid),
+                        )
+                })
         else {
             return self.command_response(Rejected);
         };

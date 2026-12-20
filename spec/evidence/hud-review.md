@@ -45,5 +45,11 @@ On 20 December 2026 the [installed browser suite](../CONNECTED_PLAY.md#verificat
 
 The earlier Chromium capture used game archive `b458d7a3cbb5cc40…` and host `8b32c479a575d7a6…`. The [report](../../v2/tests/hud-report.mjs) rejected this comparison. Three compact history screens matched exactly. Of the 63 changes, 11 early desktop views gained scenery after the capture began waiting for street assets, two workshop views caught the camera moving and 50 differences were confined to at most 15 × 17 pixels at Doc’s position.
 
+### Repeat with the workshop camera settled
+
+One Chromium run reached 53 images before the 20-minute limit. The isolated repeat finished all 66 in 19 minutes 54 seconds with the same archives and limit. The installed host received no gameplay writes. The [capture script](../../v2/tests/hud-review-3d.mjs) now waits for two seconds of camera movement at the game's per-frame cap before taking each solo Garage image.
+
+The strict comparison against the 908-second run failed on 61 images. Five were identical. In both solo Garage views the camera moved closer to the charger while the buttons and prices stayed in place. Each of the other 59 changes affected at most 75 pixels around the operator or street scenery. In 20 compact views that included five pixels on the crossing at the far right. These are trial captures. Approval of a reference set remains open in [3D-002](../V2_RELEASE_PLAN.md#3d-002-verify-rendering-and-interaction).
+
 The report stores pixel counts, bounding rectangles, originals and difference images. A one-pixel change still fails. Use the same browser and display settings when repeating the comparison. Inspect animation and loading changes before approving a reference.
 

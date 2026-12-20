@@ -414,3 +414,102 @@ fn a_session_limit_may_omit_the_transaction_only_in_1_6() {
         assert!(!r.outlet().constraints.contains_key("ocpp"));
     }
 }
+
+#[test]
+fn the_operators_pause_reaches_the_csms() {
+    for version in BOTH {
+        let mut r = Rig::new(version, Layout::Express);
+        r.charge();
+        let contact = r.outlet().contact.clone().unwrap();
+        let session = contact.session.unwrap();
+        let rated = r.composite(60, "W");
+        for suspended in [true, false] {
+            let network_id = r.network.id().clone();
+            let operation = Operation::SetSuspended { session, suspended };
+            let command = kwt_server::Command::Operate {
+                network_id,
+                operation,
+            };
+            r.network.apply(&command).unwrap();
+            r.network.step();
+            r.flush();
+            let expected = if suspended {
+                vec![(0, 0.)]
+            } else {
+                rated.clone()
+            };
+            assert_eq!(r.composite(60, "W"), expected);
+        }
+        let notices = (
+            r.sent("NotifyChargingLimit").len(),
+            r.sent("ClearedChargingLimit").len(),
+        );
+        assert_eq!(notices, if r.modern() { (1, 1) } else { (0, 0) });
+    }
+}
+
+/// A host without a `Network` passes the same events, tick and outlet.
+#[test]
+fn plain_data_gives_the_same_frames_as_a_network() {
+    for version in BOTH {
+        let mut network = Network::new(vec![Config {
+            arrivals_until: 1,
+            ..Config::accelerated(1, Layout::Express)
+        }])
+        .unwrap();
+        network.step();
+        let charger = network.equipment().next().unwrap().id;
+        let epoch = NOW.parse().unwrap();
+        let mut whole = Station::new(&network, charger, version, epoch).unwrap();
+        let clock = kwt_server::adapter::Timeline::new(&network, epoch).unwrap();
+        let mut plain = Station::attach(network.outlet(charger).unwrap(), clock, version).unwrap();
+        let mut cursor = plain.cursor();
+        whole.connected();
+        plain.connected();
+        let mut stops = 0;
+        for _ in 0..90 * HZ {
+            network.step();
+            whole.sync(&network).unwrap();
+            let batch = network.events_since(cursor).unwrap();
+            cursor = batch.through;
+            plain.limited(network.outlet(charger).unwrap());
+            plain.observe(&batch, network.tick).unwrap();
+            loop {
+                let frames = whole.take_outbound();
+                assert_eq!(frames, plain.take_outbound());
+                if frames.is_empty() {
+                    break;
+                }
+                for frame in frames {
+                    let Frame::Call {
+                        action, payload, ..
+                    } = &frame
+                    else {
+                        continue;
+                    };
+                    stops +=
+                        usize::from(action == "StopTransaction" || payload["eventType"] == "Ended");
+                    let body = match action.as_str() {
+                        "BootNotification" => {
+                            json!({"status":"Accepted","currentTime":NOW,"interval":60})
+                        }
+                        "Authorize" | "StartTransaction" => {
+                            json!({"transactionId":7,"idTagInfo":{"status":"Accepted"},
+                                "idTokenInfo":{"status":"Accepted"}})
+                        }
+                        "Heartbeat" => json!({"currentTime":NOW}),
+                        _ => json!({}),
+                    };
+                    let reply = json!([3, frame.id(), body]).to_string();
+                    for station in [&mut whole, &mut plain] {
+                        station.receive(&reply).ok();
+                    }
+                }
+            }
+            if stops > 0 {
+                break;
+            }
+        }
+        assert_eq!(stops, 1, "{version:?}");
+    }
+}

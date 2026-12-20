@@ -1,6 +1,6 @@
 # Connected protocol support
 
-These tables describe the Rust adapters and the same bindings in the private [Wasm host](PROTOCOL_INTEGRATION.md). They cover the [1.6J](../crates/kwt-ocpp/src/v16.rs) and [2.0.1](../crates/kwt-ocpp/src/v201.rs) action catalogues and the eight endpoints advertised by the [OCPI 2.3.0 CPO](../crates/kwt-ocpi/src/wire.rs). They describe tested behavior in this repository. Independent CSMS and eMSP results belong in the [release gate](V2_RELEASE_PLAN.md#protocol-interoperability-gate). The [solo feed](PROTOCOL_FEED.md) and [Python pilot](../tools/network/README.md) follow different paths.
+These tables describe the Rust adapters and the same bindings in the private [Wasm host](PROTOCOL_INTEGRATION.md). They cover the [1.6J](../crates/kwt-ocpp/src/v16.rs) and [2.0.1](../crates/kwt-ocpp/src/v201.rs) action catalogues and the eight endpoints advertised by the [OCPI 2.3.0 CPO](../crates/kwt-ocpi/src/wire.rs). They describe tested behavior in this repository. Independent CSMS and eMSP results belong in the [release gate](V2_RELEASE_PLAN.md#protocol-interoperability-gate). The [solo game](PROTOCOL_FEED.md) uses the same adapters with a local CSMS and eMSP.
 
 - **Simulated** means the adapter produces an event, answers from its own state or submits a named operation to the company. Only a physical operation can change equipment or deliver energy.
 - **Host** means the embedding application supplies the data or action. An inbound device request waits for one explicit `host_reply` or `host_unavailable`. Unavailable means `NotSupported`. Outbound device calls use `send` and `take_host_results`. Passing the typed payload checks does not perform the device operation.
@@ -106,7 +106,7 @@ List reads support offset, limit, inclusive date_from and exclusive date_to. Inv
 | Module | Role | Operation | Handling | Fields and effect | Limits and failure | Test |
 | --- | --- | --- | --- | --- | --- | --- |
 | credentials | RECEIVER | In GET, POST, PUT, DELETE | Host | Register, read, rotate or unregister using `credentials` and host-owned registration state | Check role triples and hub_party_id, require the configured EMSP, store secrets outside the adapter | Discovery |
-| locations | SENDER | In GET, out PUT and PATCH | Simulated | Location list, ID, EVSE UID, connector number and advertised status | No remote inventory writes, unknown equipment missing | Projection |
+| locations | SENDER | In GET, out PUT and PATCH | Simulated | Location list, ID, EVSE UID, connector number and advertised status, `UNKNOWN` while the charger has no [link](RF.md#what-ocpp-sees) | No remote inventory writes, unknown equipment missing | Projection |
 | tariffs | SENDER | In GET, out PUT and DELETE | Simulated | List or tariff ID, publish prices and retire replaced tariffs | No inbound tariff edit, unknown ID missing | Projection |
 | sessions | SENDER | In GET, out PUT | Simulated | One ID across RESERVATION, ACTIVE and COMPLETED, including after a move | Unused holds finish with zero cost and no CDR | Projection |
 | sessions | SENDER | In PUT charging_preferences | Simulated | REGULAR paces requested kWh to departure, FAST releases the preference ceiling | Reports missing departure or energy and impossible goals. CHEAP and GREEN return PROFILE_TYPE_NOT_SUPPORTED. No discharge | Profile |

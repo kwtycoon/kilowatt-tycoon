@@ -112,7 +112,7 @@ Run [the Wasm check](../tools/network/README.md#run-the-network-without-a-filesy
 
 ## Connected checks
 
-The [combined 1× run](../tools/network/combined.py) used the mixed two-site release host with five loopback OCPP 2.0.1 connections, the SQLite journal, OpenADR events and OCPI reads. During a 50 kW utility cap on Edison, DC-01 honored 20 kW and Santa Clarita stayed at 23 kW. Four terminal OCPP registers matched four OCPI CDRs at 5,000 Wh, 5,000 Wh, 500 Wh and 500 Wh. The tests also matched driver tokens across protocols. A signed-in viewer exported OCPP traffic with the test vehicle ID, followed that ID to the $2.25 CDR and checked the 5 kWh meter difference and 50 kW utility report in F2.
+A combined 1× run of the former Python pilot used the mixed two-site release host with five loopback OCPP 2.0.1 connections, the SQLite journal, OpenADR events and OCPI reads. During a 50 kW utility cap on Edison, DC-01 honored 20 kW and Santa Clarita stayed at 23 kW. Four terminal OCPP registers matched four OCPI CDRs at 5,000 Wh, 5,000 Wh, 500 Wh and 500 Wh. The tests also matched driver tokens across protocols. A signed-in viewer exported OCPP traffic with the test vehicle ID, followed that ID to the $2.25 CDR and checked the 5 kWh meter difference and 50 kW utility report in F2.
 
 | Release run | Late ticks through last stop |
 | --- | --- |
@@ -125,4 +125,4 @@ The host catches up by running the next steps without sleeping. It retains meter
 
 An additional independent localhost CSMS harness used `ocpp-rpc` 2.2.1 with strict message validation. Each protocol registered five stations, authorized four remote starts, reported metered delivery and completed four remote stops. Both versions passed strict message validation twice. The initial pair had no missed ticks. A repeat had three late ticks on 2.0.1 and none on 1.6J. The harness was an ad hoc check, separate from the checked-in loopback tests.
 
-Reproduce the checked-in tests from the [pilot guide](../tools/network/README.md#verify). These are local fixture results. The same workload with ten connected sites, independent partner qualification, long-duration storage and a candidate hosting environment remains to be measured.
+These are local fixture results. The [online test](../tools/network/test-online.mjs) covers the same three protocols with the host that replaced the pilot. The same workload with ten connected sites, independent partner qualification, long-duration storage and a candidate hosting environment remains to be measured.

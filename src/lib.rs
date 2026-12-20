@@ -62,10 +62,6 @@ pub mod hooks;
 pub mod network;
 #[cfg(feature = "graphics")]
 pub mod observers;
-#[cfg(feature = "ocpi")]
-pub mod ocpi;
-#[cfg(feature = "ocpp")]
-pub mod ocpp;
 #[cfg(feature = "openadr")]
 pub mod openadr;
 #[cfg(all(
@@ -74,7 +70,7 @@ pub mod openadr;
 ))]
 mod protocol_feed;
 #[cfg(any(feature = "ocpp", feature = "ocpi"))]
-mod protocol_session;
+pub mod protocols;
 #[cfg(feature = "graphics")]
 pub mod resources;
 #[cfg(feature = "graphics")]
@@ -109,12 +105,10 @@ mod application {
     use helpers::HelpersPlugin;
     use hooks::HooksPlugin;
     use observers::ObserversPlugin;
-    #[cfg(feature = "ocpi")]
-    use ocpi::OcpiPlugin;
-    #[cfg(feature = "ocpp")]
-    use ocpp::OcppPlugin;
     #[cfg(feature = "openadr")]
     use openadr::OpenAdrPlugin;
+    #[cfg(any(feature = "ocpp", feature = "ocpi"))]
+    use protocols::ProtocolsPlugin;
     use resources::ResourcesPlugin;
     use states::StatesPlugin;
     use systems::SystemsPlugin;
@@ -165,10 +159,8 @@ mod application {
                 weekly::WeeklyPlugin,
                 returns::ReturnsPlugin,
                 save::SavePlugin,
-                #[cfg(feature = "ocpi")]
-                OcpiPlugin,
-                #[cfg(feature = "ocpp")]
-                OcppPlugin,
+                #[cfg(any(feature = "ocpp", feature = "ocpi"))]
+                ProtocolsPlugin,
                 #[cfg(feature = "openadr")]
                 OpenAdrPlugin,
                 NorthstarPlugin::<CardinalNeighborhood>::default(),

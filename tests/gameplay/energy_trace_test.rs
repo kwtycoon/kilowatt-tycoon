@@ -1,21 +1,18 @@
 //! End-to-end checks across the utility meter, outlet, settlement and local protocol queues.
 #![cfg(all(feature = "ocpp", feature = "ocpi", feature = "openadr"))]
-use bevy::prelude::*;
-use kilowatt_tycoon::ocpi::{
-    message_gen::{
-        ocpi_cdr_system, ocpi_location_system, ocpi_session_start_system,
-        ocpi_session_update_system, ocpi_tariff_system,
-    },
-    queue::OcpiMessageQueue,
-};
+use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use kilowatt_tycoon::{
     components::{
         BelongsToSite, Charger, ChargerTier, ConnectorStandard, Driver, DriverState, LeadSet,
         VehicleType,
     },
     events::*,
-    ocpp::{message_gen::*, ports_registry::PortsRegistry, queue::OcppMessageQueue},
-    openadr::{message_gen::*, queue::OpenAdrMessageQueue},
+    openadr::{OpenAdrMessageQueue, openadr_system},
+    protocols::{
+        Outlets, collect_outlets,
+        ocpi::{Ocpi, ocpi_system},
+        ocpp::{Ocpp, ocpp_system},
+    },
     resources::*,
     systems::*,
 };
@@ -65,12 +62,14 @@ fn setup(export: Option<SolarExportPolicy>, event: bool) -> App {
         .init_resource::<ImageAssets>()
         .add_message::<ChargerFaultEvent>()
         .add_message::<DriverLeftEvent>()
+        .add_message::<RemoteActionResultEvent>()
         .add_message::<ChargingCompleteEvent>()
         .init_resource::<FleetContractManager>()
-        .init_resource::<OcpiMessageQueue>()
-        .init_resource::<PortsRegistry>()
-        .init_resource::<OcppMessageQueue>()
+        .init_resource::<Outlets>()
+        .init_resource::<Ocpp>()
+        .init_resource::<Ocpi>()
         .init_resource::<OpenAdrMessageQueue>()
+        .init_resource::<CarbonCreditMarket>()
         .add_systems(
             Update,
             (
@@ -80,33 +79,10 @@ fn setup(export: Option<SolarExportPolicy>, event: bool) -> App {
                     utility_billing_system,
                 )
                     .chain(),
-                (
-                    ocpp_boot_system,
-                    ocpp_start_transaction_system,
-                    ocpp_stop_transaction_system,
-                    ocpp_status_system,
-                    ocpp_meter_values_system,
-                    ocpp_charging_profile_system,
-                )
-                    .chain(),
-                (
-                    ocpi_location_system,
-                    ocpi_tariff_system,
-                    ocpi_session_start_system,
-                    ocpi_session_update_system,
-                    ocpi_cdr_system,
-                )
-                    .chain(),
-                (
-                    openadr_register_system,
-                    openadr_solar_telemetry_system,
-                    openadr_bess_telemetry_system,
-                    openadr_grid_telemetry_system,
-                    openadr_event_system,
-                    openadr_export_event_system,
-                    openadr_bess_grid_export_system,
-                )
-                    .chain(),
+                collect_outlets,
+                ocpp_system,
+                ocpi_system,
+                openadr_system,
             )
                 .chain(),
         );
@@ -143,6 +119,11 @@ fn add_mcs(app: &mut App, kwh: f32, i: i32) -> (Entity, Entity) {
     (unit, app.world_mut().spawn((d, tag())).id())
 }
 fn step(app: &mut App) {
+    // In the game a charger stands there before its first car charges.
+    let world = app.world_mut();
+    world.run_system_once(collect_outlets).unwrap();
+    world.run_system_once(ocpp_system).unwrap();
+    world.run_system_once(ocpi_system).unwrap();
     let mut clock = app.world_mut().resource_mut::<GameClock>();
     clock.game_time += 60.;
     clock.total_game_time += 60.;
@@ -240,8 +221,9 @@ fn one_tick_and_interrupted_sales_each_close_exactly_once() {
         step(&mut app);
         let messages: Vec<_> = app
             .world()
-            .resource::<OcppMessageQueue>()
-            .event_log
+            .resource::<Ocpp>()
+            .log
+            .rows
             .iter()
             .filter(|l| matches!(l.action.as_str(), "StartTransaction" | "StopTransaction"))
             .map(|l| serde_json::from_str::<Value>(&l.msg).unwrap())
@@ -253,8 +235,9 @@ fn one_tick_and_interrupted_sales_each_close_exactly_once() {
         assert_eq!(messages[1][3]["meterStop"], (delivered * 1000.) as u32);
         let records: Vec<_> = app
             .world()
-            .resource::<OcpiMessageQueue>()
-            .event_log
+            .resource::<Ocpi>()
+            .log
+            .rows
             .iter()
             .filter(|l| l.action == "CDR POST")
             .collect();
@@ -320,7 +303,7 @@ fn brownout_profile_price_and_demand_limit_follow_dispatch() {
     assert_eq!(site(&app).grid_import.current_kva, 1500.);
     assert_eq!(signal(&app, "Demand Limit"), vec![1500.]);
     let mut profiles = 0;
-    for l in &app.world().resource::<OcppMessageQueue>().event_log {
+    for l in &app.world().resource::<Ocpp>().log.rows {
         if l.action == "SetChargingProfile" {
             profiles += 1;
             let msg: Value = serde_json::from_str(&l.msg).unwrap();
@@ -357,14 +340,23 @@ fn crossing_a_tariff_edge_splits_the_interval() {
     step(&mut app);
     step(&mut app);
     // Eight kWh off-peak and 32 on-peak. A final-rate repricing would charge $24.
-    let mut costs = vec![];
-    for msg in &app.world().resource::<OcpiMessageQueue>().event_log {
-        if matches!(msg.action.as_str(), "Session PATCH" | "CDR POST") {
-            let j: Value = serde_json::from_str(&msg.msg).unwrap();
-            costs.push((j["total_cost"]["before_taxes"].as_f64().unwrap() * 100.).round() as u32);
-        }
-    }
-    assert_eq!(costs, vec![720, 1680, 2160]);
+    let log = &app.world().resource::<Ocpi>().log.rows;
+    let cdr = log.iter().find(|r| r.action == "CDR POST").unwrap();
+    let cdr: Value = serde_json::from_str(&cdr.msg).unwrap();
+    assert_eq!(cdr["total_cost"]["before_taxes"], 21.6);
+    // A partner arrives at the same amount from the periods and their tariffs.
+    let periods = cdr["charging_periods"].as_array().unwrap();
+    let tariffs = cdr["tariffs"].as_array().unwrap();
+    assert_eq!(periods.len(), 2);
+    let sum: f64 = periods
+        .iter()
+        .map(|p| {
+            let tariff = tariffs.iter().find(|t| t["id"] == p["tariff_id"]).unwrap();
+            let price = &tariff["elements"][0]["price_components"][0]["price"];
+            p["dimensions"][0]["volume"].as_f64().unwrap() * price.as_f64().unwrap()
+        })
+        .sum();
+    assert!((sum - 21.6).abs() < 0.0001);
     assert_eq!(close_day(&mut app).charging_revenue, 21.60);
 }
 
@@ -375,29 +367,45 @@ fn advertised_rates_follow_site_hours_and_exclude_operator_costs() {
         s.site_energy_config = SiteEnergyConfig::scooter_hub();
         s.service_strategy.pricing.mode = PricingMode::TouLinked;
     });
-    step(&mut app);
-    configure(&mut app, |s| s.site_energy_config.on_peak_start = 0.25);
-    step(&mut app);
-    step(&mut app);
-    let rates: Vec<_> = app
-        .world()
-        .resource::<OcpiMessageQueue>()
-        .event_log
+    let idle = (Charger::default(), BelongsToSite::new(SiteId(1)));
+    app.world_mut().spawn(idle);
+    let mut expected = vec![];
+    for hour in [1., 2., 12.] {
+        app.world_mut().resource_mut::<GameClock>().game_time = hour * 3600.;
+        step(&mut app);
+        let now = app.world().resource::<GameClock>().game_time;
+        expected.push(f64::from(site(&app).customer_price(now)));
+    }
+    // The second hour has the same price, so there is nothing to publish.
+    assert_eq!(expected.remove(0), expected[0]);
+    let log = &app.world().resource::<Ocpi>().log.rows;
+    let rates: Vec<_> = log
         .iter()
         .filter(|l| l.action == "Tariff PUT")
-        .map(|l| serde_json::from_str::<Value>(&l.msg).unwrap())
+        .map(|l| {
+            let tariff: Value = serde_json::from_str(&l.msg).unwrap();
+            tariff["elements"][0]["price_components"][0]["price"]
+                .as_f64()
+                .unwrap()
+        })
         .collect();
     assert_eq!(rates.len(), 2);
-    let elements = rates[1]["elements"].as_array().unwrap();
-    assert_eq!(elements.len(), 2);
-    assert_eq!(elements[1]["restrictions"]["start_time"], "06:00");
-    assert_eq!(elements[0]["restrictions"]["end_time"], "06:00");
+    assert!(
+        rates
+            .iter()
+            .zip(&expected)
+            .all(|(a, b)| (a - b).abs() < 0.0001)
+    );
+    assert_eq!(
+        log.iter().filter(|l| l.action == "Tariff DELETE").count(),
+        1
+    );
 }
 
 #[test]
-fn outlet_reports_pack_charge_and_ignores_inactive_site_readings() {
+fn outlet_reports_its_register_and_ignores_inactive_site_readings() {
     let mut app = setup(None, false);
-    let (_, driver) = add_mcs(&mut app, 40., 1);
+    add_mcs(&mut app, 40., 1);
     let other = SiteId(2);
     let mut idle = SiteState::new(
         other,
@@ -426,19 +434,14 @@ fn outlet_reports_pack_charge_and_ignores_inactive_site_readings() {
     let energy = site(&app).utility_meter.energy;
     assert!((energy.open - 16.).abs() < 0.0001);
     assert!(energy.unbilled_kwh() < 0.0001);
-    let visit = app.world().get::<Driver>(driver).unwrap();
-    let log = &app.world().resource::<OcppMessageQueue>().event_log;
-    let meter = log.iter().find(|l| l.action == "MeterValues").unwrap();
+    let log = &app.world().resource::<Ocpp>().log.rows;
+    let meter = log.iter().rfind(|l| l.action == "MeterValues").unwrap();
     let payload = serde_json::from_str::<Value>(&meter.msg).unwrap();
-    let readings = payload[3]["meterValue"][0]["sampledValue"]
-        .as_array()
-        .unwrap();
-    let soc = readings.iter().find(|v| v["measurand"] == "SoC").unwrap();
-    assert_eq!(soc["value"], format!("{:.0}", visit.battery().soc * 100.));
-    assert_ne!(
-        soc["value"],
-        format!("{:.0}", visit.charge_progress() * 100.)
-    );
+    let reading = &payload[3]["meterValue"][0]["sampledValue"];
+    for (i, expected) in [(0, 16_000.), (1, 960_000.)] {
+        let value: f64 = reading[i]["value"].as_str().unwrap().parse().unwrap();
+        assert!((value - expected).abs() < 0.1, "{value}");
+    }
     assert!(!log.iter().any(|l| matches!(
         l.action.as_str(),
         "SetChargingProfile" | "StartTransaction" | "MeterValues"
@@ -500,7 +503,7 @@ fn the_same_sale_reconciles_on_every_connector_and_ac_or_dc_nacs() {
         assert!((energy.vehicle - 1.).abs() < 0.0001, "{pad:?} {energy:?}");
         assert_eq!(energy.settled, 1.);
         assert!(energy.residual_kwh().abs() < 0.0001);
-        let messages = &app.world().resource::<OcppMessageQueue>().event_log;
+        let messages = &app.world().resource::<Ocpp>().log.rows;
         let payload = |action: &str| {
             let line = messages.iter().find(|l| l.action == action).unwrap();
             serde_json::from_str::<Value>(&line.msg).unwrap()[3].clone()

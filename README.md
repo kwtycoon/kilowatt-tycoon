@@ -47,7 +47,7 @@ The [embedding API](spec/EMBEDDING.md) includes runnable Rust, Node and TypeScri
 | **Build a charging controller in Rust** | [Control one charging session](spec/EXTERNAL_SIMULATORS.md) in your application. Authorize a driver, cap power at 20 kW and check the meter. Then see where an external charger simulator could fit. |
 | **Embed a station, network or company in Rust** | The [standalone examples](tools/network/README.md#embed-the-simulation-in-rust) include their maps and run headlessly. [Connect the browser game to a native Rust company](spec/CONNECTED_PLAY.md#connect-to-a-native-rust-company) or [attach it to a Node application](spec/PROTOCOL_INTEGRATION.md#attach-the-game-to-an-existing-company). |
 | **Share a live network** | Try `cargo v2-dev --network-demo` locally. In a [connected game](spec/CONNECTED_PLAY.md), one player controls the network. Other viewers can follow different vehicles, sites or meters at the same time. |
-| **Test a CSMS or roaming integration** | Run a [local pilot](tools/network/README.md) or embed the [private Wasm package](spec/PROTOCOL_INTEGRATION.md). Connect simulated chargers to a CSMS over OCPP and expose locations, tariffs, sessions and receipts to a roaming partner over OCPI. |
+| **Test a CSMS or roaming integration** | Run a [live network](tools/network/README.md#run-a-live-network-on-your-own-servers) or embed the [private Wasm package](spec/PROTOCOL_INTEGRATION.md). Connect simulated chargers to a CSMS over OCPP and expose locations, tariffs, sessions and receipts to a roaming partner over OCPI. |
 
 ### One simulation per network
 
@@ -102,6 +102,8 @@ trunk serve --locked
 
 Open [3D](http://127.0.0.1:8080/?mute=1#play) in a browser with WebGL 2 and hardware acceleration. On a high-resolution tablet, try [3D at 1× resolution](http://127.0.0.1:8080/?quality=low&mute=1#play) to reduce graphics load. [Start in 2D](http://127.0.0.1:8080/?view=2d&mute=1#play) to skip the 3D downloads.
 
+For quick browser edits, `make web-dev` serves the original models, keeps the startup packs and skips model simplification and gzip. Expect larger transfers. Use `trunk serve --locked` to check both model qualities and compressed downloads.
+
 Run `make web` to build a matching pair of releases. Use `make web-game` or `make web-host` for just one. Both use the pinned tools from `npm ci --prefix v2`. The installed host has no runtime npm dependencies.
 
 | Output | Where it goes |
@@ -120,6 +122,11 @@ For your own Node application, [attach the game to an existing company](spec/PRO
 
 | From the repository root | Command |
 | --- | --- |
+| Check the engine, server and company without graphics | `cargo sim-check` |
+| Run the three simulation libraries' unit tests | `cargo sim-test` |
+| Run game library and 3D client unit tests | `cargo v2-check` |
+| Run gameplay integration tests | `cargo test --locked --test gameplay` |
+| Play a muted game without saving | `KW_NO_SAVE=1 cargo v2-dev` |
 | Build the desktop game | `cargo build --locked` |
 | Start a disposable 3D sample | `cargo v2-showcase` |
 | Check all workspace features | `cargo test --locked --workspace --all-features` |
@@ -134,7 +141,7 @@ For your own Node application, [attach the game to an existing company](spec/PRO
 
 The [Cargo shortcuts](.cargo/config.toml) cover local iteration. `npm run game:bundle --prefix v2` uses the same packaging script as `make web-game`. The host packaging script checks its dependency tree and uses the wasm-bindgen CLI version recorded in Cargo.lock.
 
-- **Test a change.** Run `cargo v2-check` for the game and 3D tests, or `cargo test --locked -p kwt-engine -p kwt-server -p kwt-company` for the station, network and campaign tests. The [developer guide](spec/ARCHITECTURE.md#small-verification-loops) lists smaller checks.
+- **Test a change.** Filter by name with `cargo sim-test weather::` or `cargo v2-check camera_controller`. Include station and network integration tests with `cargo sim-test --tests`. See [which target to run](spec/ARCHITECTURE.md#small-verification-loops) and the [agent guidance](AGENTS.md).
 - **Edit a level.** Open [the Tiled project](assets/kw.tiled-project) in [Tiled](https://www.mapeditor.org/) and choose a [campaign map](assets/maps). See [power and billing](spec/SPEC_GRID_POWER.md), [station operations](spec/SPEC_OPERATIONS.md) and [driver behaviour](spec/SPEC_SYSTEMS.md).
 - **Contribute.** Read [CONTRIBUTING.md](CONTRIBUTING.md), the [connected controls inventory](spec/controls/README.md) and the [web performance notes](v2/PERFORMANCE.md).
 

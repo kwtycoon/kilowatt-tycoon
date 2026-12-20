@@ -3,16 +3,11 @@
 # Requires the same graphics support as cargo v2, including on build machines.
 set -eu
 cd "$(dirname "$0")/../.."
-quick=false
 logs_only=false
-while [ "$#" -gt 0 ]; do
-    case "$1" in
-        --quick) quick=true ;;
-        --logs-only) logs_only=true ;;
-        *) break ;;
-    esac
+if [ "${1:-}" = --logs-only ]; then
+    logs_only=true
     shift
-done
+fi
 # Each stage is listed once. Keep the standard tour short enough to run
 # without repeating every cabinet size and operator combination.
 standard='operators host mallard onboarding guided shift maintenance booked menus notices return smoke
@@ -47,14 +42,7 @@ for stage do
     fi
 done
 
-build_game() {
-    cargo build --locked --features v2 --bin kilowatt_tycoon "$@"
-}
-if [ "$quick" = true ]; then
-    build_game --config .cargo/v2-fast.toml
-else
-    build_game
-fi
+cargo build --locked --features v2 --bin kilowatt_tycoon
 game="${CARGO_TARGET_DIR:-target}/debug/kilowatt_tycoon"
 export BEVY_ASSET_ROOT="$PWD" CARGO_MANIFEST_DIR="$PWD" RUST_LOG="${RUST_LOG:-warn}"
 unset KW_TOUR_FRAMES KW_FROSTPEAK_FRAMES KW_SAVE_DIR

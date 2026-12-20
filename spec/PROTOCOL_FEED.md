@@ -7,8 +7,8 @@ Select a number above the chart to plot it, then click or tap a point to open th
 | Protocol | What to explore |
 | --- | --- |
 | OCPP 1.6J | **Chargers** shows each charge point’s latest status and reading. Inspect a transaction to see its meter samples, paired replies and errors. |
-| OpenADR 3.0 | **Signals** shows the latest prices, grid requests and reports for each site. Choose **Signal history** to chart the grid rate, retail price, carbon intensity or meter readings. Add solar and storage to see generation, dispatch and battery charge. |
-| OCPI 2.3.0 | **Sessions** shows one row per visit. Open a charge detail record to see the published tariff, average rate and final bill. Trace the visit to inspect authorization and running totals. An interrupted visit can show delivered energy with no charge. |
+| OpenADR 3.1 | **Signals** shows the latest prices, grid requests and reports for each site. Choose **Signal history** to chart the grid rate, retail price, carbon intensity or meter readings. Add solar and storage to see generation, dispatch and battery charge. |
+| OCPI 2.3.0 | **Sessions** shows one row per visit. Open a charge detail record to see the published tariff, average rate and final bill. Trace the visit to inspect authorization and running energy totals. An interrupted visit can show delivered energy with no charge. |
 
 Open an OCPI receipt or an OCPP `StopTransaction` to compare the bill’s energy with the change in the charger’s meter, to the nearest Wh. A match requires the same charger, driver token and start time. Select **OCPP · Txn** for the meter readings or the **OpenADR** site peak for grid reports during that visit. Site demand includes other vehicles, solar and storage.
 
@@ -18,7 +18,7 @@ Press **/** to search decoded fields and raw payloads. Filter by source, message
 
 Each protocol retains a rolling history in this browser tab, roughly 16 MiB per protocol. **Export** saves all retained messages as CSV or the matching rows as CSV or JSONL, including both halves of paired calls. OCPP also offers the port registry. A new game or reload clears the history.
 
-A charger that [loses its radio link](RF.md#what-ocpp-sees) goes silent. Its stored transaction messages arrive together when the link returns. The stream shows when each one arrived, and charts show when it happened.
+A charger that [loses its radio link](RF.md#what-ocpp-sees) or its power goes silent. After a power cut it registers again. Its stored transaction messages arrive together when the link returns. The stream shows when each one arrived, and charts show when it happened.
 
 ## Charging overview with kwwhat
 

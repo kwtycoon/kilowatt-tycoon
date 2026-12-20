@@ -25,7 +25,7 @@ const bindings = ['package.json', 'kwt_host.js', 'kwt_host_bg.wasm', 'kwt_host.d
   'index.mjs', 'index.d.mts', 'contract.mjs', 'contract.d.mts', 'embedding.schema.json',
   'sdk.mjs', 'sdk.d.mts', 'encode.mjs', 'examples/scenario.mjs', 'examples/protocol-host.mjs',
   'examples/node.mjs', 'examples/node.d.mts', 'examples/runtime.mjs', 'examples/wasm-host.mjs',
-  'examples/protocol-group.mjs', 'examples/protocol-routes.mjs', 'examples/serve.mjs', 'examples/serve.d.mts',
+  'examples/protocol-group.mjs', 'examples/protocol-routes.mjs', 'examples/serve.mjs', 'examples/serve.d.mts', 'examples/online.mjs',
   'examples/native.mjs', 'examples/connect.js']
 
 // These guides also live in the source tree. Keep the installed
@@ -69,7 +69,7 @@ async function splitTypes() {
   const loader = source.indexOf('export type InitInput =')
   assert.ok(loader > 0, 'Expected wasm-bindgen loader declarations')
   const api = source.slice(0, loader)
-  for (const name of ['GameCompany', 'OcppStation', 'OcpiCpo', 'release_manifest']) {
+  for (const name of ['GameCompany', 'OcppStation', 'OcpiCpo', 'OpenAdrVen', 'release_manifest']) {
     assert.ok(api.includes(' ' + name), 'Missing generated declaration for ' + name)
   }
   await writeFile(join(root, 'api.d.mts'), '/// <reference lib="esnext.disposable" />\n' + api)

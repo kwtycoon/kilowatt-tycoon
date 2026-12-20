@@ -1,4 +1,4 @@
-"""Check the Rust wire against the independent schemas in the pilot's pinned ocpp.
+"""Check the Rust wire against the independent schemas in the pinned ocpp package.
 
 Fixtures exist only in the build directory. Generate minimal calls and replies
 for both action catalogues, then check those and real simulation traffic.

@@ -21,6 +21,8 @@ pub(super) struct Port {
     pub contact: Option<Contact>,
     pub awaiting: bool,
     pub status: ChargerStatus,
+    pub offline: bool,
+    pub powered: bool,
     pub grant: Option<Grant>,
     pub reservation: Option<Reservation>,
     pub vehicle: Option<String>,
@@ -31,6 +33,13 @@ pub(super) struct Port {
     pub driver_kw: Option<f32>,
     pub driver_kwh: Option<f32>,
     pub preference: Option<Goal>,
+}
+
+impl Port {
+    /// Without a link or a supply, the charger can't hear its operator.
+    pub fn reachable(&self) -> bool {
+        self.powered && !self.offline
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -75,6 +84,13 @@ impl Cpo {
     }
     pub fn cdrs(&self) -> impl Iterator<Item = &Cdr> {
         self.cdrs.values()
+    }
+    /// Drop the sessions that ended, and their CDRs. For a host whose peers
+    /// have received them all and never ask for a list.
+    pub fn forget_settled(&mut self) {
+        self.sessions
+            .retain(|_, s| s.value.status != SessionStatus::Completed);
+        self.cdrs.clear();
     }
     pub fn sessions(&self) -> impl Iterator<Item = &Session> {
         self.sessions.values().map(|r| &r.value)
@@ -132,6 +148,8 @@ impl Cpo {
             Port {
                 equipment,
                 status,
+                offline: false,
+                powered: true,
                 awaiting: false,
                 contact: None,
                 grant: None,
@@ -152,6 +170,25 @@ impl Cpo {
         let location = &self.locations[&site];
         let path = location.id.clone();
         self.push(Method::Put, module::LOCATIONS, &path, json!(location));
+    }
+    /// The operator can't know the state of a charger it can't hear. The last
+    /// status is kept up to date here and published when the link returns.
+    pub(super) fn set_link(&mut self, charger: ChargerId, online: bool) {
+        let Some(port) = self.ports.get_mut(&self.config.evse_uid(charger)) else {
+            return;
+        };
+        port.offline = !online;
+        self.publish_status(charger);
+    }
+    fn publish_status(&mut self, charger: ChargerId) {
+        if let Some(port) = self.ports.get(&self.config.evse_uid(charger)) {
+            let status = if port.offline {
+                EvseStatus::Unknown
+            } else {
+                port.status.into()
+            };
+            self.update_status(charger, status);
+        }
     }
     fn update_status(&mut self, charger: ChargerId, status: EvseStatus) {
         let uid = self.config.evse_uid(charger);
@@ -315,6 +352,7 @@ impl Cpo {
                         attempt,
                         meter_wh: opening,
                         rate: None,
+                        since: None,
                         power_kw: 0.,
                         energy_wh: 0.,
                     },
@@ -331,7 +369,11 @@ impl Cpo {
 
     fn read(&mut self, meter: MeterReading, close: Option<Option<f32>>) {
         let uid = self.config.evse_uid(meter.session.charger);
-        let Some(id) = self.ports.get(&uid).and_then(|p| p.session_id.clone()) else {
+        let Some(port) = self.ports.get(&uid) else {
+            return;
+        };
+        let reachable = port.reachable();
+        let Some(id) = port.session_id.clone() else {
             return;
         };
         let now = self.time();
@@ -401,6 +443,7 @@ impl Cpo {
             port.watch = None;
             port.session_id = None;
         } else if self.config.push
+            && reachable
             && self.clock.tick - charge.last_push >= self.config.push_every_seconds * HZ
         {
             charge.last_push = self.clock.tick;
@@ -430,7 +473,16 @@ impl Cpo {
                 if let Some(port) = self.ports.get_mut(&uid) {
                     port.status = *status;
                 }
-                self.update_status(charger, (*status).into());
+                self.publish_status(charger);
+            }
+            ChargerLinkChanged { online, .. } => self.set_link(charger, *online),
+            // The controller keeps its power while only its EVSE restarts.
+            ChargerPowerChanged { reset, .. }
+                if reset.is_some_and(kwt_server::ResetMode::evse_only) => {}
+            ChargerPowerChanged { powered, .. } => {
+                if let Some(port) = self.ports.get_mut(&uid) {
+                    port.powered = *powered;
+                }
             }
             VehicleConnected {
                 attempt,

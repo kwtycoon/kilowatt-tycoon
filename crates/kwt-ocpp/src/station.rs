@@ -177,15 +177,6 @@ pub struct Station {
     pub(super) reservation: Option<Reservation>,
 }
 
-fn other_limits(outlet: &Outlet) -> Vec<PowerConstraint> {
-    outlet
-        .constraints
-        .iter()
-        .filter(|(source, _)| source.as_str() != "ocpp")
-        .map(|(_, limit)| *limit)
-        .collect()
-}
-
 impl Station {
     /// Provision before the first vehicle arrives. For an existing
     /// transaction use restore so its original CSMS mapping is preserved.
@@ -196,12 +187,18 @@ impl Station {
         epoch: DateTime<Utc>,
     ) -> Result<Self, String> {
         let outlet = network.outlet(charger).ok_or("unknown charger")?;
+        Self::attach(outlet, Timeline::new(network, epoch)?, version)
+    }
+    /// The same station for a host without a [`Network`]. The outlet has to
+    /// be as it was at the timeline's cursor. Pass everything that happens
+    /// afterwards to [`Self::limited`] and [`Self::observe`].
+    pub fn attach(outlet: &Outlet, clock: Timeline, version: Version) -> Result<Self, String> {
         if outlet.contact.is_some() || outlet.constraints.contains_key("ocpp") {
             return Err("existing OCPP state or contact requires a matching checkpoint".into());
         }
         Ok(Self {
             version,
-            clock: Timeline::new(network, epoch)?,
+            clock,
             equipment: outlet.equipment(),
             retired: false,
             supply: if outlet.controller_powered() {
@@ -223,7 +220,7 @@ impl Station {
             transactions: BTreeMap::new(),
             profiles: Profiles::default(),
             applied: None,
-            others: other_limits(outlet),
+            others: outlet.limits_except("ocpp").collect(),
             reported_limit: None,
             commands: Commands::default(),
             unlocks: BTreeMap::new(),
@@ -340,10 +337,14 @@ impl Station {
         self.read_limits(network);
         self.observe(&batch, network.tick)
     }
+    /// The limits from everyone else. Set them before observing a batch.
+    pub fn limited(&mut self, outlet: &Outlet) {
+        self.others = outlet.limits_except("ocpp").collect();
+    }
     pub(super) fn read_limits(&mut self, network: &Network) {
         self.others = network
             .outlet(self.charger())
-            .map(other_limits)
+            .map(|outlet| outlet.limits_except("ocpp").collect())
             .unwrap_or_default();
     }
     /// Only full, contiguous batches are accepted. Each call is timestamped
@@ -458,13 +459,14 @@ impl Station {
     }
     pub(super) fn boot(&mut self, trigger: bool, reset: bool) {
         let serial = format!("{}-{}", self.charger().location.0, self.charger().serial);
+        let model = self.equipment.model();
         let boot = match self.version {
             Version::V16 => {
-                json!({"chargePointVendor":"Kilowatt Tycoon","chargePointModel":"KWT","chargePointSerialNumber":serial})
+                json!({"chargePointVendor":"Kilowatt Tycoon","chargePointModel":model,"chargePointSerialNumber":serial})
             }
             Version::V201 => {
                 json!({"reason":if trigger {"Triggered"}else if reset {"RemoteReset"}else{"PowerUp"},
-                "chargingStation":{"model":"KWT","vendorName":"Kilowatt Tycoon","serialNumber":serial}})
+                "chargingStation":{"model":model,"vendorName":"Kilowatt Tycoon","serialNumber":serial}})
             }
         };
         self.enqueue("BootNotification", boot, Origin::Boot);

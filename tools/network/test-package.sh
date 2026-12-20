@@ -137,7 +137,7 @@ node --test test-serve.mjs
 node node_modules/@kwt/host/smoke.mjs
 # Run from outside node_modules as a new application using only the public package.
 cp "$checks/test-connected.mjs" "$checks/test-routing.mjs" "$checks/protocol-fixture.mjs" \
-    "$checks/test-recovery.mjs" "$checks/test-billing.mjs" .
+    "$checks/test-recovery.mjs" "$checks/test-billing.mjs" "$checks/test-online.mjs" .
 node node_modules/@kwt/host/examples/protocol-host.mjs
 node node_modules/@kwt/host/examples/scenario.mjs > scenario.json
 node --input-type=module <<'JS'
@@ -148,4 +148,4 @@ assert.equal(run.replay_matched, true)
 assert.notEqual(run.early.events_sha256, run.late.events_sha256)
 console.log('Restored two-site scenario matched all', run.early.event_count, 'events and totals')
 JS
-node --test test-contract.mjs test-connected.mjs test-routing.mjs test-recovery.mjs test-billing.mjs
+node --test test-contract.mjs test-connected.mjs test-routing.mjs test-recovery.mjs test-billing.mjs test-online.mjs

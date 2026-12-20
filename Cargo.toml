@@ -1,6 +1,10 @@
 [workspace]
-members = ["crates/kwt-engine", "crates/kwt-company", "crates/kwt-server", "crates/kwt-ocpp", "crates/kwt-ocpi"]
-default-members = ["."]
+members = [
+    "crates/kwt-engine", "crates/kwt-company", "crates/kwt-server",
+    "crates/kwt-ocpp", "crates/kwt-ocpi", "crates/kwt-openadr", "tests/inventory",
+]
+# Keep the source-only control check in ordinary cargo test runs.
+default-members = [".", "tests/inventory"]
 resolver = "3"
 
 [workspace.package]
@@ -55,7 +59,7 @@ v2 = [
     "bevy/bevy_gltf", "bevy/jpeg", "bevy/bevy_post_process", "bevy/bevy_anti_alias",
 ]
 # Bind the in-process company and protocol libraries without solo transports.
-host-protocols = ["company", "dep:kwt-ocpp", "dep:kwt-ocpi"]
+host-protocols = ["company", "dep:kwt-ocpp", "dep:kwt-ocpi", "dep:kwt-openadr"]
 # Only contract generation and verification need schema reflection.
 host-schema = [
     "host-protocols", "dep:schemars", "kwt-company/schema",
@@ -63,14 +67,12 @@ host-schema = [
 ]
 default = ["v2", "ocpp", "openadr", "ocpi"]
 headless = ["ocpp", "openadr", "ocpi"]
-# Use dynamic linking for faster native compilation (not supported for WASM)
-native = ["graphics", "bevy/dynamic_linking"]
 # OCPP 1.6J WebSocket streaming (requires an endpoint)
-ocpp = ["graphics", "dep:kwt-ocpp", "dep:tokio-tungstenite", "dep:futures-util"]
-# OpenADR 3.0 DER message feed
-openadr = ["graphics", "dep:openleadr-wire"]
+ocpp = ["graphics", "dep:kwt-server", "dep:kwt-ocpp", "dep:tokio-tungstenite", "dep:futures-util"]
+# OpenADR 3.1 energy signals and reports
+openadr = ["graphics", "dep:kwt-openadr"]
 # OCPI 2.3.0 roaming feed in solo mode
-ocpi = ["graphics", "dep:kwt-ocpi"]
+ocpi = ["graphics", "dep:kwt-server", "dep:kwt-ocpi"]
 
 [dependencies]
 schemars = { workspace = true, optional = true }
@@ -82,7 +84,6 @@ bevy_northstar = { workspace = true, features = ["render"], optional = true }
 bevy_ecs_tiled = { version = "0.16.2", default-features = false, features = ["render", "png", "text"], optional = true }
 bevy_ecs_tilemap = { version = "0.20", optional = true }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 base64 = { version = "0.22", optional = true }
 flate2 = { version = "1", optional = true }
 crc32fast = { version = "1", optional = true }
@@ -93,10 +94,13 @@ chrono = { version = "0.4", default-features = false, features = ["std", "serde"
 rust_decimal = { version = "1.40", features = ["serde"] }
 kwt-ocpp = { path = "crates/kwt-ocpp", optional = true }
 kwt-ocpi = { path = "crates/kwt-ocpi", optional = true }
-openleadr-wire = { version = "0.1", default-features = false, optional = true }
+kwt-openadr = { path = "crates/kwt-openadr", optional = true }
 
 # Native-only dependencies
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Match the schema tests' JSON features. Otherwise glTF and Bevy PBR rebuild
+# when moving between a desktop game and the full workspace tests.
+serde_json = { version = "1", features = ["alloc"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync"], optional = true }
 reqwest = { version = "0.12", features = ["json", "rustls-tls"], optional = true }
 tokio-tungstenite = { version = "0.28", features = ["rustls-tls-webpki-roots"], optional = true }
@@ -108,15 +112,15 @@ path = "examples/dirtworks.rs"
 required-features = ["headless"]
 
 [target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
-wiremock = "0.6"
-# Read the existing UI action enums in the native inventory test.
-syn = { version = "2", features = ["full", "visit"] }
+# Keep the renderer's futures features identical between playing and testing.
+tiny_http = "0.12"
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"
 
 # WASM-only dependencies
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+serde_json = "1"
 wasm-bindgen = "0.2"
 # Required by the async imports generated in v2/live/web_assets.rs.
 wasm-bindgen-futures = { version = "0.4", optional = true }
@@ -125,19 +129,35 @@ reqwest = { version = "0.12", default-features = false, features = ["json"], opt
 js-sys = { version = "0.3", optional = true }
 web-sys = { version = "0.3", features = ["HtmlAudioElement", "HtmlMediaElement", "Document", "Window", "Location", "WebSocket", "BinaryType", "MessageEvent", "Storage"], optional = true }
 
-# Enable optimization in dev for faster runtime
+# One incremental profile for checking, testing and playing locally. Keep
+# source locations in our backtraces and skip code optimization in the UI.
 [profile.dev]
+opt-level = 0
+debug = "line-tables-only"
+
+# Full Bevy debug info makes every relink expensive. The simulation still
+# needs some optimization when a test advances thousands of station ticks.
+[profile.dev.package."*"]
+opt-level = 1
+debug = 0
+
+[profile.dev.package.kwt-engine]
 opt-level = 1
 
-# Enable full optimization for dependencies in dev
-[profile.dev.package."*"]
-opt-level = 3
+[profile.dev.package.kwt-server]
+opt-level = 1
 
-# Trunk runs wasm-bindgen over the whole game. Keep the local WebAssembly
-# build small without removing native debug information.
+[profile.dev.package.kwt-company]
+opt-level = 1
+
+# Keep Trunk's existing code size and runtime settings independent of desktop.
 [profile.wasm-dev]
 inherits = "dev"
+opt-level = 1
 debug = 0
+
+[profile.wasm-dev.package."*"]
+opt-level = 3
 
 # Release optimizations
 [profile.release]

@@ -309,6 +309,6 @@ After that, the server configuration, Company and connected game each need chang
 
 **Two build details.** `headless`, traffic and navigation exist only with the `northstar` feature, so plain `cargo test -p kwt-engine` skips the Station tests. Use `--features northstar`. Also, `Charger<O>` is a different type for each host's `O`. A system written with the wrong one compiles and silently matches nothing.
 
-**Test gaps.** Refits, outside limits, reservations and custom traffic are tested only through `kwt-server`, not in the engine. The refit tests stop within 3 seconds or have no traffic, so they missed suspected bug 1. [refit.rs](../crates/kwt-engine/tests/refit.rs) now covers it.
+**Test gaps.** Refits, outside limits, reservations and custom traffic are tested only through `kwt-server`, not in the engine. The refit tests stop within 3 seconds or have no traffic, so they missed suspected bug 1. [refit.rs](../crates/kwt-engine/tests/simulation/refit.rs) now covers it.
 
 **Older guides to read with care.** [SPEC_GRID_POWER.md](SPEC_GRID_POWER.md) describes voltage, imbalance and heat rules the engine doesn't have. [SIMULATION_ENGINE.md](SIMULATION_ENGINE.md) describes much of the finished extraction as future work. [BREAKER_PANELS.md](BREAKER_PANELS.md) is accurate.

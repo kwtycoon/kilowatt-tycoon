@@ -246,7 +246,7 @@ impl Cpo {
         let port = self.ports.get(&self.config.evse_uid(attempt.charger()))?;
         port.contact
             .as_ref()
-            .filter(|c| port.awaiting && c.attempt == attempt)
+            .filter(|c| port.reachable() && port.awaiting && c.attempt == attempt)
     }
     pub(super) fn bound_visit(&self, token: &Token) -> Option<&str> {
         self.bindings
@@ -273,7 +273,7 @@ impl Cpo {
     ) -> Result<(), String> {
         let c = self
             .waiting(attempt)
-            .ok_or("contact is not awaiting admission")?;
+            .ok_or("contact is not awaiting admission, or its charger is offline")?;
         let key = token.key();
         if !token.valid()
             || !self.config.permits(&token.country_code, &token.party_id)

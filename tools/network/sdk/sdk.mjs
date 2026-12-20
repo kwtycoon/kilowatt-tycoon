@@ -1,6 +1,6 @@
 // Filesystem-free object API shared by Node and worker hosts. The Wasm
 // bindings remain available for callers that already hold serialized JSON.
-import { GameCompany, OcpiCpo, OcppStation } from './kwt_host.js'
+import { GameCompany, OcpiCpo, OcppStation, OpenAdrVen } from './kwt_host.js'
 import { OcpiCommand, OcpiMethod, OcpiModule, OcpiStatus } from './contract.mjs'
 import { encode } from './encode.mjs'
 
@@ -69,6 +69,10 @@ export function takeOcpp(station) {
 
 export function createCpo(company, config = {}) {
   return new OcpiCpo(company, encode(config))
+}
+
+export function createVen(company, config) {
+  return new OpenAdrVen(company, encode(config))
 }
 
 export function ocpiCommand(action, requestId, body) {

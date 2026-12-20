@@ -62,6 +62,18 @@ pub fn fault_to_ocpp_error(fault: kwt_server::FaultType) -> ChargePointErrorCode
     }
 }
 
+/// ChargeX's shared error codes, for the faults that have one.
+pub const CHARGEX: &str = "https://chargex.inl.gov";
+pub fn chargex_code(fault: kwt_server::FaultType) -> Option<&'static str> {
+    use kwt_server::FaultType;
+    match fault {
+        FaultType::CableDamage => Some("CX001"),
+        FaultType::GroundFault => Some("CX002"),
+        FaultType::CableTheft => Some("CX026"),
+        _ => None,
+    }
+}
+
 pub use rust_ocpp::v1_6::messages;
 
 crate::wire::messages! {

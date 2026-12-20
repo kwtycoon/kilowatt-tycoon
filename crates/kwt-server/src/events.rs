@@ -35,6 +35,9 @@ pub struct MeterReading {
     /// Price actually applied to this interval's energy. None on a
     /// standalone opening or closing sample without additional delivery.
     pub rate: Option<EnergyRate>,
+    /// Where this interval began. Omitted when it lasted one tick.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
     /// Physical register, cumulative for this installation.
     pub meter_wh: f64,
     /// Delivered in this session alone.

@@ -33,8 +33,50 @@ fn starts(
     }
 }
 
+/// One charger as its protocols see it. These rules turn its state into
+/// [`Transition`]s for any host, whatever world its drivers live in.
 impl Outlet {
-    fn start(&mut self, events: &mut Vec<Transition>) {
+    /// `serial` and `wh` continue the session numbers and energy register of
+    /// a charger that was in use before. A new one starts at zero.
+    pub fn new(
+        charger_id: ChargerId,
+        pad: (i32, i32),
+        rating: f32,
+        leads: kwt_engine::charger::LeadSet,
+        serial: u64,
+        wh: f64,
+    ) -> Self {
+        Self {
+            charger_id,
+            pad,
+            rating,
+            leads: (0..leads.count()).map(|i| leads.standard(i)).collect(),
+            session_serial: serial,
+            opening_wh: wh,
+            wh,
+            register: kwt_engine::control::Register { wh, ..default() },
+            ..default()
+        }
+    }
+
+    /// The next cable connection. Its energy counts from here.
+    pub fn begin_attempt(&mut self, number: u64) {
+        if self.attempt != number {
+            self.opening_wh = self.wh;
+            self.attempt = number;
+        }
+    }
+
+    /// Advance the register by what this driver received since `before`.
+    pub fn deliver(&mut self, before: f32, kwh: f32) {
+        if self.metered_attempt != Some(self.attempt) {
+            self.register.open(before);
+            self.metered_attempt = Some(self.attempt);
+        }
+        self.register.read(kwh);
+    }
+
+    pub fn start(&mut self, events: &mut Vec<Transition>) {
         let Some(contact) = self.contact.as_mut() else {
             return;
         };
@@ -57,7 +99,7 @@ impl Outlet {
         });
     }
 
-    pub(super) fn connect(
+    pub fn connect(
         &mut self,
         visit: &str,
         vehicle_id: Option<&str>,
@@ -93,7 +135,7 @@ impl Outlet {
         }
     }
 
-    pub(super) fn end_reservation(&mut self, reason: ReservationEnd, events: &mut Vec<Transition>) {
+    pub fn end_reservation(&mut self, reason: ReservationEnd, events: &mut Vec<Transition>) {
         if let Some(r) = self.reservation.take() {
             events.push(Transition::ReservationEnded {
                 charger: self.charger_id,
@@ -105,10 +147,10 @@ impl Outlet {
 
     /// Applied controls are visible between steps. kW and Wh change only
     /// in the physical delivery system.
-    pub(super) fn hardware(
+    pub fn hardware<O>(
         &mut self,
-        c: &Charger,
-        binding: &Binding,
+        c: &Charger<O>,
+        limit_until: Option<u64>,
         control: &OutletControl,
         events: &mut Vec<Transition>,
     ) {
@@ -143,9 +185,9 @@ impl Outlet {
             self.fault_reported = true;
             events.push(Transition::FaultDetected { charger, fault });
         }
-        if (self.limit, self.limit_until) != (control.ceiling_kw, binding.expires) {
+        if (self.limit, self.limit_until) != (control.ceiling_kw, limit_until) {
             self.limit = control.ceiling_kw;
-            self.limit_until = binding.expires;
+            self.limit_until = limit_until;
             events.push(Transition::LimitChanged {
                 charger,
                 kw: self.limit,
@@ -177,7 +219,7 @@ impl Outlet {
         }
     }
 
-    pub(super) fn hardware_status(&self, c: &Charger) -> ChargerStatus {
+    pub fn hardware_status<O>(&self, c: &Charger<O>) -> ChargerStatus {
         if c.isolated {
             ChargerStatus::Unavailable
         } else if c.current_fault.is_some() || c.rack_offline() {
@@ -201,10 +243,13 @@ impl Outlet {
         }
     }
 
-    pub(super) fn read_meter(
+    /// `since` is the tick at which this interval's energy began to flow. It
+    /// may be omitted for an interval of one tick.
+    pub fn read_meter<O>(
         &mut self,
-        c: &Charger,
+        c: &Charger<O>,
         rate: Option<EnergyRate>,
+        since: Option<u64>,
         events: &mut Vec<Transition>,
     ) {
         if c.is_charging && !self.charging {
@@ -231,6 +276,7 @@ impl Outlet {
                 attempt: *attempt,
                 power_kw: self.kw,
                 rate,
+                since,
                 meter_wh: self.wh,
                 energy_wh: self.wh - self.opening_wh,
             };
@@ -262,9 +308,13 @@ impl Outlet {
         }
         self.charging = c.is_charging;
         self.engaged = c.connectors.engaged;
-        if self.engaged.is_none()
-            && let Some(contact) = self.contact.take()
-        {
+        if self.engaged.is_none() {
+            self.disconnect(events);
+        }
+    }
+
+    pub fn disconnect(&mut self, events: &mut Vec<Transition>) {
+        if let Some(contact) = self.contact.take() {
             self.awaiting_admission = false;
             events.push(Transition::VehicleDisconnected(contact));
         }

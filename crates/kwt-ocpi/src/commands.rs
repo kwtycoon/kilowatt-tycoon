@@ -179,6 +179,7 @@ impl Cpo {
                     .iter()
                     .find(|e| evse.is_some_and(|s| s.eq_ignore_ascii_case(&e.uid)))
                     .and_then(|e| self.ports.get(&e.uid))
+                    .filter(|port| port.reachable())
                     .and_then(|port| port.contact.as_ref())
                     .filter(|c| {
                         connector.is_some_and(|s| s == c.attempt.connector.number.to_string())
@@ -203,6 +204,9 @@ impl Cpo {
                 else {
                     return self.command_response(UnknownSession);
                 };
+                if !self.ports[&record.value.evse_uid].reachable() {
+                    return self.command_response(Rejected);
+                }
                 let session = record.charge.as_ref().unwrap().key;
                 callback.target = Some(Target::Stop(session));
                 Operation::Stop { session }
@@ -224,6 +228,9 @@ impl Cpo {
                     self.callback(&callback.path, CommandResultType::UnknownReservation);
                     return self.command_response(Accepted);
                 };
+                if !self.ports[&booking.uid].reachable() {
+                    return self.command_response(Rejected);
+                }
                 let operation = Operation::CancelReservation {
                     charger: self.ports[&booking.uid].equipment.id,
                     id: booking.hold.id.clone(),

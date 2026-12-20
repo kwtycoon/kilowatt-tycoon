@@ -1,0 +1,15 @@
+[package]
+name = "kwt-control-inventory"
+version.workspace = true
+edition = "2024"
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# Validate the sources and catalogs without linking the game.
+[[test]]
+name = "control_inventory"
+path = "control_inventory.rs"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+syn = { version = "2", default-features = false, features = ["full", "parsing", "visit"] }

@@ -129,6 +129,17 @@ impl InstalledCharger {
         }
     }
 
+    /// The model name a charger gives its operator, such as `DCFC-150kW`.
+    pub fn model(&self) -> String {
+        let mcs = ConnectorStandard::Mcs;
+        let family = match self.charger_type() {
+            _ if self.connectors.iter().any(|(_, s)| *s == mcs) => "MCS",
+            ChargerType::DcFast => "DCFC",
+            ChargerType::AcLevel2 => "AC-L2",
+        };
+        format!("{family}-{}kW", self.rating_kw)
+    }
+
     /// Nominal delivery voltage for converting current limits. Shared
     /// with the game's equipment inventory, independent of grid service.
     pub fn nominal_voltage(&self) -> u16 {

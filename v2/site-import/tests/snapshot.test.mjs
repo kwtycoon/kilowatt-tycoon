@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import * as demo from '../demo/network.mjs'
-import { pilotMeters, sites as pilotSites } from '../adapters/pilot.mjs'
 import { placement, project } from '../../../assets/js/site/projection.js'
 import { opening, readOpening } from '../../../assets/js/site/opening.js'
 import { serve } from '../host/server.mjs'
@@ -17,43 +16,6 @@ function read(site) {
     vehicles: new Map(Object.entries(snapshot.vehicles)),
     limits_kw: new Map(Object.entries(snapshot.limits_kw ?? {})) }
 }
-
-test('the pilot accepts only the same station, physical attempt, OCPP transaction and lead', () => {
-  const [express] = pilotSites
-  const session = {
-    status: 'ACTIVE', location_id: express.id, evse_uid: 'DC-01',
-    connector_id: '2', id: 'DC-01-8',
-  }
-  const sample = {
-    timestamp: '2026-12-17T18:00:03Z',
-    sampledValue: [{ measurand: 'Power.Active.Import', value: 20000, unitOfMeasure: { unit: 'W' } }],
-  }
-  const wire = {
-    eventType: 'Updated', evse: { id: 1, connectorId: 2 },
-    transactionInfo: { transactionId: 'uuid' }, meterValue: [sample],
-  }
-  const event = {
-    source: 'ocpp', direction: 'out', action: 'TransactionEvent',
-    station: 'DC-01', attempt: 8, transaction: 'uuid', payload: [2, 'call', 'TransactionEvent', wire],
-  }
-  const snapshot = {
-    protocol: 'ocpp2.0.1', peers: { 'DC-01': { transaction: 'uuid' } }, feed: [event],
-  }
-  const read = (patch = {}, overrides = {}) => pilotMeters(express, [{ ...session, ...patch }],
-    { ...snapshot, ...overrides }).get(session.id)
-  const meter = read()
-  assert.equal(meter.sampledValue[0].location, 'Outlet')
-  assert.equal(meter.sampledValue[0].value, 20000)
-  assert.equal(meter.timestamp, sample.timestamp)
-  assert.equal(read({ connector_id: '1' }), undefined)
-  assert.equal(read({ location_id: 'first-street' }), undefined)
-  assert.equal(read({}, { stale: true }), undefined)
-  assert.equal(read({}, { feed: [{ ...event, station: 'DC-02' }] }), undefined)
-  assert.equal(read({}, { feed: [{ ...event, attempt: 7 }] }), undefined)
-  assert.equal(read({}, { peers: { 'DC-01': { transaction: 'other' } } }), undefined)
-  wire.transactionInfo.transactionId = 'other'
-  assert.equal(read(), undefined)
-})
 
 test('restrict owner, location, active session and connector before disclosing fields', () => {
   const data = read(site)

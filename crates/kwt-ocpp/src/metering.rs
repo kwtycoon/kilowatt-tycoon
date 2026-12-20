@@ -194,7 +194,15 @@ impl Station {
                         } else {
                             v16::ChargePointErrorCode::NoError
                         });
-                json!({"connectorId":number,"errorCode":error,"status":status,"timestamp":self.time()})
+                let mut payload = json!({"connectorId":number,"errorCode":error,"status":status,"timestamp":self.time()});
+                if let Some(fault) = self.fault {
+                    payload["info"] = json!(fault.display_name());
+                    if let Some(code) = v16::chargex_code(fault) {
+                        payload["vendorId"] = json!(v16::CHARGEX);
+                        payload["vendorErrorCode"] = json!(code);
+                    }
+                }
+                payload
             };
             self.notify("StatusNotification", payload);
         }

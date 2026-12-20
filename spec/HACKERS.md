@@ -50,7 +50,7 @@ All attacks produce observable anomalies across OCPP, OCPI, and OpenADR protocol
 2. `DynamicPricingConfig::effective_price()` checks for an active override before computing the normal price. When active, it returns the override value ($0.01).
 3. This propagates through **two critical paths**:
    - **Game revenue** (`driver.rs`): `revenue = charge_received_kwh * effective_price()` — the player's actual income tanks.
-   - **OCPI CDR billing** (`ocpi/message_gen.rs`): `total_cost = kwh * effective_price()` — the billing record sent to roaming partners shows the slashed price.
+   - **OCPI CDR billing** (`kwt-ocpi`): `total_cost = kwh * effective_price()` — the billing record sent to roaming partners shows the slashed price.
 
 **Worked example:**
 
@@ -244,9 +244,9 @@ All protocol events fall into two categories:
 | Implicit | MeterValues | `Power.Active.Import` spikes to rated max across all chargers simultaneously | Overload active |
 | Implicit | StatusNotification | `status: Faulted`, `error_code: OverTemperature` | Overload → transformer fire |
 | Implicit | SetChargingProfile | `chargingRateUnit: W`, `limit` jumps to rated max | Overload forces max power |
-| Explicit | StatusNotification | `status: Faulted`, `error_code: OtherError`, `vendor_id: "KilowattTycoon"`, `vendor_error_code: "CYBER_OVERLOAD"`, `info: "CyberAttack: TransformerOverload"` | Overload attack starts |
-| Explicit | StatusNotification | `vendor_error_code: "CYBER_PRICE_SLASH"`, `info: "CyberAttack: PriceManipulation"` | Price slash attack starts |
-| Explicit | StatusNotification | `info: "CyberAttack: Mitigated by Agentic SOC"`, `status: Available` | Agentic SOC auto-terminates attack |
+| Explicit | DataTransfer | `vendorId: "KilowattTycoon"`, `messageId: "CYBER_OVERLOAD"`, `data: "CyberAttack: TransformerOverload"` | Overload attack starts |
+| Explicit | DataTransfer | `messageId: "CYBER_PRICE_SLASH"`, `data: "CyberAttack: PriceManipulation"` | Price slash attack starts |
+| Explicit | DataTransfer | `messageId: "CYBER_MITIGATED"`, `data: "CyberAttack: … mitigated by Agentic SOC"` | Agentic SOC auto-terminates attack |
 
 ### 7.2 OCPI (2.3.0)
 
@@ -258,7 +258,7 @@ All protocol events fall into two categories:
 | Implicit | EVSE Status | `status: OutOfOrder` | Overload → transformer fire |
 | Explicit | Incident log | `object_type: "Incident"`, `action: "CyberAttack"`, attack type, affected charger IDs | Any attack starts |
 
-### 7.3 OpenADR (3.0)
+### 7.3 OpenADR (3.1)
 
 | Signal Type | Event Type | Key Fields | Trigger |
 |-------------|-----------|------------|---------|
@@ -306,9 +306,6 @@ At the end of each game day (`OnEnter(AppState::DayEnd)`):
 | `src/systems/sprite.rs` | Add `HackingGlitchVfx`, `HackerLootBubble` VFX components |
 | `src/resources/mod.rs` | Init `DailyHackerTracker`, `HackerOverloadActive`, `HackerPriceOverride` |
 | `src/states/mod.rs` | Add hacker entities to day-end cleanup |
-| `src/ocpp/message_gen.rs` | Add `ocpp_hacker_event_system` |
-| `src/ocpp/mod.rs` | Register OCPP hacker system |
-| `src/ocpi/message_gen.rs` | Add `ocpi_hacker_event_system` |
-| `src/ocpi/mod.rs` | Register OCPI hacker system |
-| `src/openadr/message_gen.rs` | Add `openadr_hacker_event_system` |
-| `src/openadr/mod.rs` | Register OpenADR hacker system |
+| `src/protocols/ocpp.rs` | `ocpp_attack_system` |
+| `src/protocols/ocpi.rs` | `ocpi_attack_system` |
+| `src/openadr.rs` | Add and register `openadr_attack_system` |

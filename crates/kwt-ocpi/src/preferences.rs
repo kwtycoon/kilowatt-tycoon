@@ -60,6 +60,9 @@ impl Cpo {
             return self.ok(json!(NotPossible));
         }
         let port = &self.ports[&session.evse_uid];
+        if !port.reachable() {
+            return self.ok(json!(NotPossible));
+        }
         if matches!(prefs.profile_type, ProfileType::Cheap | ProfileType::Green) {
             return self.ok(json!(ProfileTypeNotSupported));
         }
@@ -125,7 +128,7 @@ impl Cpo {
             let Some(id) = &port.session_id else { continue };
             if now >= goal.departure {
                 port.preference = None;
-            } else if now >= goal.review {
+            } else if now >= goal.review && port.reachable() {
                 goal.review = now + REVIEW;
                 port.preference = Some(goal);
                 let kw = required_kw(goal.kwh, self.sessions[id].value.kwh, goal.departure - now)

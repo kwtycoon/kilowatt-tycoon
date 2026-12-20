@@ -1,21 +1,18 @@
 # Running a network of simulated charging sites
 
-**Design and local pilot · v2 design baseline `a265a27` · [run the pilot](../tools/network/README.md)**
+**Design · v2 design baseline `a265a27` · [run a live network](../tools/network/README.md#run-a-live-network-on-your-own-servers)**
 
 An operator starts a network, signs in from a browser and visits any site. Another operator sees the same drivers, meter readings and faults. Closing both tabs leaves the chargers connected. A backend limit changes actual energy delivery and a partner can retrieve the resulting inventory and availability.
 
 Both the game and [`kwt-server`](../crates/kwt-server/Cargo.toml) use [`kwt-engine`](SIMULATION_ENGINE.md#crate-boundaries). The server runs the full Bevy simulation headlessly, including vehicle movement, queues and the time spent handling a connector. First [prove Quick Charge Express](#one-site-proof) at real speed. Then [benchmark ten copies](#ten-site-benchmark) on the same machine. Use the measurements to decide how many sites one runner can host.
 
-## Implemented pilot
+## What runs today
 
-Run `tools/network/run.sh` from the repo root. [Setup and scope](../tools/network/README.md) covers sign-in, live protocol options, inventory pulls and the repair-order API. [Measurements](NETWORK_BENCHMARK.md) cover the one-site proof, ten-world baseline and two-site protocol tests.
-
-* [The owner](../tools/network/runtime.py) drives one native [network](../crates/kwt-server/src/network.rs). Each site owns a Bevy world. The network owns company cash, the fleet manager and the technician calendar. The owner checkpoints the network in SQLite and verifies the remaining journal replay before reconnecting.
-* The [native scale runner](../tools/network/README.md#hundreds-of-native-sites) exercises hundreds of sites and thousands of chargers with the same network coordinator. Each site runs at full speed even when the host requests only aggregate totals or views one site. [Measure connected capacity separately](NETWORK_BENCHMARK.md#native-networks) before expanding the browser pilot.
-* [The console](../tools/network/dashboard.js) interpolates poses and shows measured power, visits, physical connector stages and activity. The console also uses the [game’s F2 monitor](../assets/js/protocol_feed.js) to trace [simulated driver tokens](../tools/network/README.md#follow-a-driver) across protocols. The pilot still launches one-time imports.
+* The [live network host](../tools/network/README.md#run-a-live-network-on-your-own-servers) runs a network in real time with a CSMS, a roaming partner, a utility and the 3D game. It replaced an earlier Python pilot with its own protocol code and web console.
+* The [native scale runner](../tools/network/README.md#hundreds-of-native-sites) exercises hundreds of sites and thousands of chargers with the same network coordinator. Each site runs at full speed even when the host requests only aggregate totals or views one site. [Measurements](NETWORK_BENCHMARK.md) cover the one-site proof, the ten-world baseline and these larger networks.
 * The [network interface](NETWORK_INTERFACE.md) defines durable equipment, attempt and session IDs, command outcomes, event replay and checkpoint compatibility for the game and host integrations.
 * [Connected play](CONNECTED_PLAY.md) in the normal 3D game accepts a continuous stream of network observations and returns commands and control requests. The embedding page provides transport and login. The [two-tab test](../v2/tests/network-3d.mjs) exercises a network-wide handoff, independent cameras and site selection, interpolation and resync.
-* The local pilot exercises E0–E8 and the browser and inventory portions of E9, including [read-only site imports](BROWSER_VIEWER.md) through OCPI. Independent CSMS testing, partner interoperability, long-running recovery, cloud hosting and synchronization over a deployed connection remain separate gates. Current measurements apply to this machine and workload only.
+* Independent CSMS testing, partner interoperability, long-running recovery, cloud hosting and synchronization over a deployed connection remain separate gates. Current measurements apply to this machine and workload only.
 
 ## Runner dependencies
 
@@ -158,7 +155,7 @@ Resolve a site template or explicit layout into [`SiteGrid`](../crates/kwt-engin
 
 For installed hosts, follow the [network and partner mapping](PROTOCOL_INTEGRATION.md#sharing-a-backend-across-companies). Use the assigned code for both the CSMS endpoint and the CPO inventory. The game’s local feed has a separate display namespace.
 
-In v2, [`network_charger_id`](../src/protocol_session.rs) preserves first-site names and prefixes later sites. [PortsRegistry](../src/ocpp/ports_registry.rs) tracks connector commissioning. [OCPI session numbering](../src/ocpi/queue.rs) starts locally. Preserve these conventions for existing game exports. Independent worlds need explicit namespacing to prevent identical local counters or `chg_01` labels from colliding. Never expose a Bevy `Entity` as an external ID.
+In v2, [`public_name`](../src/protocols.rs) preserves first-site names and prefixes later sites. The [port registry](../src/protocols/ocpp.rs) tracks connector commissioning. OCPI session numbers start again in each game. Preserve these conventions for existing game exports. Independent worlds need explicit namespacing to prevent identical local counters or `chg_01` labels from colliding. Never expose a Bevy `Entity` as an external ID.
 
 For edits, validate the expected revision and preview the inventory diff. Apply a valid revision at a tick boundary. A tariff can have an effective time. Drain affected outlet transactions before planned hardware replacement, backend changes or removal. A fault can force an earlier transfer. Close the old transaction and preserve its mapping for late messages and receipts.
 
@@ -176,13 +173,13 @@ The [native station configuration](../crates/kwt-server/src/lib.rs) defaults to 
 
 The [traffic generator](../crates/kwt-engine/src/headless/demand.rs) samples realistic requests on the local clock. Arrival probability follows the local hour. Random draws depend on seed, site and elapsed second so a repeated local hour receives fresh arrivals. Use [custom demand or accelerated waves](PROTOCOL_INTEGRATION.md#configure-demand) for experiments. Explicit scenarios and fleet bookings retain their own timing.
 
-In the connected part of E7, have the host read sockets concurrently. Keep deadlines, heartbeat and bounded reconnect retries per station. Measure the [existing thread-per-connection design](../src/ocpp/connection.rs) before changing transport. Earlier work at `3d93ed4` on `jw/ocppclient` offers examples of scripted setup, epoch selection and assertions.
+In the connected part of E7, have the host read sockets concurrently. Keep deadlines, heartbeat and bounded reconnect retries per station. Measure the [existing thread-per-connection design](../src/protocols/mirror.rs) before changing transport. Earlier work at `3d93ed4` on `jw/ocppclient` offers examples of scripted setup, epoch selection and assertions.
 
 ## Recovery
 
 At a completed tick, [`Network::checkpoint`](../crates/kwt-server/src/checkpoint.rs) captures the company and every [engine station](SIMULATION_ENGINE.md#run-a-standalone-station). The [private pipe](../crates/kwt-server/src/pump.rs) accepts `"checkpoint": true` on an advance request and returns an opaque string alongside the normal state. Checkpoints include sites outside the current watch list. Start a fresh process with `{"restore":"<checkpoint>"}` to receive the normal metadata and the full `restored` state. The next batch must start at that tick.
 
-The [local owner](../tools/network/README.md#recovery-and-limits) stores protocol state and delivery records in SQLite alongside the simulation checkpoint. It verifies recovery before enabling external effects. A [campaign save](../src/save/snapshot.rs) restores a playable morning and remains separate from live network recovery.
+The [live network host](../examples/connected/online.mjs) saves the company, its adapters and its players in one file, and repeats an unanswered call under its original ID. A [campaign save](../src/save/snapshot.rs) restores a playable morning and remains separate from live network recovery.
 
 | Step | Persist when introduced | Recovery test |
 | --- | --- | --- |
@@ -191,7 +188,7 @@ The [local owner](../tools/network/README.md#recovery-and-limits) stores protoco
 | E8 | Applied posting IDs, outstanding site results, fleet assignments, bookings, worker location, remaining travel and service acknowledgements | Interrupt between site receipt and company posting, during travel and during repair. Retry with original IDs. Never pay, release or dispatch twice. |
 | E9 | Subscription sequences, partner import cursors and active runner ownership | Replace a runner, reconnect observers and resume a partial inventory pull. Reject stale writers. |
 
-The [bounded OCPP log](../src/ocpp/queue.rs) cannot serve as a recovery journal. Before connecting an external peer, persist pending effects with their originating transitions. On a live restart, record downtime and restart at current UTC without inventing energy or work. Re-evaluate expired limits and missed appointments. Keep unresolved operations visible for reconciliation.
+The [bounded OCPP log](../src/protocols.rs) cannot serve as a recovery journal. Before connecting an external peer, persist pending effects with their originating transitions. On a live restart, record downtime and restart at current UTC without inventing energy or work. Re-evaluate expired limits and missed appointments. Keep unresolved operations visible for reconciliation.
 
 ## Work orders and technician visits
 
@@ -211,7 +208,7 @@ Expose the order, assignment, travel, wait, work and result through status reads
 
 ## Browser and feed
 
-The [browser game](BROWSER_VIEWER.md) can start from either pilot site. The [local adapter](VIEWER_LOCAL.md#connect-the-native-network-pilot) reads OCPI inventory and sessions plus optional OCPP outlet measurements. Each click starts a temporary local game with its own actors, clock, traffic and F2 feed. The console retains network control and its network-wide F2 feed.
+The [browser game](BROWSER_VIEWER.md) can start from a site of a live network. The [local adapter](VIEWER_LOCAL.md#connect-a-live-network) reads its OCPI inventory and sessions. Each click starts a temporary local game with its own actors, clock, traffic and F2 feed.
 
 1. Authenticate the operator and check network membership. Give viewers read access, operators scoped commands and administrators configuration access. Keep credentials out of browsers and logs.
 2. Send a timestamped summary and site snapshot with stable vehicle IDs, position, heading, speed, movement phase, queue and bay assignments, connector progress and meter state. Include event sequence numbers. On gaps, replay retained events or refresh. Bound subscriber queues and flag stale sites.
@@ -227,9 +224,9 @@ Choose one publisher for a given inventory and partner. If an external charge po
 
 ### Publish a simulated network
 
-[`ocpi_location_system`](../src/ocpi/message_gen.rs) currently emits a Location containing a single EVSE per charger. Replaying each as a full Location replacement could erase its siblings. Maintain one complete Location per site in the pilot. Merge by EVSE UID and Connector ID and update parent timestamps on child changes. Retain removal history. A temporary outage changes operational status while the hardware's connector rating stays fixed.
+The [`kwt-ocpi` operator](../crates/kwt-ocpi/src/projection.rs) publishes one Location with all its EVSEs. Merge by EVSE UID and Connector ID and update parent timestamps on child changes. Retain removal history. A temporary outage changes operational status while the hardware's connector rating stays fixed.
 
-The [read-only pilot](../tools/network/inventory.py) implements discovery, static test credentials, complete Locations, pagination and incremental pulls. [Roaming projections](../tools/network/roaming.py) expose Tariffs, Sessions and CDRs. The [connected Company CPO](PROTOCOL_INTEGRATION.md#connect-an-emsp) handles credential exchange, token authorization, pushes, asynchronous commands, charging preferences and schedules. Its [independent eMSP tests](../tools/network/interop/README.md#emsp-regressions) exercise an installed package over HTTPS.
+The [live network host](../examples/connected/online.mjs) serves the modules read-only with a static token. The [connected Company CPO](PROTOCOL_INTEGRATION.md#connect-an-emsp) handles credential exchange, token authorization, pushes, asynchronous commands, charging preferences and schedules. Its [independent eMSP tests](../tools/network/interop/README.md#emsp-regressions) exercise an installed package over HTTPS.
 
 ### Import a partner network
 

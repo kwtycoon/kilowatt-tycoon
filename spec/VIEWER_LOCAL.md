@@ -83,12 +83,12 @@ When the API supplies power in kW, `measurements` takes a Map keyed by session I
 
 Set `traffic` on the site entry in `sites` to start with `'off'`, `'low'`, `'medium'` or `'high'`. Optional `bays` is an ordered list of EVSE UIDs to reserve slots across reads. Optional `pads` maps those slots to game charger tiles. See [layout and equipment](BROWSER_VIEWER.md#layout-and-equipment).
 
-## Connect the native network pilot
+## Connect a live network
 
-Start the [network pilot](../tools/network/README.md#start-locally) with `tools/network/run.sh --demo`. In a second terminal, use the parent directory of the printed `operator.key` path. The [pilot adapter](../v2/site-import/adapters/pilot.mjs) uses `ocpi.key` and `viewer.key` to read the OCPI objects and optional meter feed.
+Start the [live network host](../tools/network/README.md#run-a-live-network-on-your-own-servers) with `KWT_OCPI_TOKEN` set. In a second terminal, use the same token. The [adapter](../v2/site-import/adapters/pilot.mjs) reads the host's OCPI objects.
 
 ```sh
-KWT_PILOT_DIR="/path/to/demo" npm --prefix v2 run viewer -- site-import/adapters/pilot.mjs
+KWT_OCPI_TOKEN=… npm --prefix v2 run viewer -- site-import/adapters/pilot.mjs
 ```
 
-Open [Quick Charge Express](http://127.0.0.1:8790/?site=express) or [First Street](http://127.0.0.1:8790/?site=first-street). Inspect the active visit, then restart to take another reading from the pilot. The game has its own clock and F2 feed.
+Open [Quick Charge Express](http://127.0.0.1:8790/?site=SIM-LOC-site-1) or [First Street](http://127.0.0.1:8790/?site=SIM-LOC-site-2). Inspect the active visit, then restart to take another reading. The game has its own clock and F2 feed.

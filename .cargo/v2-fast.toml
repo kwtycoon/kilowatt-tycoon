@@ -1,5 +1,0 @@
-# Opt in from the repository root. The test profile inherits dev. Keep
-# Bevy and all other dependencies at their existing optimization level.
-[profile.dev.package.kilowatt_tycoon]
-opt-level = 0
-debug = 0

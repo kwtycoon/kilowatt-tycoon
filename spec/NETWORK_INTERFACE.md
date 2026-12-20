@@ -8,13 +8,14 @@ The host owns access checks, network-wide control grants, scheduling, persistenc
 
 Use the [Company package and runnable example](PROTOCOL_INTEGRATION.md) for connected integrations. The simulation exposes typed operations and measurements. The adapters implement the protocol lifecycles and keep their own checkpoints.
 
-| Protocol | Connected Company | Existing stand-alone tools |
+| Protocol | Adapter | Used by |
 | --- | --- | --- |
-| OCPP 1.6J | [kwt-ocpp](../crates/kwt-ocpp/src/lib.rs), one station per physical cabinet | [Solo feed](../src/ocpp/message_gen.rs) with simulated replies and [Python pilot](../tools/network/stations.py) |
-| OCPP 2.0.1 | The same station lifecycle with the [2.0.1 catalogue](../crates/kwt-ocpp/src/v201.rs) | [Python pilot](../tools/network/ocpp201.py) |
-| OCPI 2.3.0 | [kwt-ocpi](../crates/kwt-ocpi/src/lib.rs), one CPO per network | [Solo feed](../src/ocpi/mod.rs) and [local pilot](../tools/network/inventory.py) |
+| OCPP 1.6J | [kwt-ocpp](../crates/kwt-ocpp/src/lib.rs), one station per physical cabinet | the [solo game](../src/protocols/ocpp.rs) with a local CSMS and every connected host |
+| OCPP 2.0.1 | The same station lifecycle with the [2.0.1 catalogue](../crates/kwt-ocpp/src/v201.rs) | every connected host |
+| OCPI 2.3.0 | [kwt-ocpi](../crates/kwt-ocpi/src/lib.rs), one CPO per network | the [solo game](../src/protocols/ocpi.rs) with a local eMSP and every connected host |
+| OpenADR 3.1.0 | [kwt-openadr](../crates/kwt-openadr/src/lib.rs), one VEN per network | the [solo game](../src/openadr.rs) as a feed and every connected host that has a VTN |
 
-The game shares the Rust protocol types. A connected browser only consumes game snapshots and sends player actions. Keep one set of adapters alongside the authoritative Company regardless of the number of tabs. Neither the solo feed nor the Python pilot is needed for the Wasm host.
+The game shares the Rust protocol types. A connected browser only consumes game snapshots and sends player actions. Keep one set of adapters alongside the authoritative Company regardless of the number of tabs. The [live network host](../examples/connected/online.mjs) connects them to real peers.
 
 ## Names and lifetimes
 
@@ -113,7 +114,7 @@ sh tools/network/test-wasm.sh
 sh tools/network/test-company.sh
 ```
 
-The [public API test](../crates/kwt-server/tests/network_api.rs) follows two drivers through one charger, restores the world and checks that a late command cannot affect the next visit.
+The [public API test](../crates/kwt-server/tests/network/network_api.rs) follows two drivers through one charger, restores the world and checks that a late command cannot affect the next visit.
 
 The [network guest](../crates/kwt-server/examples/wasm_network.rs) and [company guest](../examples/wasm_company.rs) are test consumers. Both expose `events_since(BigInt(cursor))` and return JSON. The company guest's `execute` takes a player action. Its separate `operate` entry point is for trusted host operations only. Keep it private to the host.
 

@@ -14,7 +14,7 @@ It describes the code at `ca44fbd` (2026-12-20). The guides it links to have the
 | Open one of my real sites in the game | [Site handoff](#push-a-charging-site-into-the-game) | The game, after a one-time copy | Until the tab closes |
 | Run a live network that people can watch and operate | [Connected game](#connected-game) with a Company | Your host program | As long as you keep its checkpoints |
 | Connect a live simulation to a real charging backend | [Company with protocol adapters](#run-a-living-simulation-on-real-protocols) | Your host program | As long as you keep its checkpoints |
-| Try a backend quickly, or use OpenADR | [Python pilot](#quickest-route-the-python-pilot) | The pilot | Saved in its state folder |
+| Connect a CSMS, a roaming partner or a utility | [Live network host](#quickest-route-the-live-network-host) | The host | Saved in its state folder |
 | Simulate without graphics | [Rust libraries](#simulation-libraries) or the `kwt-server` command | Your program | Up to you |
 
 **The main gap today:** the site handoff and the live simulation do not meet. You can open a real site in a temporary solo game, and you can run a live network on real protocols, but you cannot push a real site into a running live network. See [Joining the two](#joining-the-two-a-real-site-in-a-living-simulation).
@@ -59,11 +59,12 @@ flowchart TB
     Company --> Server["kwt-server<br/>Network"] --> Engine["kwt-engine<br/>one station world per site"]
     Solo --> Engine
     Import --> Engine
-    Pilot["Python pilot"] -->|"pump, version 4"| Server
-    Pilot <-->|"OCPP, OpenADR, read-only OCPI"| Partners["Test partners"]
+    Company -->|events| ADR["kwt-openadr"]
+    ADR -->|import limits| Company
+    ADR <-->|"OpenADR 3.1"| VTN["Utility"]
 ```
 
-Your host carries the messages on the CSMS and eMSP arrows. The adapters build and interpret those messages but never open a connection.
+Your host carries the messages on the CSMS, eMSP and utility arrows. The adapters build and interpret those messages but never open a connection.
 
 ### Simulation libraries
 
@@ -76,6 +77,8 @@ Each layer contains the one below it. **Own one layer and advance only that one.
 | [`kwt-company`](../crates/kwt-company/src/lib.rs) · `Company` | Money, construction, upgrades, pricing, a hero per site and player commands | **Anyone might attach the game.** The game rejects Network-only data |
 
 [`kwt-ocpp`](../crates/kwt-ocpp/src/lib.rs) and [`kwt-ocpi`](../crates/kwt-ocpi/src/lib.rs) sit beside these and depend only on `kwt-server`. They work with either a Network or a Company.
+
+[`kwt-openadr`](../crates/kwt-openadr/src/lib.rs) is a third adapter in the same place. It speaks OpenADR 3.1. Its [`Ven`](../crates/kwt-openadr/src/ven.rs) registers sites with a VTN, turns `IMPORT_CAPACITY_LIMIT` events into the utility import limit and reports the measured import. Your program sends the HTTP requests. It is a Rust library only and isn't in the `@kwt/host` package yet. Its [`publish`](../crates/kwt-openadr/src/publish.rs) module writes the solo game's energy messages.
 
 The solo game uses the same engine rules and company data types, but runs them inside its own world. It has no Company or Network at runtime.
 
@@ -131,10 +134,10 @@ If a URL has both `?network` and a site handoff, `?network` wins and the site is
 
 The solo game runs everything locally. Press **F6** to switch between 3D and 2D.
 
-**Its protocol traffic is for viewing, not control.** The game writes both sides of every exchange:
+**Its protocol traffic is for viewing, not control.** The chargers run the same `kwt-ocpp` and `kwt-ocpi` adapters as a connected game. The game plays the other side of every exchange:
 
 - **OCPP 1.6J** appears in the **F2** panel. Native builds also write it to `ocpp_datastream/`. Set `OCPP_ENDPOINT=ws://…`, or add `?ocpp_endpoint=ws://…` in the browser, to stream a copy to your own listener. Anything the listener sends back is ignored.
-- **OCPI 2.3.0 and OpenADR 3.0** are generated for the F2 panel only.
+- **OCPI 2.3.0 and OpenADR 3.1** are generated for the F2 panel only.
 
 A CSMS therefore cannot control a solo game. Use a [Company](#run-a-living-simulation-on-real-protocols) for that.
 
@@ -286,36 +289,29 @@ Maps are drawn in Tiled and compiled into the game. They can't be uploaded.
 
 A living simulation is a Company that keeps running in your host. Simulated drivers arrive and plug in, and real systems see and control the chargers as if they were physical.
 
-| | [Python pilot](#quickest-route-the-python-pilot) | [Company with adapters](#full-route-a-company-with-adapters) |
+| | [Live network host](#quickest-route-the-live-network-host) | [Company with adapters](#full-route-a-company-with-adapters) |
 | --- | --- | --- |
 | Connects to a real CSMS without extra code | **Yes** | No, you write the connection |
-| OCPP | 1.6J and 2.0.1, core actions | 1.6J and 2.0.1, [much wider](PROTOCOL_SUPPORT.md) |
+| OCPP | 1.6J and 2.0.1, [the same adapter](PROTOCOL_SUPPORT.md) | 1.6J and 2.0.1 |
 | OCPI 2.3.0 | Read-only | Sessions, receipts, tariffs, commands and charging profiles |
-| OpenADR | **3.1.0**, import limits only | None yet |
-| Sites | Two fixed sites, five chargers | Any number, from the four layouts |
-| Opens in the connected game | No | **Yes** |
+| OpenADR 3.1.0 | Import limits and reports | Import limits and reports |
+| Sites | Any number, from the four layouts | Any number, from the four layouts |
+| Opens in the connected game | **Yes** | **Yes** |
 
-They are separate implementations. Moving from the pilot to a Company means connecting your backend again, not migrating data.
+The host is an example built from the same parts. Copy it when you need your own sign-in, storage or partner connection.
 
-### Quickest route: the Python pilot
+### Quickest route: the live network host
 
-It needs Python 3.11 or later and Rust. To see all three protocols with built-in test partners:
-
-```sh
-tools/network/run.sh --demo    # open http://127.0.0.1:8765 and use the printed operator.key
-```
-
-To connect your own CSMS, first register the chargers `DC-01`, `DC-02`, `AC-01`, `AC-02` and `AC-03` there. Then:
+It needs Node and Rust. Register the chargers `SIM-1-1`, `SIM-1-2`, `SIM-2-1`, `SIM-2-2` and `SIM-2-3` at your CSMS. Then:
 
 ```sh
+npm ci --prefix v2 && make web-host && make web
 export KWT_CSMS_URL=wss://csms.example/ocpp    # ws:// is allowed only on this machine
 export KWT_CSMS_BEARER=…                       # optional, the only sign-in method supported
-tools/network/run.sh --state "$HOME/.kwt-csms" --mode managed --protocol ocpp2.0.1 --traffic-profile accelerated
+node target/kwt-host/examples/online.mjs target/kwt-game-web
 ```
 
-Add `--remote-start` to make drivers wait for the CSMS to start each charge. For a utility server, set `KWT_VTN_URL`, `KWT_VTN_TOKEN` and `KWT_PROGRAM_ID`.
-
-The pilot accepts only simple charging limits: one fixed limit in watts for a whole station. See the [pilot guide](../tools/network/README.md).
+Set `KWT_OCPI_TOKEN` for the OCPI endpoint, and `KWT_VTN_URL`, `KWT_VTN_TOKEN` and `KWT_PROGRAM_ID` for a utility server. See [its guide](../tools/network/README.md#run-a-live-network-on-your-own-servers).
 
 ### Full route: a Company with adapters
 
@@ -473,7 +469,7 @@ This isn't supported yet. The closest options today are:
 
 1. **Show the real site as it is now:** use the [site handoff](#route-1-hand-over-a-snapshot). It is accurate, but not live.
 2. **Run something similar, live:** choose the nearest [preset](#route-3-choose-a-company-preset), then use Build commands, limits and tariffs to approximate the site. It is live, but not your layout or name.
-3. **Look at a pilot site in 3D:** the [pilot adapter](../v2/site-import/adapters/pilot.mjs) copies a running pilot site into a solo game, once per launch.
+3. **Copy a live site into a solo game:** the [OCPI adapter](../v2/site-import/adapters/pilot.mjs) reads a site of the live network host, once per launch.
 
 **A suggested way to close the gap** (a proposal, not planned work): let a Company site accept an equipment list as well as a preset. The site handoff already turns an OCPI Location into chargers and a map that grows to fit. That logic lives in the [game](../v2/live/preview/site/layout.rs), so it would need to move into `kwt-engine`, where both the host and the game could build the same site. The result would also need to be part of the layout check and the checkpoint. Mirroring live sessions from a real site would be a second, larger step, because today the simulation always decides what its vehicles do.
 
@@ -502,7 +498,7 @@ The connected game's snapshot isn't described in the published JSON Schema. Pass
 | OCPI requests | CPO adapter and eMSP | **2.3.0** | [`kwt-ocpi`](../crates/kwt-ocpi/src/wire.rs), [support table](PROTOCOL_SUPPORT.md) |
 | Requested operations and results | Adapters and your host | Covered by interface 10 | [`adapter.rs`](../crates/kwt-server/src/adapter.rs), [`command.rs`](../crates/kwt-server/src/command.rs) |
 | Event journal | Network and anything following it | Latest 4,096 events, by cursor | [`events.rs`](../crates/kwt-server/src/events.rs) |
-| Pump | `kwt-server pump` and the Python pilot | **4** | [`pump.rs`](../crates/kwt-server/src/pump.rs) |
+| Pump | `kwt-server pump` | **4** | [`pump.rs`](../crates/kwt-server/src/pump.rs) |
 
 A busy network can fill the journal in seconds. If a reader falls too far behind, it must take a fresh snapshot. Adapters can't skip events, so sync them on every tick.
 
@@ -510,10 +506,10 @@ A busy network can fill the journal in seconds. If a reader falls too far behind
 
 | Record | Version | Notes |
 | --- | --- | --- |
-| Company | **3** | Contains Network **8** and Station **4** |
+| Company | **3** | Contains Network **8** and Station **5** |
 | Player sessions | **1** | Contains private connection tokens |
-| OCPP station | **2** | One per cabinet |
-| OCPI CPO | **3** | One per network |
+| OCPP station | **3** | One per cabinet |
+| OCPI CPO | **5** | One per network |
 | Solo game save | **4** | A separate format. A host can't load it |
 
 **There is no migration.** Each version loads only its own records, and a `ProtocolGroup` record loads only in the exact build that wrote it. Keep the old build if you need the old state. Save the Company, sessions and adapters together, from the same tick. A Company must run for at least one tick before it can be saved.
@@ -532,7 +528,7 @@ CI checks the generated schemas, both OCPP catalogues, the installed host packag
 | --- | --- |
 | Real site data in a running Company | Not planned |
 | Ready-made CSMS or eMSP connection for a Company | Not planned. Example code exists in the tests |
-| OpenADR for a Company | [Deferred](V2_RELEASE_PLAN.md#deferred-work) (PROTO-007). The Company already accepts a utility import limit |
+| OpenADR in the `@kwt/host` package | [Deferred](V2_RELEASE_PLAN.md#deferred-work) (PROTO-007). Rust hosts can use [`kwt-openadr`](../crates/kwt-openadr/src/ven.rs) |
 | OCPP 2.1 | Deferred (PROTO-006) |
 | More than four layouts in connected play | Deferred (NET-008) |
 | Desktop game joining a remote company, hosted multiplayer | Deferred (NET-009) |
@@ -548,12 +544,12 @@ CI checks the generated schemas, both OCPP catalogues, the installed host packag
 | IDs, commands and events | [NETWORK_INTERFACE.md](NETWORK_INTERFACE.md) |
 | Supported OCPP actions and OCPI modules | [PROTOCOL_SUPPORT.md](PROTOCOL_SUPPORT.md) |
 | Site snapshot | [CSMS_INTEGRATION.md](CSMS_INTEGRATION.md), [BROWSER_VIEWER.md](BROWSER_VIEWER.md) |
-| Python pilot | [tools/network/README.md](../tools/network/README.md) |
+| Live network host | [tools/network/README.md](../tools/network/README.md) |
 | Release status | [V2_RELEASE_PLAN.md](V2_RELEASE_PLAN.md) |
 
 Read these with care:
 
 - [CSMS_INTEGRATION.md](CSMS_INTEGRATION.md) covers the one-time site handoff, not a live CSMS connection.
-- [NETWORK_SIMULATOR.md](NETWORK_SIMULATOR.md), [SIMULATION_ENGINE.md](SIMULATION_ENGINE.md) and [CONTROL_AUTHORITIES.md](CONTROL_AUTHORITIES.md) mix current behaviour with earlier plans, mostly about the pilot.
+- [NETWORK_SIMULATOR.md](NETWORK_SIMULATOR.md), [SIMULATION_ENGINE.md](SIMULATION_ENGINE.md) and [CONTROL_AUTHORITIES.md](CONTROL_AUTHORITIES.md) mix current behaviour with earlier plans, mostly about the Python pilot that the live network host replaced.
 - [ARCHITECTURE_REVIEW.md](ARCHITECTURE_REVIEW.md) is a dated review and quotes older interface numbers.
 - [EMBEDDING.md](EMBEDDING.md) pins its Rust example to a commit that uses interface 5. Use the revision your game was built from.

@@ -2,23 +2,26 @@
 // to this host in one record. The application supplies storage and authority.
 import { createHash } from 'node:crypto'
 import {
-  CommandStatus, createCpo, createStation, GameCompany, OcpiCpo, OcppStation,
-  OcppVersion, readEquipment, release_manifest,
+  CommandStatus, createCpo, createStation, createVen, GameCompany, OcpiCpo, OcppStation,
+  OcppVersion, OpenAdrVen, readEquipment, release_manifest,
 } from './runtime.mjs'
 
+const types = { ocpp: OcppStation, ocpi: OcpiCpo, openadr: OpenAdrVen }
 const checksum = text => createHash('sha256').update(text).digest('hex')
 
 export class ProtocolGroup {
   #handoffs
 
-  constructor(company, stations, cpo) {
+  constructor(company, stations, cpo, ven) {
     if (!(cpo instanceof OcpiCpo) || !Array.isArray(stations) ||
-        !stations.every(station => station instanceof OcppStation)) {
-      throw new TypeError('Expected OCPP stations and one OCPI CPO')
+        !stations.every(station => station instanceof OcppStation) ||
+        (ven !== undefined && !(ven instanceof OpenAdrVen))) {
+      throw new TypeError('Expected OCPP stations, one OCPI CPO and at most one OpenADR VEN')
     }
     const network = company.network_id()
     const cabinets = new Set()
-    for (const endpoint of [...stations, cpo]) {
+    const endpoints = ven ? [...stations, cpo, ven] : [...stations, cpo]
+    for (const endpoint of endpoints) {
       const { network_id, charger } = JSON.parse(endpoint.identity())
       if (network_id !== network) throw new Error('Adapter belongs to another network')
       if (!charger) continue
@@ -29,7 +32,8 @@ export class ProtocolGroup {
     this.company = company
     this.stations = Object.freeze([...stations])
     this.cpo = cpo
-    this.endpoints = Object.freeze([...stations, cpo])
+    this.ven = ven
+    this.endpoints = Object.freeze(endpoints)
     // IDs are unique within an adapter only. An outstanding command and its
     // result stay together until the adapter accepts that result.
     this.#handoffs = new Map(this.endpoints.map(endpoint => [endpoint, new Map()]))
@@ -37,15 +41,15 @@ export class ProtocolGroup {
 
   // The eMSP can operate alone or decide admissions while a CSMS meters
   // the same visits. Only create OCPP stations when a version is supplied.
-  static attach(company, { ocpp, ocpi, admission = ocpp === undefined ? 'ocpi' : 'ocpp', ...unknown }) {
+  static attach(company, { ocpp, ocpi, openadr, admission = ocpp === undefined ? 'ocpi' : 'ocpp', ...unknown }) {
     if (Object.keys(unknown).length) throw new TypeError('Unknown protocol option: ' + Object.keys(unknown)[0])
-    if (ocpp === undefined && ocpi === undefined) throw new TypeError('Expected OCPI or OCPP options')
+    if (ocpp === undefined && ocpi === undefined && openadr === undefined) throw new TypeError('Expected OCPP, OCPI or OpenADR options')
     if (ocpp !== undefined && !Object.values(OcppVersion).includes(ocpp)) throw new TypeError('Unsupported OCPP version')
     if (!['ocpi', 'ocpp'].includes(admission) || (admission === 'ocpp' && ocpp === undefined)) {
       throw new TypeError('Expected an attached admission authority')
     }
     const stations = []
-    let cpo
+    let cpo, ven
     try {
       if (ocpp !== undefined) {
         for (const { id } of readEquipment(company)) {
@@ -55,8 +59,10 @@ export class ProtocolGroup {
         }
       }
       cpo = createCpo(company, ocpi)
-      return new ProtocolGroup(company, stations, cpo)
+      if (openadr !== undefined) ven = createVen(company, openadr)
+      return new ProtocolGroup(company, stations, cpo, ven)
     } catch (error) {
+      ven?.free()
       cpo?.free()
       for (const station of stations) station.free()
       throw error
@@ -125,7 +131,8 @@ export class ProtocolGroup {
       if (commands.length !== JSON.parse(endpoint.pending_commands()).length) {
         throw new Error('A command was handed off outside this group')
       }
-      return { state: endpoint.checkpoint(this.company), commands }
+      const type = Object.keys(types).find(name => endpoint instanceof types[name])
+      return { type, state: endpoint.checkpoint(this.company), commands }
     })
     const body = JSON.stringify({
       manifest: release_manifest(), company: this.company.checkpoint(), adapters, privateState,
@@ -141,16 +148,16 @@ export class ProtocolGroup {
     const company = GameCompany.restore(data)
     const endpoints = []
     try {
-      for (const [i, adapter] of adapters.entries()) {
-        const Type = i === adapters.length - 1 ? OcpiCpo : OcppStation
-        const endpoint = Type.restore(company, adapter.state)
+      for (const adapter of adapters) {
+        const endpoint = types[adapter.type].restore(company, adapter.state)
         endpoints.push(endpoint)
         const ids = JSON.parse(endpoint.pending_commands())
         if (ids.length !== adapter.commands.length || ids.some((id, j) => id !== adapter.commands[j].id)) {
           throw new Error('Inconsistent command handoff')
         }
       }
-      const group = new ProtocolGroup(company, endpoints.slice(0, -1), endpoints.at(-1))
+      const of = type => endpoints.filter((_, i) => adapters[i].type === type)
+      const group = new ProtocolGroup(company, of('ocpp'), of('ocpi')[0], of('openadr')[0])
       for (const [i, endpoint] of endpoints.entries()) {
         const pending = group.#handoffs.get(endpoint)
         for (const command of adapters[i].commands) pending.set(command.id, command)

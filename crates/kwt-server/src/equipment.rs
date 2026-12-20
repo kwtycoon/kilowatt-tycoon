@@ -71,7 +71,7 @@ impl Station {
                     let unit = w.entity(id);
                     obs.outlets[outlet].hardware(
                         unit.get::<Charger>().unwrap(),
-                        unit.get::<Binding>().unwrap(),
+                        unit.get::<Binding>().unwrap().expires,
                         unit.get::<OutletControl>().unwrap(),
                         &mut pending.0,
                     );

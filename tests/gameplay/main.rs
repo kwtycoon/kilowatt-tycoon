@@ -1,5 +1,5 @@
 //! One integration binary for the gameplay tests. Each file is a test filter,
-//! for example `cargo test --test gameplay -- marina_test::`.
+//! for example `cargo test --locked --test gameplay -- marina_test::`.
 #![cfg(feature = "graphics")]
 
 mod charger_sync;

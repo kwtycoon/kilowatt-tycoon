@@ -19,9 +19,9 @@ pub use identity::{evse_uid, session_id};
 use indexmap::IndexMap;
 pub use kwt_server::adapter::{CommandRequest, CommandSource};
 use kwt_server::{
-    AttemptId, ChargerId, ChargerStatus, CommandOutcome, CommandStatus, Contact, EnergyRate, HZ,
-    InstalledCharger, LocationId, MeterReading, Network, Operation, PowerConstraint, Reservation,
-    SessionId, Transition,
+    AttemptId, ChargerId, ChargerStatus, CommandOutcome, CommandStatus, Contact, EnergyRate,
+    EventBatch, HZ, InstalledCharger, LocationId, MeterReading, Network, Operation,
+    PowerConstraint, Reservation, SessionId, Transition,
     adapter::{Commands, Timeline},
 };
 use preferences::Goal;
@@ -39,7 +39,7 @@ pub use wire::{
 };
 
 pub const VERSION: &str = "2.3.0";
-pub const CHECKPOINT_VERSION: u32 = 4;
+pub const CHECKPOINT_VERSION: u32 = 5;
 
 /// Hosts can give each site its own advertised geography. The default is
 /// explicitly a private simulation fixture with no real-world address.
@@ -214,17 +214,42 @@ pub struct Cpo {
     recent: VecDeque<Cached>,
 }
 
+/// One property at the moment of an [`observe`](Cpo::observe) call. `visits`
+/// holds the energy and power each driver asked for.
+#[derive(Debug, Clone, Copy)]
+pub struct Site<'a> {
+    pub location: kwt_server::Location<'a>,
+    pub supervised: bool,
+    pub visits: &'a BTreeMap<String, kwt_server::Visit>,
+}
+
+fn sites(network: &Network) -> Vec<Site<'_>> {
+    network
+        .locations()
+        .map(|location| {
+            let station = &network.sites[&location.id.0];
+            Site {
+                location,
+                supervised: station.config.supervised,
+                visits: &station.observations().active,
+            }
+        })
+        .collect()
+}
+
 impl Cpo {
-    pub fn new(
-        network: &Network,
-        mut config: Config,
-        epoch: DateTime<Utc>,
-    ) -> Result<Self, String> {
+    pub fn new(network: &Network, config: Config, epoch: DateTime<Utc>) -> Result<Self, String> {
+        Self::open(Timeline::new(network, epoch)?, config, &sites(network))
+    }
+
+    /// The same CPO for a host without a [`Network`]. The sites have to be as
+    /// they were at the timeline's cursor.
+    pub fn open(clock: Timeline, mut config: Config, sites: &[Site]) -> Result<Self, String> {
         config.base_url = config.base_url.trim_end_matches('/').into();
         config.validate()?;
         let mut cpo = Self {
             format: CHECKPOINT_VERSION,
-            clock: Timeline::new(network, epoch)?,
+            clock,
             config,
             locations: BTreeMap::new(),
             ports: BTreeMap::new(),
@@ -235,11 +260,7 @@ impl Cpo {
             tokens: BTreeMap::new(),
             offline_denied: BTreeSet::new(),
             bindings: BTreeMap::new(),
-            supervised: network
-                .sites
-                .iter()
-                .filter_map(|(&id, site)| site.config.supervised.then_some(id))
-                .collect(),
+            supervised: BTreeSet::new(),
             starts: BTreeMap::new(),
             next_booking: 1,
             bookings: BTreeMap::new(),
@@ -250,46 +271,58 @@ impl Cpo {
             next: 0,
             recent: VecDeque::new(),
         };
-        for station in network.locations() {
-            let id = station.id;
-            if cpo.config.publish && !cpo.config.addresses.contains_key(&id.0) {
-                return Err("a published site requires an address".into());
-            }
-            let address = cpo.config.addresses.get(&id.0).cloned().unwrap_or_default();
-            let location = Location {
-                country_code: cpo.config.country_code.clone(),
-                party_id: cpo.config.party_id.clone(),
-                id: cpo.config.location_id(id),
-                name: station.name.into(),
-                publish: cpo.config.publish,
-                address: address.address,
-                city: address.city,
-                postal_code: address.postal_code,
-                country: address.country,
-                coordinates: address.coordinates,
-                time_zone: address.time_zone,
-                evses: Vec::new(),
-                last_updated: cpo.time(),
-            };
-            cpo.locations.insert(id.0, location);
-            cpo.price(id, station.tariff.mode, station.price_per_kwh);
-            for o in station.outlets {
+        for site in sites {
+            cpo.open_location(site)?;
+            for o in site.location.outlets {
                 if o.contact.is_some() {
                     return Err(
                         "existing contact or profile requires a matching CPO checkpoint".into(),
                     );
                 }
                 cpo.install(o.equipment(), o.status);
+                cpo.set_link(o.charger_id, !o.offline);
                 let port = cpo
                     .ports
                     .get_mut(&cpo.config.evse_uid(o.charger_id))
                     .unwrap();
+                port.powered = o.controller_powered();
                 port.reservation = o.reservation.clone();
                 port.observe_limits(o);
             }
-            cpo.send_location(id.0);
+            cpo.send_location(site.location.id.0);
         }
         Ok(cpo)
+    }
+    /// A new property has no EVSEs yet. Each one arrives as an installation.
+    fn open_location(&mut self, site: &Site) -> Result<(), String> {
+        let station = &site.location;
+        let id = station.id;
+        if self.config.publish && !self.config.addresses.contains_key(&id.0) {
+            return Err("a published site requires an address".into());
+        }
+        let address = self.config.addresses.get(&id.0).cloned();
+        let address = address.unwrap_or_default();
+        let location = Location {
+            country_code: self.config.country_code.clone(),
+            party_id: self.config.party_id.clone(),
+            id: self.config.location_id(id),
+            name: station.name.into(),
+            publish: self.config.publish,
+            address: address.address,
+            city: address.city,
+            postal_code: address.postal_code,
+            country: address.country,
+            coordinates: address.coordinates,
+            time_zone: address.time_zone,
+            evses: Vec::new(),
+            last_updated: self.time(),
+        };
+        self.locations.insert(id.0, location);
+        if site.supervised {
+            self.supervised.insert(id.0);
+        }
+        self.price(id, station.tariff.mode, station.price_per_kwh);
+        Ok(())
     }
     fn time(&self) -> String {
         self.clock
@@ -315,25 +348,38 @@ impl Cpo {
     }
     pub fn sync(&mut self, network: &Network) -> Result<(), String> {
         let batch = self.clock.read(network)?;
-        self.clock.accept(&batch, network.tick)?;
+        self.observe(&batch, network.tick, &sites(network))
+    }
+    /// Only full, contiguous batches are accepted. The last one can come
+    /// twice. `sites` is the state at
+    /// `tick`, after every event in the batch.
+    pub fn observe(&mut self, batch: &EventBatch, tick: u64, sites: &[Site]) -> Result<(), String> {
+        let from = self.clock.tick;
+        if !self.clock.accept(batch, tick)? {
+            return Ok(());
+        }
+        self.clock.tick = batch.events.first().map_or(tick, |e| e.tick).max(from);
+        for site in sites {
+            if !self.locations.contains_key(&site.location.id.0) {
+                self.open_location(site)?;
+                self.send_location(site.location.id.0);
+            }
+        }
         for record in &batch.events {
             self.clock.tick = record.tick;
             self.expire_commands();
             self.observe_event(&record.event);
         }
-        self.clock.tick = network.tick;
-        // Current pricing includes time-of-use and load-dependent tariffs.
-        for station in network.locations() {
+        self.clock.tick = tick;
+        for site in sites {
+            let station = &site.location;
+            // Current pricing includes time-of-use and load-dependent tariffs.
             self.price(station.id, station.tariff.mode, station.price_per_kwh);
             for outlet in station.outlets {
                 if let Some(port) = self.ports.get_mut(&self.config.evse_uid(outlet.charger_id)) {
                     port.observe_limits(outlet);
-                    let driver = outlet.contact.as_ref().and_then(|c| {
-                        network.sites[&station.id.0]
-                            .observations()
-                            .active
-                            .get(&c.visit)
-                    });
+                    let contact = outlet.contact.as_ref();
+                    let driver = contact.and_then(|c| site.visits.get(&c.visit));
                     port.driver_kwh = driver.map(|d| d.target_kwh);
                     port.driver_kw = driver.and_then(|d| d.max_charge_kw);
                 }
@@ -375,6 +421,8 @@ impl Cpo {
                 || p.reservation != o.reservation
                 || p.contact != o.contact
                 || p.awaiting != o.awaiting_admission
+                || p.offline != o.offline
+                || p.powered != o.controller_powered()
             {
                 return Err("CPO charger state differs from simulation".into());
             }

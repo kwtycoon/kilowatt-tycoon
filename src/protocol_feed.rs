@@ -40,7 +40,7 @@ pub fn publish<T: Serialize>(key: &str, log: &[T], drained: usize, cursor: &mut 
 }
 
 #[cfg(feature = "ocpp")]
-pub fn publish_ports(ports: &[crate::ocpp::ports_registry::PortEntry]) {
+pub fn publish_ports(ports: &[crate::protocols::ocpp::PortEntry]) {
     if let (Some(window), Some(snapshot)) = (web_sys::window(), as_array(ports)) {
         let _ = Reflect::set(&window, &"__kwtycoon_ocpp_ports".into(), &snapshot);
     }

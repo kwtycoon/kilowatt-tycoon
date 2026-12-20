@@ -20,16 +20,7 @@ impl Port {
     pub fn observe_limits(&mut self, outlet: &kwt_server::Outlet) {
         let own = kwt_server::session_constraint_key(SOURCE);
         let profile = outlet.constraints.get(&own).copied();
-        let pause = outlet.paused_session.map(|_| PowerConstraint {
-            kw: 0.,
-            until: None,
-        });
-        let others = pause.into_iter().chain(
-            outlet
-                .constraints
-                .iter()
-                .filter_map(|(source, &limit)| (source != &own).then_some(limit)),
-        );
+        let others = outlet.limits_except(&own);
         if let Some(watch) = &mut self.watch {
             watch.dirty |= profile != self.profile_limit
                 || others.clone().ne(self.other_limits.iter().copied());
@@ -199,7 +190,8 @@ impl Cpo {
             .filter_map(|(uid, port)| {
                 let watch = port.watch.as_ref()?;
                 let id = port.session_id.as_ref()?;
-                (watch.dirty && !self.profile_busy(id)).then(|| (uid.clone(), id.clone()))
+                (watch.dirty && port.reachable() && !self.profile_busy(id))
+                    .then(|| (uid.clone(), id.clone()))
             })
             .collect();
         for (uid, id) in changed {
@@ -250,6 +242,9 @@ impl Cpo {
         let Some(url) = url.filter(|url| valid_url(url)) else {
             return self.invalid();
         };
+        if !port.reachable() {
+            return self.profile_response("REJECTED");
+        }
         if self.profile_busy(&id) {
             return self.profile_response("TOO_OFTEN");
         }

@@ -1,8 +1,9 @@
+use kwt_engine::{grid::AmenityType, headless::StationSite};
 use kwt_ocpi::{
     CommandSource, Cpo, Method, Query, Request, evse_uid,
     types::{SessionStatus, TokenIdentity, TokenType},
 };
-use kwt_server::{Command, Config, HZ, Input, Layout, Network};
+use kwt_server::{Command, Config, HZ, Input, Layout, Network, Operation};
 use serde_json::{Value, json};
 
 const EPOCH: &str = "2026-01-01T00:00:00Z";
@@ -87,6 +88,22 @@ impl Test {
     fn outlet(&self) -> &kwt_server::Outlet {
         &self.n.sites[&1].observations().outlets[0]
     }
+    fn status(&mut self) -> Value {
+        self.data("locations/loc-site-1")["evses"][0]["status"].clone()
+    }
+    /// A hundred busy lounges drown out the signal of every charger.
+    fn radio(&mut self, clear: bool) {
+        let site = self.n.sites.get_mut(&1).unwrap();
+        let mut site = site.world_mut().resource_mut::<StationSite>();
+        site.grid.amenities.clear();
+        if !clear {
+            let lounge = (0, 5, AmenityType::LoungeSnacks);
+            site.grid.amenities.extend([lounge; 100]);
+        }
+        self.n.step();
+        self.sync();
+        assert_eq!(self.outlet().offline, !clear);
+    }
     fn start(&mut self) {
         self.until(|s| s.outlet().awaiting_admission);
         let location = self.c.location(self.outlet().charger_id.location).unwrap();
@@ -154,6 +171,118 @@ fn documented_endpoints_match_cpo_discovery() {
             "missing {action}"
         );
     }
+}
+
+#[test]
+fn an_offline_charger_is_unknown_and_hears_no_commands() {
+    let config = kwt_ocpi::Config {
+        push_every_seconds: 1,
+        ..Default::default()
+    };
+    let mut t = Test::with_party(true, Default::default(), config);
+    t.start();
+    let id = t.c.sessions().next().unwrap().id.clone();
+    assert_eq!(t.status(), "CHARGING");
+    t.drain();
+    t.radio(false);
+    assert_eq!(t.status(), "UNKNOWN");
+    let sent = t.drain();
+    assert!(
+        sent.iter()
+            .any(|m| m.method == Method::Patch && m.body["status"] == "UNKNOWN")
+    );
+    t.restore();
+    assert_eq!(t.status(), "UNKNOWN");
+
+    // It keeps charging. The operator hears nothing for three push intervals.
+    let before = t.outlet().wh;
+    for _ in 0..3 * HZ {
+        t.n.step();
+        t.sync();
+    }
+    assert!(t.outlet().charging && t.outlet().wh > before);
+    assert!(t.drain().is_empty());
+
+    let location = t.c.location(t.outlet().charger_id.location).unwrap();
+    let (site, uid) = (location.id.clone(), location.evses[0].uid.clone());
+    let base = json!({"response_url":CALLBACK,"token":token(),"location_id":site,"evse_uid":uid,
+        "connector_id":"1","session_id":id,"reservation_id":"one",
+        "expiry_date":"2026-01-01T01:00:00Z"});
+    let tag: TokenIdentity = serde_json::from_value(token()).unwrap();
+    t.c.bind_token(&tag, "customer").unwrap();
+    for action in ["START_SESSION", "STOP_SESSION", "UNLOCK_CONNECTOR"] {
+        assert_eq!(t.command(action, action, base.clone()), "REJECTED");
+    }
+    let mut reserve = base;
+    reserve.as_object_mut().unwrap().remove("connector_id");
+    assert_eq!(t.command("hold", "RESERVE_NOW", reserve), "REJECTED");
+    let mut profile = Request::get(&format!("chargingprofiles/{id}"));
+    profile.request_id = "profile".into();
+    profile.query.duration = Some(60);
+    profile.query.response_url = Some(CALLBACK.into());
+    let reply = t.c.handle_request(&profile);
+    assert_eq!(reply.body.data["result"], "REJECTED");
+    let preferences = Request {
+        method: Method::Put,
+        request_id: "fast".into(),
+        body: json!({"profile_type":"FAST"}),
+        ..Request::get(&format!("sessions/{id}/charging_preferences"))
+    };
+    assert_eq!(t.c.handle_request(&preferences).body.data, "NOT_POSSIBLE");
+    assert!(t.c.take_commands().is_empty());
+
+    t.radio(true);
+    let now = t.outlet().status;
+    assert_eq!(t.status(), json!(kwt_ocpi::types::EvseStatus::from(now)));
+    let stop = json!({"session_id":id,"response_url":CALLBACK});
+    assert_eq!(t.command("after", "STOP_SESSION", stop), "ACCEPTED");
+    t.sync();
+    t.until(|t| t.c.cdrs().count() == 1);
+}
+
+#[test]
+fn an_evse_restart_keeps_the_controller_and_the_checkpoint() {
+    let mut t = Test::new(false);
+    let charger = t.outlet().charger_id;
+    let network_id = t.n.id().clone();
+    let mode = kwt_server::ResetMode::EvseImmediate;
+    let operation = Operation::PowerCycle { charger, mode };
+    t.n.apply(&Command::Operate {
+        network_id,
+        operation,
+    })
+    .unwrap();
+    t.sync();
+    let outlet = t.outlet();
+    assert!(outlet.isolated && outlet.controller_powered());
+    t.restore();
+}
+
+#[test]
+fn a_charger_without_power_hears_no_commands() {
+    let mut t = Test::new(false);
+    let charger = t.outlet().charger_id;
+    let tag: TokenIdentity = serde_json::from_value(token()).unwrap();
+    t.c.bind_token(&tag, "customer").unwrap();
+    let body = json!({"response_url":CALLBACK,"token":token(),"location_id":"LOC-site-1",
+        "evse_uid":evse_uid(charger),"reservation_id":"one","expiry_date":"2026-01-01T01:00:00Z"});
+    assert_eq!(t.command("hold", "RESERVE_NOW", body.clone()), "ACCEPTED");
+    t.sync();
+    let network_id = t.n.id().clone();
+    t.n.apply(&Command::Operate {
+        network_id,
+        operation: Operation::Breaker {
+            charger,
+            open: true,
+        },
+    })
+    .unwrap();
+    t.sync();
+    assert_eq!(t.status(), "INOPERATIVE");
+    t.restore();
+    let cancel = json!({"reservation_id":"one","response_url":CALLBACK});
+    assert_eq!(t.command("cut", "CANCEL_RESERVATION", cancel), "REJECTED");
+    assert!(t.c.take_commands().is_empty());
 }
 
 #[test]
@@ -648,4 +777,54 @@ fn two_networks_sharing_one_party_keep_sessions_and_settlement_separate() {
     west.restore();
     assert!(west.c.cdr(&b).is_some());
     assert!(west.c.cdr(&a).is_none());
+}
+
+/// A host without a `Network` passes the same events and sites. A property
+/// it adds later starts empty and gets its chargers as installations.
+#[test]
+fn plain_data_gives_the_same_messages_as_a_network() {
+    let mut t = Test::new(true);
+    let mut n = Network::restore(&t.n.checkpoint().unwrap()).unwrap();
+    let clock =
+        |n: &Network| kwt_server::adapter::Timeline::new(n, EPOCH.parse().unwrap()).unwrap();
+    fn sites(n: &Network) -> Vec<kwt_ocpi::Site<'_>> {
+        n.locations()
+            .map(|location| kwt_ocpi::Site {
+                location,
+                supervised: n.sites[&location.id.0].config.supervised,
+                visits: &n.sites[&location.id.0].observations().active,
+            })
+            .collect()
+    }
+    let mut plain = Cpo::open(clock(&n), Default::default(), &sites(&n)).unwrap();
+    assert_eq!(plain.take_outbound().len(), t.c.take_outbound().len());
+    for _ in 0..10 * HZ {
+        t.n.step();
+        t.c.sync(&t.n).unwrap();
+        n.step();
+        let batch = n.events_since(plain.cursor()).unwrap();
+        plain.observe(&batch, n.tick, &sites(&n)).unwrap();
+        let sent = |c: &mut Cpo| serde_json::to_value(c.take_outbound()).unwrap();
+        assert_eq!(sent(&mut t.c), sent(&mut plain));
+    }
+
+    let known: Vec<_> = sites(&n).into_iter().take(1).collect();
+    let mut late = Cpo::open(clock(&n), Default::default(), &known).unwrap();
+    let equipment = n.locations().nth(1).unwrap().outlets[0].equipment();
+    let after = late.cursor();
+    let batch = kwt_server::EventBatch {
+        network_id: n.id().clone(),
+        after,
+        through: after + 1,
+        events: vec![kwt_server::NetworkEvent {
+            sequence: after + 1,
+            tick: n.tick,
+            location: equipment.id.location,
+            event: kwt_server::Transition::ChargerInstalled(equipment.clone()),
+        }],
+    };
+    late.observe(&batch, n.tick, &sites(&n)).unwrap();
+    let added = late.location(equipment.id.location).unwrap();
+    assert_eq!(added.evses.len(), 1);
+    assert_eq!(added.evses[0].uid, evse_uid(equipment.id));
 }

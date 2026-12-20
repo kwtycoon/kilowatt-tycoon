@@ -680,21 +680,3 @@ fn test_tou_arbitrage_partial_discharge_caps_to_load() {
     assert_eq!(grid.current_kw, 0.0);
     assert_eq!(grid.export_kw, 0.0);
 }
-
-// ============ OpenADR Site State Tests ============
-
-#[test]
-fn test_openadr_site_state_bess_discharging_default() {
-    use kilowatt_tycoon::openadr::queue::OpenAdrSiteState;
-    let state = OpenAdrSiteState::default();
-    assert!(!state.bess_discharging);
-}
-
-#[test]
-fn test_openadr_site_state_interval_counter() {
-    use kilowatt_tycoon::openadr::queue::OpenAdrSiteState;
-    let mut state = OpenAdrSiteState::default();
-    assert_eq!(state.next_interval(), 1);
-    assert_eq!(state.next_interval(), 2);
-    assert_eq!(state.next_interval(), 3);
-}

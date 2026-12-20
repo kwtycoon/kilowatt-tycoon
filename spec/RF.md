@@ -42,7 +42,9 @@ The charger's WebSocket closes as soon as its link drops, and a new one opens wh
 - **A reset** scheduled for after a visit waits until the link returns.
 - **Selling an offline charger:** in the solo game it sends its stored messages as it goes, unless it never had a link. In a [connected game](PROTOCOL_INTEGRATION.md#lost-radio-links) they are lost, so wait for the link first.
 
-The solo game's [F2 viewer](PROTOCOL_FEED.md) shows the same behaviour, but it doesn't follow power cuts. OCPI doesn't follow the link yet: it keeps publishing the live status, and its commands still reach an offline charger.
+The solo game's [F2 viewer](PROTOCOL_FEED.md) shows the same behaviour, because its chargers run the same OCPP station. A charger without power has no connection either.
+
+**OCPI** shows an offline charger as `UNKNOWN` and publishes its current status when the link returns. Until then the operator refuses commands, reservations and charging profiles for it, and holds back the session's running updates. The final session and its charge detail record still go out at once. The operator also refuses commands for a charger without power.
 
 ## Reading the meter
 
@@ -171,9 +173,9 @@ A 16 × 12 lot at 75 °F and midnight, with the entrance at (0, 6) and a receive
 
 ```sh
 cargo test --locked -p kwt-engine --features northstar rf::     # formulas, obstacles, outages, leads
-cargo test --locked -p kwt-engine --features northstar --test radio   # a station that goes offline and returns
+cargo test --locked -p kwt-engine --features northstar --test simulation -- radio::   # a station that goes offline and returns
 cargo v2-check radio_scan                                       # solo game, several lots
 cargo v2-check wrist_displays                                   # Doc's handheld
 ```
 
-`v2/tools/verify-live.sh --quick management` checks the Operations reading and the placement preview in the 3D game.
+`v2/tools/verify-live.sh management` checks the Operations reading and the placement preview in the 3D game.

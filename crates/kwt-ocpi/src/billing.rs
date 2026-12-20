@@ -144,9 +144,11 @@ impl Billing {
                 // A zero-power opening has no billable tariff until delivery.
                 current.tariff_id = Some(id.clone());
             } else if current.tariff_id.as_ref() != Some(&id) {
-                // Samples arrive at the end of a tick. The new price applies
-                // to this tick's Wh, starting at the previous tick boundary.
-                let boundary = clock.tick.saturating_sub(1).max(self.since);
+                // A sample arrives at the end of its interval, which lasts one
+                // tick unless it says otherwise. The new price applies to all
+                // of its Wh.
+                let opening = meter.since.unwrap_or(clock.tick.saturating_sub(1));
+                let boundary = opening.clamp(self.since, clock.tick);
                 update(
                     current,
                     previous_wh - self.opening_wh,
@@ -247,5 +249,63 @@ impl Billing {
             })
             && (periods.iter().map(|p| p.dimensions[0].volume).sum::<f64>() - session.kwh).abs()
                 < 1e-8
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// One reading can cover many ticks. Its price applies from its start.
+    #[test]
+    fn a_new_price_applies_from_the_start_of_its_interval() {
+        let config = Config::default();
+        let network = Network::new(vec![kwt_server::Config::accelerated(
+            1,
+            kwt_server::Layout::Express,
+        )])
+        .unwrap();
+        let mut clock = Timeline::new(&network, network.epoch()).unwrap();
+        let outlet = network.locations().next().unwrap().outlets[0].clone();
+        let charger = outlet.charger_id;
+        let reading = |since, wh: f64, price| MeterReading {
+            session: SessionId { charger, serial: 1 },
+            attempt: AttemptId {
+                connector: outlet.connector_id(0).unwrap(),
+                number: 1,
+            },
+            power_kw: 60.,
+            rate: Some(EnergyRate {
+                mode: None,
+                price_per_kwh: price,
+            }),
+            since: Some(since),
+            meter_wh: wh,
+            energy_wh: wh,
+        };
+        let mut session: Session = serde_json::from_value(json!({
+            "country_code":"US","party_id":"KWT","id":"1","start_date_time":"","kwh":0,
+            "cdr_token":{"country_code":"US","party_id":"KWT","uid":"1","type":"OTHER","contract_id":"1"},
+            "auth_method":"WHITELIST","location_id":"1","evse_uid":"1","connector_id":"1",
+            "currency":"USD","charging_periods":[period(String::new(), None)],
+            "status":"ACTIVE","last_updated":""
+        }))
+        .unwrap();
+        let mut billing = Billing::new(0, None);
+        clock.tick = 60 * HZ;
+        billing.record(&config, &clock, &mut session, reading(0, 1000., 0.4), 0.);
+        clock.tick = 120 * HZ;
+        let next = reading(60 * HZ, 3000., 0.6);
+        billing.record(&config, &clock, &mut session, next, 1000.);
+        let [first, second] = &session.charging_periods[..] else {
+            panic!("two prices need two periods");
+        };
+        let volumes = |p: &ChargingPeriod| (p.dimensions[0].volume, p.dimensions[1].volume);
+        assert_eq!(volumes(first), (1., 60.));
+        assert_eq!(volumes(second), (2., 120.));
+        let start = clock
+            .at(60 * HZ)
+            .to_rfc3339_opts(SecondsFormat::Millis, true);
+        assert_eq!(second.start_date_time, start);
     }
 }

@@ -1,11 +1,12 @@
-import type { GameCompany, OcppStation, OcpiCpo } from '../api.mjs'
-export { GameCompany, OcppStation, OcpiCpo, release_manifest } from '../api.mjs'
+import type { GameCompany, OcppStation, OcpiCpo, OpenAdrVen } from '../api.mjs'
+export { GameCompany, OcppStation, OcpiCpo, OpenAdrVen, release_manifest } from '../api.mjs'
 
+import type { Server } from 'node:http'
 import type {
   CommandOutcome, OcpiConfig, OcpiOutbound, OcpiResponse, OcpiVersion, OcppVersion, Operation,
-  PollRequest, PollResponse,
+  PollRequest, PollResponse, SiteConfig,
 } from '../contract.mjs'
-import type { CompanyOptions } from '../sdk.mjs'
+import type { CompanyOptions, OpenAdrConfig } from '../sdk.mjs'
 export * from '../contract.mjs'
 export * from '../sdk.mjs'
 
@@ -30,19 +31,20 @@ export class Host implements PlayerHost {
   poll(token: string, now: number, request: PollRequest): PollResponse
 }
 
-type Adapter = OcppStation | OcpiCpo
+type Adapter = OcppStation | OcpiCpo | OpenAdrVen
 
 /** Owns the company and all its adapters. Free the group once when finished. */
 export class ProtocolGroup {
-  constructor(company: GameCompany, stations: readonly OcppStation[], cpo: OcpiCpo)
+  constructor(company: GameCompany, stations: readonly OcppStation[], cpo: OcpiCpo, ven?: OpenAdrVen)
   /** Omit ocpp for roaming only. With both protocols, select the admission authority. */
   static attach(company: GameCompany, options:
-    | { ocpp: OcppVersion, ocpi?: OcpiConfig, admission?: 'ocpp' | 'ocpi' }
-    | { ocpp?: never, ocpi: OcpiConfig, admission?: 'ocpi' }): ProtocolGroup
+    | { ocpp: OcppVersion, ocpi?: OcpiConfig, openadr?: OpenAdrConfig, admission?: 'ocpp' | 'ocpi' }
+    | { ocpp?: undefined, ocpi: OcpiConfig, openadr?: OpenAdrConfig, admission?: 'ocpi' }): ProtocolGroup
   static restore(saved: string): { group: ProtocolGroup, privateState?: unknown }
   readonly company: GameCompany
   readonly stations: readonly OcppStation[]
   readonly cpo: OcpiCpo
+  readonly ven?: OpenAdrVen
   readonly endpoints: readonly Adapter[]
   sync(): void
   /** Inspect private copies. Executing the ID uses the original, immutable decision input. */
@@ -56,6 +58,40 @@ export class ProtocolGroup {
   checkpoint(privateState?: unknown): string
   free(): void
 }
+
+/** A live network with sockets to a CSMS and requests to an OpenADR VTN. */
+export class Online extends Host {
+  readonly group: ProtocolGroup
+  /** The charger's identity at the CSMS. */
+  name(station: OcppStation): string
+  /** Keep the saved file private. It contains player tokens. */
+  save(file: string): void
+  close(): Promise<void>
+}
+export interface Peer {
+  url: string
+  token?: string
+}
+export interface OnlineOptions {
+  sites: readonly SiteConfig[]
+  /** Three capital letters or digits. */
+  code: string
+  version?: OcppVersion
+  csms?: Peer
+  vtn?: Peer
+  /** The VTN program that can limit the sites. */
+  program?: string
+  /** The public HTTPS address of the OCPI endpoint, for links between pages. */
+  ocpiUrl?: string
+  now?: number
+  log?(protocol: string, endpoint: string, direction: string, message: string): void
+}
+/** Check a peer's URL. It must use TLS, or stay on this machine. */
+export function peerUrl(text: string, scheme: 'ws' | 'http'): string
+/** Open the network saved in the file, or a new one. */
+export function openNetwork(options: OnlineOptions, file?: string): Online
+/** A read-only OCPI endpoint on loopback. */
+export function serveOcpi(host: Online, options: { token: string, port?: number }): Promise<Server>
 
 export interface Assignment {
   network: string

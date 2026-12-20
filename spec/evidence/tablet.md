@@ -1,0 +1,50 @@
+# Tablet checks
+
+The 20 December 2026 report concerned build `d9e6901`. A player reported a flashing grid of squares across the whole tablet screen. **The hardware check is open.** The duplicate charger purchase found in CI was a separate input bug.
+
+## Recheck on the affected tablet
+
+Record the device, OS, browser and the value of `version.txt`. Use a test company. On a build that includes `373f076`, compare the same First Street view at both settings.
+
+| Setting | Solo | Connected | Drawing buffer at 1180 × 820 and 2× |
+| --- | --- | --- | --- |
+| Default | `/#play` | `/?network#play` | 2360 × 1640 |
+| Low | `/?quality=low#play` | `/?network&quality=low#play` | 1180 × 820 |
+
+Check the operator picker, the stationary lot, a camera pan and the Pricing panel. Rotate the tablet, return to landscape and tap Pricing again. Record whether the squares cover the controls, stay fixed when the camera moves or change with the graphics setting. A short recording can show flashes that a screenshot misses.
+
+The [low setting](../MOBILE.md#tablet-graphics) uses one light list and disables FXAA. The published `d9e6901` build predates this option. Removing the parameter restores normal rendering.
+
+## What the browser checks established
+
+Chromium 149 and WebKit 26.5 ran on Linux with software rendering and emulated touch. The viewport was 1180 × 820 at 2×. Neither browser showed the reported grid in screenshots or in 312 sampled frames across the published game and the first local low setting. The frames sampled the canvas at 590 × 410 before browser composition. Changes during a pan followed the crossing and bay markings. These samples cannot rule out brief flashes during presentation on a physical display.
+
+| Build | Game archive SHA-256 prefix | Host archive SHA-256 prefix | Result |
+| --- | --- | --- | --- |
+| Initial local comparison | `303f3265c90cbbc6` | `476e59489e9a18d9` | Both browsers reopened Pricing after a resize at both settings. |
+| Local `3b22bff` with the pointer change | `65a144461c8c5a7b` | `cb31982a8481d0be` | The interface 10 pair passed manifest verification, extraction, offline host installation and loopback startup. |
+
+On the updated game, the [Chromium resize test](../../tests/e2e/specs/web-quality.spec.ts) verified a 1× buffer at both 1180 × 820 and 1024 × 720 and entered the tutorial by touch. WebKit restored the original dimensions and reopened Pricing. Two low graphics Chromium tabs exercised the [installed host flow](../../v2/tests/embedded-3d.mjs). The observer saw a private refusal, the controller's price change applied once after a lost reply, and control switched tabs.
+
+## Toolbar purchase
+
+The [branch run](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50645092068/job/156276357781) found $994,000 after a single $3,000 purchase from $1,000,000. The classic game read the last cursor position of a slow frame. A click on the Level 2 tool followed by movement onto the lot could buy a charger before the pad press.
+
+To reproduce, use `/?view=2d#play`, skip the tutorial, click the already selected Level 2 tool, move straight onto a placement hint and press once. Record pointer events, balance and occupied pads. In the first failing trace the toolbar press was at 20,267 ms. Movement at 20,849 ms was followed by a charge on (6, 5) at 20,912 ms. The first pad press at 22,730 ms bought a second charger on (8, 5).
+
+| Animation callbacks held at tool selection | Previous build after placement | Updated build after placement |
+| --- | --- | --- |
+| 0 ms | $994,000 | $997,000 |
+| 500 ms | $994,000 | $997,000 |
+| 1,100 ms | $997,000 | $997,000 |
+| 2,200 ms | $997,000 | $997,000 |
+
+The [pointer test](../../src/helpers/pointer.rs) delivers the press, release and move in one frame. The UI and the lot must see the press on the tool. Hover then returns to the pad. In all four updated browser traces the charge followed the pad press. The original [tablet scroll case](../../tests/e2e/specs/touch-scroll.spec.ts) passed without retries and moved the expanded report from 0 to 333 pixels.
+
+The [branch implementation](https://github.com/kwtycoon/kilowatt-tycoon/commit/546ebe9) reconstructs the press from the first motion delta after mouse-down. The four timing traces above used the earlier local implementation. The [original failing CI job](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50653685907/job/156303924241) passed with the branch implementation on `86f3d50`. The physical screen report remains separate.
+
+## Menus
+
+The landing page, new operator picker and saved company menus no longer offer weekly challenges. The isolated [native return test](../../v2/live/return_test.rs) can still open the challenge to check its calendar, practice and score handling.
+
+Three production Chromium tests at 844 × 390 passed on the updated game. [Fresh and returning players](../../tests/e2e/specs/early-launch.spec.ts) retained Explore sites. The [2D save test](../../tests/e2e/specs/gameplay-flow.spec.ts) retried a full store, cancelled New game and reopened the company with both copies intact. On the 2× tablet layout, selecting New game then Keep company in both 2D and 3D left the [original save](../../src/save/tests/fixtures/first-street.kwt) unchanged.
