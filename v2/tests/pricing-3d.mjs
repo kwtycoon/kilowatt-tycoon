@@ -2,9 +2,10 @@
 // This site buys AC and sells DC. kWh at the cabinet exclude conversion loss.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { installedCompany } from './installed-company.mjs'
 import { button, click, mesa, shown, state } from './game-page.mjs'
 import {
-  bindingsLoader, gameTabs, grant, inspectCabinet, observe, reply, request, send, take, withEvents,
+  bindingsLoader, gameTabs, grant, observe, reply, request, send, take, withEvents,
 } from './company-page.mjs'
 
 const near = (actual, expected, tolerance) =>
@@ -13,45 +14,44 @@ const near = (actual, expected, tolerance) =>
 test('both inspectors agree with the power limits, time of use boundary and ledger', {
   timeout: mesa ? 1_500_000 : 480_000,
 }, async t => {
-  const { GameCompany, OcpiCpo } = await bindingsLoader(t)()
-  const sites = [1, 2].map(site => ({
-    site, layout: 'Express', seed: 42, supervised: true, random_faults: false,
-    utc_offset_seconds: 0, arrivals_until: 0,
-  }))
   const network = 'price'
-  const host = GameCompany.live(network, Date.parse('2027-05-03T08:59:00Z'), JSON.stringify(sites))
-  t.after(() => host.free())
-  host.configure_scenario(JSON.stringify({
+  const app = await installedCompany(t, {
+    networkId: network, nowMs: Date.parse('2027-05-03T08:59:00Z'),
+    viewport: { width: 1600, height: 900 },
+    sites: [1, 2].map(site => ({
+      site, layout: 'Express', seed: 42, supervised: true, random_faults: false,
+      utc_offset_seconds: 0, arrivals_until: 0,
+    })),
+  })
+  const host = app.company
+  app.sdk.configureScenario(host, {
     arrivals: [{
       location: 1, tick: 2, visit: 'tour', energy_kwh: 20,
       patience: 'high', vehicle: 'sedan', inlet: 'Ccs1',
     }],
-  }))
-  const execute = cmd => JSON.parse(host.execute(JSON.stringify(cmd)))
-  assert.equal(execute({
-    network_id: network, site: 1, installation: 0, action: { kind: 'upgrade', id: 'DynamicPricing' },
-  }).status, 'applied')
-  // The installed release host also observes these exact visits from OCPI.
-  // The small no-modules development guest only exposes the company.
-  if (process.env.KWT_HOST_ARCHIVE) assert.ok(OcpiCpo)
-  const cpo = OcpiCpo && new OcpiCpo(host, '{}')
-  if (cpo) t.after(() => cpo.free())
+  })
+  app.step()
+  app.arrange({ kind: 'upgrade', id: 'DynamicPricing' })
+  const cpo = new app.sdk.OcpiCpo(host, '{}')
+  t.after(() => cpo.free())
   function advance(ticks) {
     let next
     for (; ticks > 0; ticks -= 30) {
-      next = JSON.parse(host.advance(Math.min(30, ticks)))
-      cpo?.sync(host)
+      next = app.step(Math.min(30, ticks))
+      cpo.sync(host)
     }
     return next
   }
-  let frame = advance(690)
+  let frame = advance(690 - app.frame.tick)
   const station = () => frame.sites[0]
   const outlet = () => station().outlets[1]
   assert.equal(outlet().contact.visit, 'tour')
   const charger = outlet().charger_id
   const untouched = frame.sites[1]
   const opening = frame.cash_cents
-  const { a, b, tabs, errors } = await gameTabs(t, frame)
+  const a = await app.join()
+  const b = await app.join()
+  const { tabs } = app
 
   function impose(operation) {
     const result = JSON.parse(host.operate(JSON.stringify({ type: 'operate', network_id: network, operation })))
@@ -60,14 +60,11 @@ test('both inspectors agree with the power limits, time of use boundary and ledg
   const external = kw => impose({ kind: 'constraint', charger, source: 'test-host', kw })
   const grid = kw => impose({ kind: 'import', location: 1, kw })
   async function apply(name, action, status = 'applied') {
-    const { id, intent: { command } } = await request(a, name, 1)
+    const { command } = await app.command(a, name, status)
     assert.equal(command.site, 1)
     assert.equal(command.network_id, network)
     assert.deepEqual(command.action, action)
     if (action.kind === 'operate') assert.deepEqual(command.charger_id, charger)
-    const result = execute(command)
-    assert.equal(result.status, status, result.reason)
-    await reply(a, id, result)
   }
   const operate = (name, input, status) => apply(name, {
     kind: 'operate', input: { outlet: 1, ...input },
@@ -92,7 +89,6 @@ test('both inspectors agree with the power limits, time of use boundary and ledg
     assert.deepEqual(frame.sites[1].outlets, untouched.outlets)
     const label = mode + '  ·  $' + rate.toFixed(2) + '/kWh'
     for (const p of tabs) {
-      await send(p, frame)
       await observe(p, frame)
       await p.waitForFunction(({ label, meter }) => {
         const panel = window.__kwtycoon_bridge?.inspector
@@ -107,10 +103,10 @@ test('both inspectors agree with the power limits, time of use boundary and ledg
     await button(a, 'Pricing')
     await apply('Increase PricingMode', { kind: 'strategy', control: 'PricingMode', decrease: false })
     await button(a, 'Close station panel')
-    await inspectCabinet(a, outlet().pad)
+    await app.inspect(a, outlet().pad)
   }
 
-  for (const p of tabs) await inspectCabinet(p, outlet().pad)
+  for (const p of tabs) await app.inspect(p, outlet().pad)
   await shown(b, 'Admit visit', false)
   await shown(b, 'Limit to 60 kW', false)
   await operate('Admit visit', {
@@ -118,9 +114,15 @@ test('both inspectors agree with the power limits, time of use boundary and ledg
   }, 'pending')
   await operate('Limit to 60 kW', { kind: 'limit', kw: 60, until: null })
   external(40)
+  await interval(720, 40, 0.45, 'Flat')
+  await operate('Clear cap', { kind: 'limit', kw: null, until: null })
+  await interval(750, 40, 0.45, 'Flat')
+  external(null)
+  await interval(751, 138, 0.45, 'Flat')
+  await operate('Limit to 60 kW', { kind: 'limit', kw: 60, until: null })
+  external(40)
   await interval(810, 40, 0.45, 'Flat')
-  // The existing handoff test clears the operator first. Reverse the order
-  // here and hold the 60 kW operator setting through the site import test.
+  // Reverse the clearing order. Keep the operator setting through the import test.
   external(null)
   await interval(930, 60, 0.45, 'Flat')
   assert.equal(outlet().constraints.operator.kw, 60)
@@ -163,27 +165,24 @@ test('both inspectors agree with the power limits, time of use boundary and ledg
   const audit = JSON.parse(host.business_report()).locations[0].chargers[1]
   near(audit.energy_wh, expectedWh, 0.001)
   assert.equal(audit.charging_revenue_cents, cents)
-  if (cpo) {
-    const read = path => JSON.parse(cpo.handle_request(JSON.stringify({ method: 'GET', path }))).body.data
-    const charges = read('cdrs')
-    assert.equal(charges.length, 1)
-    const [bill] = charges
-    near(bill.total_energy * 1000, expectedWh, 0.001)
-    assert.deepEqual(bill.total_cost, { before_taxes: cents / 100 })
-    const record = read('sessions/' + bill.session_id)
-    assert.deepEqual(bill.charging_periods, record.charging_periods)
-    const prices = new Map(bill.tariffs.map(t => [t.id, t.elements[0].price_components[0].price]))
-    assert.deepEqual(bill.charging_periods.map(p => prices.get(p.tariff_id)), [0.45, 0.30, 0.55, 0.84, 0.35, 0.45])
-    const dollars = bill.charging_periods.reduce((sum, p) =>
-      sum + p.dimensions.find(d => d.type === 'ENERGY').volume * prices.get(p.tariff_id), 0)
-    near(dollars, expectedDollars, 0.00001)
-  }
+  const read = path => JSON.parse(cpo.handle_request(JSON.stringify({ method: 'GET', path }))).body.data
+  const charges = read('cdrs')
+  assert.equal(charges.length, 1)
+  const [bill] = charges
+  near(bill.total_energy * 1000, expectedWh, 0.001)
+  assert.deepEqual(bill.total_cost, { before_taxes: cents / 100 })
+  const record = read('sessions/' + bill.session_id)
+  assert.deepEqual(bill.charging_periods, record.charging_periods)
+  const prices = new Map(bill.tariffs.map(t => [t.id, t.elements[0].price_components[0].price]))
+  assert.deepEqual(bill.charging_periods.map(p => prices.get(p.tariff_id)), [0.45, 0.30, 0.55, 0.84, 0.35, 0.45])
+  const dollars = bill.charging_periods.reduce((sum, p) =>
+    sum + p.dimensions.find(d => d.type === 'ENERGY').volume * prices.get(p.tariff_id), 0)
+  near(dollars, expectedDollars, 0.00001)
   assert.equal(outlet().receipts, 1)
   for (const p of tabs) {
     assert.equal((await state(p)).inspector.Revenue, '$2.32')
-    assert.equal(await take(p), null)
   }
-  assert.deepEqual(errors, [])
+  app.check()
 })
 
 test('solar follows the engine forecast in both tabs after restore', {

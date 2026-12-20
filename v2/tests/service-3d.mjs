@@ -2,6 +2,7 @@
 // The observer joins again during paid work in a completely new game tab.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { installedCompany } from './installed-company.mjs'
 import { button, click, feedback, key, mesa, paint, shown, state, tap } from './game-page.mjs'
 import {
   companyLoader, gameTabs, grant, inspectCabinet, observe, reply, request, send, take, withEvents,
@@ -121,19 +122,19 @@ test('a trapped driver can be watched and helped across handoff and recovery', {
 test('reboots follow the current fault and a returning observer sees one repair bill', {
   timeout: mesa ? 1_500_000 : 480_000,
 }, async t => {
-  const freshGuest = companyLoader(t)
   const sites = [1, 2].map(site => ({
     site, layout: 'Express', seed: 42, supervised: false, random_faults: false,
     utc_offset_seconds: 0, arrivals_until: 0,
   }))
   const network = 'service'
-  let host = (await freshGuest()).live(network, Date.parse('2027-05-02T12:00:00Z'), JSON.stringify(sites))
-  t.after(() => host.free())
-  const equipment = JSON.parse(host.equipment())
+  const app = await installedCompany(t, {
+    networkId: network, sites, nowMs: Date.parse('2027-05-02T12:00:00Z'), viewport: { width: 1600, height: 900 },
+  })
+  const equipment = app.sdk.readEquipment(app.company)
   const at = (site, serial) => equipment.find(c => c.id.location === site && c.id.serial === serial).id
   const remote = at(1, 2)
   const physical = at(2, 1)
-  host.configure_scenario(JSON.stringify({
+  app.sdk.configureScenario(app.company, {
     arrivals: [{
       location: 1, tick: 2100, visit: 'after', energy_kwh: 2,
       patience: 'high', vehicle: 'sedan', inlet: 'Ccs1',
@@ -145,16 +146,17 @@ test('reboots follow the current fault and a returning observer sees one repair 
       { tick: 1440, charger: remote, fault: 'firmware_fault' },
     ],
     technician: { available_from: 1, available_until: 9000, travel_ticks: 150, repair_ticks: 600 },
-  }))
-  const execute = cmd => JSON.parse(host.execute(JSON.stringify(cmd)))
+  })
+  const execute = cmd => app.sdk.executeGame(app.company, cmd)
   // Only the second site's monitoring contract detects the ground fault.
   assert.equal(execute({
     network_id: network, site: 2, installation: 0, action: { kind: 'upgrade', id: 'OemDetect' },
   }).status, 'applied')
-  const step = () => JSON.parse(host.advance(30))
+  const step = () => app.step(30)
   let frame = step()
-  const { a, tabs, errors, open } = await gameTabs(t, frame)
-  let b = tabs[1]
+  const a = await app.join()
+  let b = await app.join()
+  const { tabs } = app
   let site = 0
   const outlet = () => frame.sites[site].outlets[1 - site]
   const cabinet = () => frame.sites[0].property.cabinets[1]
@@ -165,22 +167,14 @@ test('reboots follow the current fault and a returning observer sees one repair 
     return orders[0]
   }
   async function publish(tick) {
-    let next = frame
-    while (next.tick < tick) next = step()
-    assert.equal(next.tick, tick)
-    frame = withEvents(host, frame, next)
-    for (const p of tabs) {
-      await send(p, frame)
-      await observe(p, frame, site)
-    }
+    while (app.frame.tick < tick) step()
+    frame = app.frame
+    assert.equal(frame.tick, tick)
+    for (const p of tabs) await observe(p, frame, site)
   }
   async function select(p) {
-    if ((await state(p)).viewed_site_id !== site + 1) {
-      await button(p, 'Choose station')
-      await click(p, 'VisitSite_' + (site + 1))
-      await observe(p, frame, site)
-    }
-    await inspectCabinet(p, outlet().pad)
+    await app.visit(p, site)
+    await app.inspect(p, outlet().pad, p === b)
   }
   async function reading(field, text) {
     for (const p of tabs) {
@@ -189,49 +183,46 @@ test('reboots follow the current fault and a returning observer sees one repair 
     }
   }
   async function disabled(p, name) {
+    const before = app.writes.length
     await button(p, name)
-    assert.equal(await take(p), null)
+    assert.equal(app.writes.length, before)
   }
-  async function reboot() {
-    const { id, intent: { command } } = await request(a, 'Reboot charger', 1)
+  async function reboot(before) {
+    const status = before ? 'rejected' : 'applied'
+    const { command, outcome } = await app.command(a, 'Reboot charger', status, { before })
     assert.deepEqual(command.charger_id, remote)
     assert.deepEqual(command.action, { kind: 'reboot', outlet: 1, fault_revision: outlet().fault_revision })
-    return { id, command }
-  }
-  async function applied({ id, command }) {
-    const result = execute(command)
-    assert.equal(result.status, 'applied', result.reason)
-    await reply(a, id, result)
-    await feedback(a, 'Reboot')
+    await feedback(a, before ? outcome.reason : 'Reboot')
+    return command
   }
 
   for (const p of tabs) await select(p)
   await reading('Guidance', 'Soft reboot to restore service')
   await disabled(b, 'Reboot charger')
   const first = await reboot()
-  await applied(first)
   await publish(60)
   assert.equal(outlet().active_fault, null)
   assert.ok(cabinet().cooldowns.SoftReboot > 0)
   await publish(330)
   await reading('Guidance', 'Soft reboot available in')
   await disabled(a, 'Reboot charger')
-  assert.equal(execute(first.command).reason, 'fault changed')
+  assert.equal(execute(first).reason, 'fault changed')
   await publish(1320)
   await reading('Guidance', 'Soft reboot to restore service')
-  const late = await reboot()
-  // Another authorized host client resolves the fault before this intent
-  // arrives. Neither its command nor its reply can clear the next incident.
-  assert.equal(execute(late.command).status, 'applied')
+  // An authorized host client resolves the fault while the request is
+  // in flight. A stale reboot cannot clear a different fault revision.
+  let race
+  await reboot(command => {
+    race = execute(command)
+    while (app.frame.tick < 1440) step()
+  })
+  assert.equal(race.status, 'applied')
   await publish(1440)
-  const denied = execute(late.command)
-  assert.equal(denied.status, 'rejected')
-  assert.equal(denied.reason, 'fault changed')
-  await reply(a, late.id, denied)
-  await feedback(a, denied.reason)
+  assert.equal(app.writes.at(-1).outcome.reason, 'fault changed')
+  assert.ok(!(await state(b)).feedback?.includes('fault changed'))
   assert.equal(outlet().active_fault, 'firmware_fault')
   await reading('Guidance', 'Hard reboot to restore service')
-  await applied(await reboot())
+  await reboot()
   await publish(1500)
   assert.equal(outlet().active_fault, null)
   assert.ok(cabinet().cooldowns.HardReboot > 110)
@@ -248,13 +239,10 @@ test('reboots follow the current fault and a returning observer sees one repair 
   const incident = frame.sites[1].incidents[0]
   const title = 'Job ' + incident + ' · '
   await disabled(b, 'Dispatch technician')
-  const { id, intent: { command } } = await request(a, 'Dispatch technician', 1)
+  const { command } = await app.command(a, 'Dispatch technician', 'pending')
   assert.deepEqual(command.charger_id, physical)
   assert.deepEqual(command.action, { kind: 'dispatch', outlet: 0, incident })
-  const pending = execute(command)
-  assert.equal(pending.status, 'pending')
   assert.equal(execute(command).reason, 'incident already assigned')
-  await reply(a, id, pending)
   await feedback(a, 'Service requested')
   await publish(1530)
   assert.equal(job().status, 'Travelling')
@@ -267,12 +255,9 @@ test('reboots follow the current fault and a returning observer sees one repair 
   const start = remaining()
   assert.ok(start > 0 && start < 20)
   assert.equal(frame.postings, postings)
-  const saved = host.checkpoint()
-  const restored = (await freshGuest()).restore(saved)
-  host.free()
-  host = restored
+  app.restart()
   await b.close()
-  b = tabs[1] = await open(false, frame)
+  b = await app.join()
   await select(b)
   await reading('Meter', title + 'Repairing · ' + start + ' s left')
   await publish(2250)
@@ -303,7 +288,8 @@ test('reboots follow the current fault and a returning observer sees one repair 
   }
   await reading('Meter', 'after')
   await reading('Driver', 'Sedan')
-  assert.deepEqual(errors, [])
+  assert.equal(app.writes.length, 4)
+  app.check()
 })
 
 test('Hero view steers on keys and pointer and stops after control changes', {

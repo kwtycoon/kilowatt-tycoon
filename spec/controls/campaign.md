@@ -65,4 +65,4 @@ The home screen and local saves belong to solo play. Connected play enters an ex
 
 | Control | Object | Access | Today | Release | Context and expected outcome | Source |
 | --- | --- | --- | --- | --- | --- | --- |
-| Inspect operator model | View | Local | Gap | NET-008 | Drag and zoom the operator preview. Right-click restores framing. The connected game currently skips the picker and menu. | [Fn.inspect](../../v2/live/operators/inspection.rs), [Fn.preview](../../v2/live/operators.rs) |
+| Inspect operator model | View | Local | Gap | NET-008 | The selected operator turns automatically. Drag to turn, scroll to zoom or right-click to reset. Keep the portrait visible until the selected model is ready. Connected play skips selection and shows the assigned operator in the menu. | [Fn.inspect](../../v2/live/operators/inspection.rs), [Fn.preview](../../v2/live/operators.rs) |

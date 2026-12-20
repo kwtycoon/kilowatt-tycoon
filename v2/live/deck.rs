@@ -40,7 +40,7 @@ pub(super) enum Action {
     Speed(GameSpeed),
 }
 
-#[derive(Component, Clone, Copy)]
+#[derive(Component, Clone, Copy, Debug)]
 enum Label {
     Site,
     Cash,
@@ -195,7 +195,11 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
                 }
                 metric.with_children(|m| {
                     m.spawn(icon(name, color));
-                    m.spawn((text("", 17., PAPER), key));
+                    m.spawn((
+                        text("", 17., PAPER),
+                        key,
+                        Name::new(format!("Reading/Deck/{key:?}")),
+                    ));
                 });
             }
             row.spawn((button(Action::Activity), Name::new("Station operations")))
@@ -223,6 +227,7 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
             row.spawn((
                 text("", 17., PAPER),
                 Label::Time,
+                Name::new("Reading/Deck/Time"),
                 Node {
                     margin: UiRect::horizontal(px(12)),
                     ..default()

@@ -63,6 +63,7 @@ function connectGame() {
         game.networkPresent(tick)
       }
       game.networkControl(JSON.stringify(message.control))
+      if (message.save_status) game.networkSaveStatus(JSON.stringify(message.save_status))
       for (const { request, outcome } of message.replies) {
         game.networkOutcome(request, JSON.stringify(outcome))
       }

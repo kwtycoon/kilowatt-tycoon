@@ -85,7 +85,10 @@ fn order(w: &mut World, name: &str, site: SiteId, fault: FaultType) -> Assignmen
         .unwrap();
     let event = requests.get(id).unwrap().dispatch();
     w.run_system_once(move |mut service: FieldService<()>| {
-        service.admit(&event, 2., |_, _| ());
+        service.admit(&event, 2., |_, _| FieldQuote {
+            rate: (),
+            warranty: WarrantyTier::None,
+        });
         service.admit(&event, 2., |_, _| {
             panic!("duplicate approval changed the rate")
         });
@@ -247,7 +250,10 @@ fn a_failed_repair_of_a_detected_fault_still_needs_a_retry() {
         .unwrap()
         .dispatch();
     w.run_system_once(move |mut service: FieldService<()>| {
-        service.admit(&event, 6001., |_, _| ());
+        service.admit(&event, 6001., |_, _| FieldQuote {
+            rate: (),
+            warranty: WarrantyTier::None,
+        });
     })
     .unwrap();
     dispatch(&mut w);

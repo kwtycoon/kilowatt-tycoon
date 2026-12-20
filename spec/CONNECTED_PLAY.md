@@ -93,7 +93,10 @@ Start the game with `?network`. Attach the page integration before launch or use
 | `networkPresent(tick)` | Optional fractional presentation tick between the last two snapshots. Positions and angles interpolate. Meter readings, attempts and other discrete state change at the confirmed boundary. The default is the latest tick. |
 | `networkTakeIntents()` | Drain `{revision, requests}` as a JSON string or return `undefined` when empty. Each request contains `{id, intent}` with one game `command` or a `control` request. Keep the ID and intent together on retry. |
 | `networkOutcome(request, json)` | Give the originating tab the `CommandOutcome` JSON for this request. Returns false for an unknown, expired or already handled reply. A grant or control update still goes through `networkControl`. |
+| `networkSaveStatus(json)` | Optional. Report the host’s storage state independently of the clock. Returns false for a disconnected game, another network or a stale or repeated revision. |
 | `networkDisconnect()` | Keep the last confirmed scene, clear queued input and revoke local control until a full resync and fresh grant. |
+
+If the application persists the company, it can include a `save_status` on the response from its own `PlayerHost.poll`. The [example page](../examples/connected/connect.js) forwards this to the game. Use `{ network_id, revision, state }` with an increasing unsigned 32-bit revision per network, maintained across restarts. Import `HostSaveState` from `@kwt/host` or `@kwt/host/node`. Report `Failed` when a write fails and `Retrying` when starting another attempt. Use `Stored` only after the private transaction commits. The bell shows a confirmation when saving recovers. Regular successful saves stay quiet. Keep the checkpoint, tokens and error details on the host. Leave the field out for in-memory applications. Observations and command receipts alone say nothing about durability.
 
 For example, a page can use the following callbacks with its own connection. The callback arguments named `json` are strings. The page should stop forwarding updates from an old connection before rejoining.
 

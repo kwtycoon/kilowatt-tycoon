@@ -5,9 +5,11 @@ use kwt_engine::{
     charger::{Charger, LoadPulse},
     charging::{DeliverySite, DeliveryTick, StationCharging},
     dispatch::{
-        DispatchSettings, DispatchSite, Service, SolarExportPolicy, StationDispatch, SupplyLimit,
+        Dispatch, DispatchSettings, DispatchSite, Service, SolarExportPolicy, StationDispatch,
+        SupplyLimit,
     },
     driver::{Driver, DriverState},
+    energy::GridImport,
     grid::SiteGrid,
     lifecycle::Parking,
     metering::{BessMode, BessState, SiteEnergyConfig, SolarState, StationBilling, UtilityMeter},
@@ -288,4 +290,75 @@ fn only_the_selected_site_heats_and_ignition_overrides_throttling() {
         assert!(!t.advance_overload(1.).ignited);
     }
     assert_eq!(world.run_system_once(thermal).unwrap(), 0.);
+}
+
+/// Repeat the Manage choices on an identical load. The real dispatcher
+/// debits storage before the meter decides how much surplus can be sold.
+#[test]
+fn manage_settings_control_the_battery_and_meter() {
+    use BessMode::*;
+    use SolarExportPolicy::*;
+    let mut meter = UtilityMeter::default();
+    meter.peak_demand_kw = 90.;
+    meter.peak_without_refill_kw = 90.;
+    let mut dispatch = Dispatch {
+        tariff: &SiteEnergyConfig::default(),
+        meter: &meter,
+        end: NOON,
+        seconds: 3600.,
+        solar_kw: 0.,
+        solar_policy: ExcessOnly,
+        export_multiplier: 1.,
+        limit_kva: 100.,
+        import_limit_kw: None,
+    };
+    let run = |d: &Dispatch, mode, load, soc| {
+        let mut pack = BessState::default();
+        pack.add_capacity(100., 30.);
+        pack.mode = mode;
+        pack.peak_shave_threshold = 0.70;
+        pack.charge_threshold = 0.35;
+        pack.soc_kwh = soc;
+        let mut grid = GridImport {
+            gross_load_kw: load,
+            gross_load_kva: load,
+            solar_kw: d.solar_kw,
+            bess_kw: d.storage(&mut pack, load, load),
+            ..default()
+        };
+        grid.finish(d.solar_policy);
+        assert_eq!(grid.bess_kw, pack.current_power_kw);
+        assert!(pack.soc_kwh >= 10.);
+        (grid, pack.soc_kwh)
+    };
+    let (shave, remaining) = run(&dispatch, PeakShaving, 95., 50.);
+    assert_eq!((shave.current_kw, remaining), (70., 25.));
+    let (peak, _) = run(&dispatch, TouArbitrage, 95., 50.);
+    // Forty usable kWh over the nine remaining hours of peak price.
+    assert!((peak.bess_kw - 40. / 9.).abs() < 0.0001);
+    assert_eq!(run(&dispatch, GridExport, 5., 50.).0.export_kw, 0.);
+    dispatch.export_multiplier = 2.;
+    assert_eq!(run(&dispatch, GridExport, 5., 50.).0.export_kw, 25.);
+    assert_eq!(run(&dispatch, GridExport, 0., 11.).1, 10.);
+    for mode in [Manual, Backup] {
+        let (grid, remaining) = run(&dispatch, mode, 95., 50.);
+        assert_eq!((grid.current_kw, remaining), (95., 50.));
+    }
+    dispatch.export_multiplier = 1.;
+    dispatch.end = 8. * 3600.;
+    assert_eq!(run(&dispatch, PeakShaving, 30., 50.).0.current_kw, 35.);
+    assert_eq!(run(&dispatch, TouArbitrage, 30., 50.).0.current_kw, 60.);
+    dispatch.solar_kw = 50.;
+    for (policy, export, remaining) in [
+        (Never, 0., 77.),
+        (ExcessOnly, 15., 77.),
+        (MaxExport, 45., 50.),
+    ] {
+        dispatch.solar_policy = policy;
+        let (grid, soc) = run(&dispatch, PeakShaving, 5., 50.);
+        assert_eq!(
+            (grid.current_kw, grid.export_kw, soc),
+            (0., export, remaining)
+        );
+    }
 }

@@ -817,7 +817,8 @@ fn standard_dispatch_locks_the_hero_rate_and_only_marks_up_time() {
                 w.resource::<RepairRequestRegistry>()
                     .get(request)
                     .unwrap()
-                    .field_rate,
+                    .field_quote
+                    .map(|quote| quote.rate),
                 Some(rate)
             );
             assert_eq!(w.resource::<GameState>().cash, before - 200.);
@@ -937,7 +938,7 @@ fn repeated_detection_keeps_the_approval_but_a_new_incident_does_not() {
         RepairRequestStatus::Cancelled
     );
     assert!(!registry.dispatch_costs_recorded(next.request_id));
-    assert!(registry.get(next.request_id).unwrap().field_rate.is_none());
+    assert!(registry.get(next.request_id).unwrap().field_quote.is_none());
     assert!(app.world().resource::<TechnicianState>().is_available());
     assert_eq!(cash(&app), before);
     app.world_mut().write_message(next);
@@ -961,7 +962,7 @@ fn dispatch_cannot_pair_a_request_with_the_same_bay_at_another_site() {
     for request in [first, second] {
         let job = registry.get(request.request_id).unwrap();
         assert_eq!(job.status, RepairRequestStatus::OpenUndiscovered);
-        assert!(job.field_rate.is_none());
+        assert!(job.field_quote.is_none());
     }
     assert_eq!(cash(&app), before);
 }

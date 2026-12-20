@@ -1,5 +1,6 @@
 import type { Server } from 'node:http'
 import type { PollRequest, PollResponse } from '../contract.mjs'
+import type { HostSaveReport } from '../sdk.mjs'
 export type { CommandOutcome, Grant, PollRequest, PollResponse } from '../contract.mjs'
 
 export interface Compatibility {
@@ -16,7 +17,7 @@ export interface PlayerHost {
   compatibility(): Result<Compatibility>
   join(now: number): Result<string>
   leave(token: string): Result<void>
-  poll(token: string, now: number, request: PollRequest): Result<PollResponse>
+  poll(token: string, now: number, request: PollRequest): Result<PollResponse & { save_status?: HostSaveReport }>
 }
 
 /** Local example only. The caller advances and releases any supplied host. */

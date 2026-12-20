@@ -370,6 +370,104 @@ fn a_fire_on_a_starter_lot_survives_rejoin_without_a_second_warning() {
 }
 
 #[test]
+fn host_storage_is_scoped_ordered_and_independent_of_the_station_clock() {
+    use crate::ui::{NoticeHistory, ToastContainer, ToastNotification};
+    let mut host = fixture();
+    host.step();
+    let first = frame(&mut host);
+    let mut app = client(first.clone());
+    let root = app.world_mut().spawn(ToastContainer).id();
+    app.add_systems(Update, notices::post_activity.after(projection::sync));
+    app.update();
+
+    let report = |app: &mut App, revision, state| {
+        let accepted = app
+            .world_mut()
+            .resource_mut::<Session>()
+            .report_save(SaveReport {
+                network_id: first.network_id.clone(),
+                revision,
+                state,
+            });
+        app.update();
+        accepted
+    };
+    let messages = |app: &App| {
+        app.world()
+            .get::<NoticeHistory>(root)
+            .unwrap()
+            .recent()
+            .iter()
+            .filter(|r| r.title.starts_with("Host "))
+            .map(|r| r.title.clone())
+            .collect::<Vec<_>>()
+    };
+    let cards = |app: &mut App| {
+        let world = app.world_mut();
+        world.query::<&ToastNotification>().iter(world).count()
+    };
+
+    assert!(report(&mut app, 1, SaveState::Stored));
+    assert!(messages(&app).is_empty());
+    assert!(report(&mut app, 2, SaveState::Failed));
+    assert!(!report(&mut app, 2, SaveState::Stored));
+    assert!(!report(&mut app, 1, SaveState::Stored));
+    assert!(report(&mut app, 3, SaveState::Failed));
+    assert_eq!(messages(&app), ["Host save failed"]);
+    assert_eq!(cards(&mut app), 1);
+    assert!(report(&mut app, 4, SaveState::Retrying));
+    assert_eq!(cards(&mut app), 1);
+    app.world_mut()
+        .get_mut::<NoticeHistory>(root)
+        .unwrap()
+        .read_all();
+    app.world_mut().resource_mut::<Session>().disconnect();
+    assert!(!report(&mut app, 5, SaveState::Stored));
+    app.world_mut()
+        .resource_mut::<Session>()
+        .resync(first.clone())
+        .unwrap();
+    app.update();
+    assert_eq!(cards(&mut app), 0);
+    assert_eq!(app.world().get::<NoticeHistory>(root).unwrap().unread(), 0);
+    assert_eq!(messages(&app), ["Host retrying save", "Host save failed"]);
+    assert_eq!(
+        app.world().get::<NoticeHistory>(root).unwrap().recent()[0].title,
+        "Host retrying save",
+        "a baseline must not move older station activity ahead of a private alert"
+    );
+    assert!(!report(&mut app, 3, SaveState::Failed));
+    assert!(report(&mut app, 5, SaveState::Stored));
+    assert!(report(&mut app, 6, SaveState::Stored));
+    assert_eq!(
+        messages(&app),
+        [
+            "Host save restored",
+            "Host retrying save",
+            "Host save failed"
+        ]
+    );
+    assert_eq!(cards(&mut app), 1);
+    let mut session = app.world_mut().resource_mut::<Session>();
+    assert!(session.take_batch().is_none());
+    assert_eq!(session.latest().unwrap().tick, first.tick);
+    let mut other = Company::with_id(
+        NetworkId::new("another").unwrap(),
+        vec![Config::new(1, Layout::Express)],
+    )
+    .unwrap();
+    session.resync(frame(&mut other)).unwrap();
+    assert!(!report(&mut app, 7, SaveState::Failed));
+    assert!(messages(&app).is_empty());
+    for invalid in [
+        r#"{"network_id":"another","revision":1,"state":"saved"}"#,
+        r#"{"network_id":"another","revision":1,"state":"failed","error":"private"}"#,
+    ] {
+        assert!(serde_json::from_str::<SaveReport>(invalid).is_err());
+    }
+}
+
+#[test]
 fn a_transient_fault_reaches_both_activity_logs_once_even_between_frames() {
     use crate::ui::{NoticeHistory, ToastContainer};
     use kwt_server::{FaultType, HZ, Scenario, ScheduledFault, TechnicianPlan};
@@ -500,6 +598,15 @@ fn the_game_rejects_incompatible_company_interfaces_before_projection() {
     assert!(error.contains(&format!("expected {}", Company::INTERFACE_VERSION)));
     assert!(client.latest().is_none());
     snapshot.interface_version = Company::INTERFACE_VERSION;
+    let mut filtered: Snapshot = serde_json::from_value(n.snapshot_for(|id| id == 1)).unwrap();
+    assert_eq!(filtered.sites.len(), 1);
+    assert_eq!(filtered.company.station_count, snapshot.sites.len());
+    client.resync(filtered.clone()).unwrap();
+    let mut paid = filtered.clone();
+    paid.sites[0].property.prepaid_parts.push(u64::MAX);
+    assert!(client.resync(paid).is_err());
+    filtered.company.station_count = 0;
+    assert!(client.resync(filtered).is_err());
     client.resync(snapshot).unwrap();
     let before = client.latest().unwrap().tick;
     n.step();

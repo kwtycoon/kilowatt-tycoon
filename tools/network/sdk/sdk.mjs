@@ -4,6 +4,9 @@ import { GameCompany, OcpiCpo, OcppStation } from './kwt_host.js'
 import { OcpiCommand, OcpiMethod, OcpiModule } from './contract.mjs'
 import { encode } from './encode.mjs'
 
+// Report storage outcomes separately from the simulation and player grants.
+export const HostSaveState = Object.freeze({ Failed: 'failed', Retrying: 'retrying', Stored: 'stored' })
+
 export function createCompany({ networkId, sites, nowMs, epoch, ...unknown }) {
   if (Object.keys(unknown).length) throw new TypeError('Unknown company option: ' + Object.keys(unknown)[0])
   if (typeof networkId !== 'string' || !Array.isArray(sites)) throw new TypeError('Expected networkId and sites')

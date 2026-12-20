@@ -2,7 +2,7 @@
 //! Optional movie recording uses the ordinary main camera composite.
 use super::{
     super::operators::{
-        AntMouth, Antenna, Eyelids, Models, Portrait, Rotate, Studio, StudioLens, Turntable,
+        AntMouth, Antenna, Eyelids, Models, Portrait, Studio, StudioLens, Turntable,
     },
     record::Recording,
 };
@@ -102,15 +102,15 @@ fn advance(
     mut wheel: MessageWriter<MouseWheel>,
     cards: Query<(&Portrait, &ComputedNode, &UiGlobalTransform)>,
     window: Single<(Entity, &mut Window), With<PrimaryWindow>>,
-    button: Query<(&ComputedNode, &UiGlobalTransform), With<Rotate>>,
     models: Models,
 ) {
     reel.elapsed += 1;
-    assert!(reel.elapsed < 900, "operator stage stalled");
-    let Ok((node, pose)) = button.single() else {
-        return;
-    };
-    if node.size().x < 1.
+    assert!(reel.elapsed < 1500, "operator stage stalled");
+    if cards
+        .iter()
+        .filter(|(_, node, _)| node.size().x > 1.)
+        .count()
+        != 3
         || !CharacterKind::all()
             .into_iter()
             .all(|kind| models.ready(kind))
@@ -118,45 +118,59 @@ fn advance(
         return;
     }
     reel.frame += 1;
-    if let Some(f) = reel.frame.checked_sub(reel.detail_start()) {
-        let step = f % reel.hold();
-        if let Some((_, positions)) = DETAILS.get(f / reel.hold())
-            && step < 6
-        {
-            let i = step % 3;
-            let kind = CharacterKind::all()[i];
-            let (_, node, pose) = cards.iter().find(|(p, ..)| p.0 == kind).unwrap();
-            let (id, mut win) = window.into_inner();
-            let pos =
-                (pose.translation + positions[i].truncate() * node.size()) / win.scale_factor();
-            win.bypass_change_detection().set_cursor_position(Some(pos));
-            wheel.write(MouseWheel {
-                phase: bevy::input::touch::TouchPhase::Moved,
-                window: id,
-                unit: MouseScrollUnit::Line,
-                x: 0.,
-                y: if step < 3 { -12. } else { positions[i].z },
-            });
-        }
+    let f = reel.frame;
+    let turn = reel.turn();
+    let (kind, step, zoom) = if let Some(elapsed) = f.checked_sub(reel.detail_start()) {
+        let slot = elapsed / reel.hold();
+        let i = slot % 3;
+        let Some((_, positions)) = DETAILS.get(slot / 3) else {
+            return;
+        };
+        (
+            CharacterKind::all()[i],
+            elapsed % reel.hold(),
+            Some(positions[i]),
+        )
+    } else {
+        let Some((start, kind)) = [
+            (turn.start, CharacterKind::Ant),
+            (turn.end, CharacterKind::Mallard),
+            (reel.reopen(), CharacterKind::Raccoon),
+        ]
+        .into_iter()
+        .find(|(start, _)| (*start..=*start + 1).contains(&f)) else {
+            return;
+        };
+        (kind, f - start, None)
+    };
+    if step > 4 {
         return;
     }
-    let turn = reel.turn();
-    for start in [turn.start, turn.end, reel.reopen()] {
-        if (start..=start + 1).contains(&reel.frame) {
-            let (id, mut win) = window.into_inner();
-            let pos = pose.translation / win.scale_factor();
-            win.bypass_change_detection().set_cursor_position(Some(pos));
-            mouse.write(MouseButtonInput {
-                window: id,
-                button: MouseButton::Left,
-                state: if reel.frame == start {
-                    ButtonState::Pressed
-                } else {
-                    ButtonState::Released
-                },
-            });
-            break;
-        }
+    let (_, node, pose) = cards.iter().find(|(p, ..)| p.0 == kind).unwrap();
+    let (id, mut win) = window.into_inner();
+    let offset = zoom.unwrap_or_default().truncate();
+    let pos = (pose.translation + offset * node.size()) / win.scale_factor();
+    win.bypass_change_detection().set_cursor_position(Some(pos));
+    if step < 2 {
+        mouse.write(MouseButtonInput {
+            window: id,
+            button: MouseButton::Left,
+            state: if step == 0 {
+                ButtonState::Pressed
+            } else {
+                ButtonState::Released
+            },
+        });
+    } else if let Some(point) = zoom
+        && step == 4
+    {
+        wheel.write(MouseWheel {
+            phase: bevy::input::touch::TouchPhase::Moved,
+            window: id,
+            unit: MouseScrollUnit::Line,
+            x: 0.,
+            y: point.z,
+        });
     }
 }
 
@@ -174,10 +188,10 @@ fn inspect(
     state: Res<State<AppState>>,
     setup: Option<Res<SetupStep>>,
     stages: Query<&Studio>,
-    lenses: Query<&Transform, With<StudioLens>>,
+    lenses: Query<(&StudioLens, &Transform)>,
     lids: Query<(&Eyelids, &MeshMorphWeights)>,
     expression: Expression,
-    tables: Query<&Transform, With<Turntable>>,
+    tables: Query<(&Turntable, &Transform)>,
     cards: Query<(&Portrait, &ImageNode, &ComputedNode)>,
     models: Models,
     materials: Res<Assets<StandardMaterial>>,
@@ -221,11 +235,7 @@ fn inspect(
     }
     assert_eq!(*state.get(), AppState::Playing);
     assert_eq!(setup.as_deref(), Some(&SetupStep::CharacterSelection));
-    assert_eq!(
-        profile.character,
-        Some(CharacterKind::Raccoon),
-        "turning a model must not change the chosen operator"
-    );
+    let selected = profile.character.expect("selected operator");
     assert_eq!(stages.iter().count(), 3);
     assert_eq!(cards.iter().count(), 3);
     assert_eq!(lenses.iter().count(), 3);
@@ -270,26 +280,32 @@ fn inspect(
             .observe(super::save_still("details", "mallard-blink.png"))
             .observe(|_: On<ScreenshotCaptured>, mut reel: ResMut<Reel>| reel.pending -= 1);
     }
-    // Check the actual cameras and figures. A working button label alone
-    // would not catch static models, a clipped full-body view, or a stuck spin.
+    // Only the selected model turns and pulls back to full length.
     let turn = reel.turn();
-    if f < turn.start || (turn.end + 23..reel.reopen()).contains(&f) {
-        for lens in &lenses {
-            assert!(lens.translation.z < 4., "portrait lens still pulled back");
+    if f == turn.start + 77 || f == turn.end + 23 {
+        assert_eq!(
+            selected,
+            if f < turn.end {
+                CharacterKind::Ant
+            } else {
+                CharacterKind::Mallard
+            }
+        );
+        for (lens, camera) in &lenses {
+            if lens.kind == selected {
+                assert!(camera.translation.z > 5.4);
+            } else {
+                assert!(camera.translation.z < 4.);
+            }
         }
-        for figure in &tables {
-            assert!(figure.rotation.angle_between(Quat::IDENTITY) < 0.55);
-        }
-    } else if (turn.start + 17..turn.end).contains(&f) {
-        for lens in &lenses {
-            assert!(lens.translation.z > 5.4, "portrait lens did not pull back");
-        }
-        if f == turn.start + 77 {
-            for figure in &tables {
-                assert!(
-                    figure.rotation.angle_between(Quat::IDENTITY) > 1.,
-                    "figure did not rotate on the turntable"
-                );
+        if f < turn.end {
+            for (table, figure) in &tables {
+                let angle = figure.rotation.angle_between(Quat::IDENTITY);
+                if table.kind == selected {
+                    assert!(angle > 1., "selected operator did not rotate");
+                } else {
+                    assert!(angle < 0.55, "unselected operator kept turning");
+                }
             }
         }
     }
@@ -315,25 +331,24 @@ fn inspect(
     }
     if let Some(elapsed) = f.checked_sub(reel.detail_start())
         && elapsed % reel.hold() == reel.hold() - 1
-        && let Some(&(name, _)) = DETAILS.get(elapsed / reel.hold())
+        && let Some(&(name, _)) = DETAILS.get(elapsed / reel.hold() / 3)
     {
-        for camera in &lenses {
-            assert!(camera.translation.z < 2.42, "failed to zoom {name}");
-        }
-        for (portrait, image, _) in &cards {
-            let id = match portrait.0 {
-                CharacterKind::Ant => "ant",
-                CharacterKind::Mallard => "mallard",
-                CharacterKind::Raccoon => "doc",
-            };
-            reel.pending += 1;
-            commands
-                .spawn(Screenshot::image(image.image.clone()))
-                .observe(super::save_still("details", format!("{id}-{name}.png")))
-                .observe(|_: On<ScreenshotCaptured>, mut reel: ResMut<Reel>| reel.pending -= 1);
-        }
+        let i = elapsed / reel.hold() % 3;
+        assert_eq!(selected, CharacterKind::all()[i]);
+        let (_, camera) = lenses
+            .iter()
+            .find(|(lens, _)| lens.kind == selected)
+            .unwrap();
+        assert!(camera.translation.z < 2.42, "failed to zoom {name}");
+        let (_, image, _) = cards.iter().find(|(p, ..)| p.0 == selected).unwrap();
+        let id = ["ant", "mallard", "doc"][i];
+        reel.pending += 1;
+        commands
+            .spawn(Screenshot::image(image.image.clone()))
+            .observe(super::save_still("details", format!("{id}-{name}.png")))
+            .observe(|_: On<ScreenshotCaptured>, mut reel: ResMut<Reel>| reel.pending -= 1);
     }
-    let close = reel.detail_start() + DETAILS.len() * reel.hold();
+    let close = reel.detail_start() + DETAILS.len() * 3 * reel.hold();
     let recording = if f < close {
         frames.frame_entity(&mut commands)
     } else {
@@ -348,8 +363,11 @@ fn inspect(
     };
     // Regenerate the first-paint cards from the actual portrait cameras.
     // The web build can show them before the articulated meshes arrive.
-    if shot == Some("operators") {
+    if matches!(shot, Some("operators" | "operators-side")) {
         for (portrait, image, _) in &cards {
+            if (portrait.0 == CharacterKind::Raccoon) != (shot == Some("operators-side")) {
+                continue;
+            }
             let id = match portrait.0 {
                 CharacterKind::Ant => "ant",
                 CharacterKind::Mallard => "mallard",

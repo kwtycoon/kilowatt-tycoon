@@ -35,7 +35,7 @@ struct Face(Handle<Font>);
 
 #[derive(Component)]
 enum Control {
-    Card(bool),
+    Card(CharacterKind),
     Primary,
     Secondary,
     Submit,
@@ -47,6 +47,9 @@ struct Back;
 
 #[derive(Component)]
 struct Turn(KeyCode);
+
+#[derive(Component)]
+struct Selected(CharacterKind);
 
 #[derive(Component)]
 enum NameLabel {
@@ -80,7 +83,13 @@ pub(super) fn install(app: &mut App, connected: bool) {
     )
     .add_systems(
         PostUpdate,
-        (launch, setup, tutorial, position_guide, refresh)
+        (
+            launch,
+            setup.before(super::operators::Portraits),
+            tutorial,
+            position_guide,
+            refresh,
+        )
             .chain()
             .before(UiSystems::Prepare),
     );
@@ -330,20 +339,15 @@ pub(super) fn bio(kind: CharacterKind) -> (&'static str, &'static str) {
     }
 }
 
-fn card(
-    parent: &mut ChildSpawnerCommands,
-    face: &Face,
-    assets: &AssetServer,
-    kind: CharacterKind,
-    selected: bool,
-) {
+fn card(parent: &mut ChildSpawnerCommands, face: &Face, assets: &AssetServer, kind: CharacterKind) {
     let (symbol, effect) = benefit(kind);
     let (background, bio) = bio(kind);
     parent
         .spawn((
             Button,
             states::CharacterCard { kind },
-            Control::Card(selected),
+            Control::Card(kind),
+            Name::new(format!("Choose {}", kind.display_name())),
             Node {
                 border_radius: BorderRadius::all(px(13.)),
                 width: px(310),
@@ -367,22 +371,27 @@ fn card(
                 Pickable::IGNORE,
             ))
             .with_children(|picture| {
-                if selected {
-                    picture
-                        .spawn((
-                            Node {
-                                border_radius: BorderRadius::all(px(7)),
-                                position_type: PositionType::Absolute,
-                                top: px(12),
-                                right: px(12),
-                                padding: UiRect::axes(px(12), px(5)),
-                                ..default()
-                            },
-                            BackgroundColor(MINT),
-                            Pickable::IGNORE,
-                        ))
-                        .with_child(label(face, "Selected", 15., INK));
-                }
+                #[cfg(target_arch = "wasm32")]
+                super::operators::cover(picture, assets, kind);
+                picture
+                    .spawn((
+                        Selected(kind),
+                        Node {
+                            border_radius: BorderRadius::all(px(7)),
+                            position_type: PositionType::Absolute,
+                            display: Display::None,
+                            top: px(12),
+                            right: px(12),
+                            padding: UiRect::axes(px(12), px(5)),
+                            ..default()
+                        },
+                        BackgroundColor(MINT),
+                        Pickable::IGNORE,
+                    ))
+                    .with_child((
+                        Name::new(format!("Reading/Operator/{kind:?}")),
+                        label(face, "Selected", 15., INK),
+                    ));
             });
             card.spawn(Node {
                 padding: UiRect::all(px(18)),
@@ -425,7 +434,6 @@ fn choose(
     parent: &mut ChildSpawnerCommands,
     face: &Face,
     assets: &AssetServer,
-    selected: CharacterKind,
     saves: &kilowatt_tycoon::save::CompanySaves,
 ) {
     parent.spawn(panel(1032.)).with_children(|panel| {
@@ -440,7 +448,7 @@ fn choose(
             })
             .with_children(|cards| {
                 for kind in CharacterKind::all() {
-                    card(cards, face, assets, kind, kind == selected);
+                    card(cards, face, assets, kind);
                 }
             });
         panel.spawn(spread()).with_children(|actions| {
@@ -449,6 +457,11 @@ fn choose(
                     hint.spawn((
                         Button,
                         Turn(key),
+                        Name::new(if key == KeyCode::ArrowLeft {
+                            "Previous operator"
+                        } else {
+                            "Next operator"
+                        }),
                         Control::Secondary,
                         Node {
                             border_radius: BorderRadius::all(px(6.)),
@@ -462,34 +475,8 @@ fn choose(
                     ))
                     .with_child(label(face, glyph, 20., PAPER));
                 }
-                hint.spawn((
-                    super::operators::RotateHint,
-                    label(face, "Switch operator", 16., BODY),
-                ));
+                hint.spawn(label(face, "Switch operator", 16., BODY));
             });
-            actions
-                .spawn((
-                    Button,
-                    Name::new("Rotate models"),
-                    super::operators::Rotate,
-                    Control::Secondary,
-                    Node {
-                        border_radius: BorderRadius::all(px(9.)),
-                        height: px(43),
-                        width: px(188),
-                        border: UiRect::all(px(1)),
-                        justify_content: JustifyContent::Center,
-                        ..row(9.)
-                    },
-                    surface(RAISED),
-                ))
-                .with_children(|b| {
-                    b.spawn(icon(assets, "right", 18., MINT));
-                    b.spawn((
-                        super::operators::RotateLabel,
-                        label(face, "Rotate models", 16., PAPER),
-                    ));
-                });
             home::picker_action(actions, face, saves);
             action(
                 actions,
@@ -599,7 +586,7 @@ fn setup(
             .insert(overlay())
             .with_children(|screen| match *step {
                 SetupStep::CharacterSelection => {
-                    home::present(screen, &face, &assets, kind, *page, &saves, &records);
+                    home::present(screen, &face, &assets, *page, &saves, &records);
                 }
                 SetupStep::NameInput => name(
                     screen,
@@ -634,10 +621,10 @@ fn navigate(
             Has<states::NextButton>,
             Has<Back>,
             Has<ui::TutorialSkipButton>,
-            Option<&Turn>,
         ),
-        With<Control>,
+        (With<Control>, Without<Turn>),
     >,
+    turns: Query<(&Turn, &Interaction), Changed<Interaction>>,
 ) {
     use KeyCode::*;
     match step.as_deref_mut() {
@@ -647,9 +634,9 @@ fn navigate(
                 .iter()
                 .position(|k| Some(*k) == profile.character)
                 .unwrap_or_default();
-            let turn = controls.iter().find_map(|(press, .., turn)| {
-                turn.filter(|_| *press == Interaction::Pressed).map(|t| t.0)
-            });
+            let turn = turns
+                .iter()
+                .find_map(|(turn, press)| (*press == Interaction::Pressed).then_some(turn.0));
             let submit = keys.any_just_pressed([Enter, NumpadEnter]);
             let left = keys.just_pressed(ArrowLeft)
                 || turn == Some(ArrowLeft)
@@ -972,14 +959,27 @@ fn refresh(
         Or<(With<states::NameInputText>, With<states::BlinkingCursor>)>,
     >,
     mut labels: Query<(&NameLabel, &mut Text)>,
+    mut badges: Query<(&Selected, &mut Node)>,
 ) {
+    for (badge, mut node) in &mut badges {
+        let display = if Some(badge.0) == profile.character {
+            Display::Flex
+        } else {
+            Display::None
+        };
+        if node.display != display {
+            node.display = display;
+        }
+    }
     for (control, interaction, mut bg, mut edge) in &mut buttons {
         let hot = *interaction != Interaction::None;
         let regular = if hot { HOVER } else { RAISED };
         let stroke = if hot { BODY } else { LINE };
         let (color, border) = match control {
-            Control::Card(true) => (Color::srgb_u8(20, 53, 55), MINT),
-            Control::Card(false) | Control::Secondary => (regular, stroke),
+            Control::Card(kind) if Some(*kind) == profile.character => {
+                (Color::srgb_u8(20, 53, 55), MINT)
+            }
+            Control::Card(_) | Control::Secondary => (regular, stroke),
             Control::Danger => {
                 let fill = if hot {
                     Color::srgb_u8(255, 181, 158)

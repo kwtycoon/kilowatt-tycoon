@@ -9,7 +9,7 @@ use crate::site::SiteId;
 
 use super::{
     LabourRate, RepairRequestId, RepairRequestSource, RepairRequestStatus, RepairResolution,
-    ServiceCall, placeholder,
+    ServiceCall, WarrantyTier, placeholder,
 };
 #[derive(Event, Message, Debug, Clone)]
 pub struct TechnicianDispatchEvent {
@@ -18,8 +18,19 @@ pub struct TechnicianDispatchEvent {
     pub charger_id: String,
 }
 
+/// Agreed together at dispatch, including time spent in the queue.
+/// Later plan changes apply only to new incidents.
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+pub struct FieldQuote<R> {
+    pub rate: R,
+    pub warranty: WarrantyTier,
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-#[serde(bound(deserialize = "R: serde::Deserialize<'de> + Default"))]
+#[serde(
+    deny_unknown_fields,
+    bound(deserialize = "R: serde::Deserialize<'de> + Default")
+)]
 pub struct RepairRequest<R = ()> {
     pub id: RepairRequestId,
     #[serde(skip, default = "placeholder")]
@@ -27,14 +38,12 @@ pub struct RepairRequest<R = ()> {
     pub charger_id: String,
     pub site_id: crate::site::SiteId,
     /// Elective service has no fault, downtime or repair reputation.
-    /// An old save's bare fault still deserializes as Some(fault).
     pub fault_type: Option<FaultType>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub service: Option<ServiceCall<R>>,
-    /// A regular dispatch has no Garage estimate. Lock its hourly rate
-    /// when the call is placed, including any time spent in the queue.
+    /// Regular dispatch is billed on actual time, unlike a Garage estimate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub field_rate: Option<R>,
+    pub field_quote: Option<FieldQuote<R>>,
     pub occurred_at: f32,
     pub discovered_at: Option<f32>,
     pub status: RepairRequestStatus,
@@ -187,7 +196,7 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
             site_id,
             fault_type,
             service: None,
-            field_rate: None,
+            field_quote: None,
             occurred_at,
             discovered_at: None,
             status: RepairRequestStatus::OpenUndiscovered,

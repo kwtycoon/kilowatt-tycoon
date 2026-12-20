@@ -990,6 +990,20 @@ fn refresh(
                 ("Booked after visit".into(), GOLD)
             }
             Field::Tech if queued => ("Service queued".to_string(), GOLD),
+            Field::Tech
+                if c.current_fault
+                    .is_some_and(|fault| fault.requires_technician()) =>
+            {
+                let status = if tech.is_available() {
+                    "Available"
+                } else {
+                    "Busy"
+                };
+                (
+                    format!("{status} · ${:.0}/h", rate.hourly()),
+                    if tech.is_available() { MINT } else { DIM },
+                )
+            }
             Field::Tech if tech.is_available() => (tech.eta_string(), MINT),
             Field::Tech => ("Busy on another job".to_string(), DIM),
             Field::Guidance if let Some(UnitOrder::Restock(part)) = offer => {

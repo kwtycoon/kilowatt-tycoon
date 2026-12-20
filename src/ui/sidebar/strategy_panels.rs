@@ -301,6 +301,7 @@ fn spawn_price_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsse
                     Text::new("$0.45/kWh"),
                     TextFont { font_size: FontSize::Px(12.0), ..default() },
                     TextColor(Color::srgb(0.3, 0.9, 0.3)),
+                    Name::new("Reading/Current price"),
                     EffectivePriceLabel,
                 ));
             });
@@ -491,6 +492,7 @@ fn spawn_opex_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsset
                 Text::default(),
                 TextFont { font_size: FontSize::Px(12.0), ..default() },
                 TextColor(colors::TEXT_SECONDARY),
+                Name::new("Reading/Warranty coverage"),
                 RunningCost::WarrantyCoverage,
             ));
             spawn_separator(panel);
@@ -499,6 +501,7 @@ fn spawn_opex_panel(parent: &mut ChildSpawnerCommands, image_assets: &ImageAsset
                 Text::default(),
                 TextFont { font_size: FontSize::Px(12.0), ..default() },
                 TextColor(colors::TEXT_SECONDARY),
+                Name::new("Reading/Services"),
                 RunningCost::Buildings,
             ));
             spawn_labeled_row(panel, "Station service costs", "$10/hr", RunningCost::HourlyTotal);
@@ -672,7 +675,7 @@ pub(crate) fn update_running_costs(
             }
             RunningCost::Buildings => strategy.amenity_name(),
             RunningCost::HourlyTotal => format!("${total:.2}/hr"),
-            RunningCost::CompanyExpenses => format!("${:.0}", game.ledger.total_opex_f32()),
+            RunningCost::CompanyExpenses => crate::ui::statement_dollars(game.ledger.total_opex()),
         };
         text.set_if_neq(Text::new(value));
     }
@@ -1287,7 +1290,16 @@ mod tests {
             app.world_mut()
                 .spawn((Charger::default(), BelongsToSite::new(station)));
         }
+        app.world_mut()
+            .resource_mut::<GameState>()
+            .ledger
+            .record_expense(
+                1.29,
+                crate::resources::Account::Maintenance,
+                "Site maintenance",
+            );
         let readings = [
+            (RunningCost::CompanyExpenses, "$1.29"),
             (RunningCost::Amenities, "$5/hr"),
             (RunningCost::WarrantyPremium, "$60/mo"),
             (RunningCost::HourlyTotal, "$15.08/hr"),

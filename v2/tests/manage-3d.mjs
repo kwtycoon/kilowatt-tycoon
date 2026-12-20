@@ -1,0 +1,237 @@
+// Every displayed step is checked before the next press. The solo save
+// has one AC cabinet. The installed First Street starter has three.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { button, feedback, key, mesa, shown, state, tap } from './game-page.mjs'
+import { installedCompany } from './installed-company.mjs'
+
+const reading = async (page, name, value) => {
+  await page.waitForFunction(({ name, value }) =>
+    window.__kwtycoon_bridge.readings[name] === value, { name, value }, { timeout: 15_000 })
+}
+const strategy = (page, control, value) => reading(page, 'Strategy/' + control, value)
+
+async function exercise(t, app, owner, observer) {
+  const pages = observer ? [owner, observer] : [owner]
+  const all = async fn => { for (const page of pages) await fn(page) }
+  const count = observer ? 3 : 1
+  const edits = new Set()
+  const before = app.frame.sites[1].property
+  const open = async name => all(async page => {
+    const select = page === observer ? tap : button
+    await select(page, 'Manage station')
+    await select(page, name)
+    await shown(page, 'Close station panel')
+  })
+  const close = () => all(page => button(page, 'Close station panel'))
+
+  async function press(label, expected) {
+    if (!observer) return button(owner, label)
+    const n = app.writes.length
+    const { command } = await app.command(owner, label)
+    assert.deepEqual(command.action, expected)
+    const next = await app.advance()
+    assert.equal(app.writes.length, n + 1, label)
+    const other = next.sites[1].property
+    assert.deepEqual(other.strategy, before.strategy)
+    assert.deepEqual(other.upgrades, before.upgrades)
+    assert.deepEqual(other.battery, before.battery)
+  }
+  async function adjust(control, next, decrease = false) {
+    edits.add(control)
+    await press((decrease ? 'Decrease ' : 'Increase ') + control, { kind: 'strategy', control, decrease })
+    await all(p => strategy(p, control, next))
+  }
+  async function refused(p, label, reason) {
+    const n = app.writes.length
+    const { readings } = await state(p)
+    await tap(p, label)
+    await feedback(p, reason)
+    if (observer) await app.advance()
+    assert.equal(app.writes.length, n, label)
+    const field = 'Strategy/' + label.split(' ')[1]
+    await all(q => reading(q, field, readings[field]))
+  }
+  async function install(name, id, cost, group) {
+    const label = 'Install ' + name
+    const cash = (await state(owner)).cash
+    await all(async page => {
+      await key(page, 'u')
+      if (group) await button(page, group)
+      await button(page, name)
+      await shown(page, label, page === owner)
+    })
+    await press(label, { kind: 'upgrade', id })
+    await all(async page => {
+      await page.waitForFunction(cash => window.__kwtycoon_bridge.cash === cash, cash - cost)
+      await shown(page, label, false)
+      await key(page, 'Escape')
+      await key(page, 'Escape')
+    })
+  }
+  await open('Pricing')
+  await all(p => shown(p, 'Increase PricingMode', false))
+  if (observer) await refused(observer, 'Increase EnergyPrice', 'View only')
+  await adjust('EnergyPrice', '$0.50')
+  await adjust('IdleFee', '$0.55')
+  await adjust('VideoAdPrice', '$2.50/hr (75%)')
+  await close()
+  await install('Dynamic Pricing Engine', 'DynamicPricing', 15_000)
+  await open('Pricing')
+  await adjust('PricingMode', 'TOU-Linked')
+  await all(p => shown(p, 'Increase EnergyPrice', false))
+  await adjust('TouOffPeakPrice', '$0.35')
+  await adjust('TouOnPeakPrice', '$0.60')
+  await all(p => reading(p, 'Current price', '$0.35/kWh'))
+  await adjust('PricingMode', 'Cost-Plus')
+  await all(p => shown(p, 'Increase TouOnPeakPrice', false))
+  await adjust('CostPlusMarkup', '225%')
+  await adjust('CostPlusFloor', '$0.25')
+  await adjust('CostPlusCeiling', '$1.10')
+  await all(p => reading(p, 'Current price', '$0.39/kWh'))
+  await adjust('PricingMode', 'Surge')
+  await all(p => shown(p, 'Increase CostPlusFloor', false))
+  await adjust('SurgeBasePrice', '$0.40')
+  await adjust('SurgeMultiplier', '1.6x')
+  await adjust('SurgeThreshold', '80%')
+  await all(p => reading(p, 'Current price', '$0.40/kWh'))
+  await adjust('PricingMode', 'Flat')
+  await all(p => strategy(p, 'EnergyPrice', '$0.50'))
+  await close()
+  t.diagnostic('All four price modes passed')
+
+  await open('Power controls')
+  await refused(owner, 'Increase PowerDensity', 'Requires Advanced Power Management')
+  await close()
+  await install('Advanced Power Management', 'AdvancedPowerManagement', 25_000, 'Power')
+  await open('Power controls')
+  if (observer) await refused(observer, 'Increase BessMode', 'View only')
+  await adjust('PowerDensity', '105%')
+  await adjust('PeakShaveThreshold', '70%')
+  for (const mode of ['TOU Arbitrage', 'Grid Export', 'Backup', 'Manual', 'Peak Shaving']) {
+    await adjust('BessMode', mode)
+    await all(p => shown(p, 'Increase PeakShaveThreshold', mode === 'Peak Shaving'))
+  }
+  await all(p => strategy(p, 'PeakShaveThreshold', '70%'))
+  for (const policy of ['Excess Only', 'Max Export', 'Never']) await adjust('SolarExportPolicy', policy)
+  await close()
+  t.diagnostic('Charging, all battery modes and solar policies passed')
+
+  await open('Running costs')
+  if (observer) await refused(observer, 'Increase WarrantyTier', 'View only')
+  await adjust('Maintenance', '$5', true)
+  await adjust('Maintenance', '$0', true)
+  await refused(owner, 'Decrease Maintenance', 'Already at minimum')
+  await adjust('Maintenance', '$5')
+  for (const [name, perCharger, detail] of [
+    ['Standard', 40, 'No theft'], ['Full', 65, 'including theft'], ['Premium', 130, '80% of labor'],
+  ]) {
+    await adjust('WarrantyTier', name)
+    const premium = count * perCharger
+    await all(async page => {
+      await reading(page, 'Warranty premium', '$' + premium + '/mo')
+      await reading(page, 'Station service costs', '$' + (5 + premium / 720).toFixed(2) + '/hr')
+      await reading(page, 'Amenities', '$0/hr')
+      assert.ok((await state(page)).readings['Warranty coverage'].includes(detail))
+    })
+  }
+  assert.equal(edits.size, 18)
+  await close()
+}
+
+async function closeDay(app) {
+  const { TICK_HZ } = app.sdk
+  await app.advance(300 * TICK_HZ - app.frame.tick - 1)
+  const [first, second] = app.frame.sites.map(site => site.property.costs)
+  // Five minutes, no traffic. Maintenance was reduced from $10 to $5/hr
+  // on one lot. Its three AC cabinets have $390/mo of Premium coverage.
+  assert.deepEqual(first.map(cost => Math.round(cost * 100)), [42, 0, 4])
+  assert.deepEqual(second.map(cost => Math.round(cost * 100)), [83, 0, 0])
+  app.restart()
+  const closed = await app.advance(2)
+  assert.equal(closed.cash_cents, 95_999_871)
+  // The utility period posts on the first interval of May 3. The closed
+  // May 2 bar includes the two upgrades. Net income also includes May 3.
+  const { records } = closed.company.game.daily_history
+  assert.equal(records.length, 1)
+  assert.equal(records[0].day, 2)
+  assert.equal(records[0].financials.upgrades, 40_000)
+  assert.equal(records[0].financials.maintenance, 0)
+  assert.equal(closed.company.game.ledger.current_date, '2027-05-03')
+  app.restart()
+  const again = await app.advance(TICK_HZ)
+  assert.deepEqual(again.company.game.ledger, closed.company.game.ledger)
+  for (const page of app.tabs) {
+    await button(page, 'Manage station')
+    await button(page, 'Running costs')
+    await reading(page, 'Company operating expenses to date', '$1.29')
+    await button(page, 'Back to Manage')
+    await button(page, 'Reports')
+    await reading(page, 'Reports/Cash', '$959,998.71')
+    await reading(page, 'Reports/Revenue', '-$40,001.29')
+    await reading(page, 'Reports/Income', '$0.00')
+    await reading(page, 'Reports/Visits', '0')
+    await reading(page, 'Reports/Missed', '0')
+    await reading(page, 'Reports/Energy', '0.0 kWh')
+    await reading(page, 'Reports/Day', 'DAY 2')
+    await reading(page, 'Reports/Stations', '2')
+    await reading(page, 'Reports/Tick(0)', 'D1')
+    await reading(page, 'Reports/Latest', 'Day 1   -$40,000.00')
+    await button(page, 'Close station panel')
+    await key(page, 'l')
+    await shown(page, 'Ledger Balances')
+    const { ledger } = await state(page)
+    assert.equal(ledger.Cash, '$959,998.71')
+    assert.equal(ledger['0/Balance'], ledger.Cash)
+    for (const [i, [description, change]] of [
+      ['Site maintenance', '-$0.83'], ['Warranty premium', '-$0.04'], ['Site maintenance', '-$0.42'],
+      ['Site upgrade', '-$25,000.00'], ['Site upgrade', '-$15,000.00'], ['Opening balance', '$1,000,000.00'],
+    ].entries()) {
+      assert.equal(ledger[i + '/Date'], i < 3 ? '05/03' : '05/02')
+      assert.equal(ledger[i + '/Description'], description)
+      assert.equal(ledger[i + '/Change'], change)
+    }
+    await tap(page, 'Ledger Balances')
+    await page.waitForFunction(() => window.__kwtycoon_bridge.ledger?.Totals)
+    const totals = (await state(page)).ledger
+    assert.equal(totals['Expenses:Maintenance'], '-$1.25')
+    assert.equal(totals['Expenses:Warranty'], '-$0.04')
+    assert.equal(totals['Expenses:Upgrades'], '-$40,000.00')
+    assert.equal(totals['Assets:Cash'], ledger.Cash)
+    assert.match(totals.Totals, /^Balanced /)
+  }
+}
+
+for (const connected of [false, true]) {
+  const mode = connected ? 'installed controller and observer' : 'saved solo'
+  test(mode + ' see every station setting, lock, mode and cost', {
+    timeout: mesa ? 1_200_000 : 360_000,
+  }, async t => {
+    const app = await installedCompany(t, {
+      networkId: 'strategy', nowMs: Date.parse('2027-05-02T23:55:00Z'), viewport: { width: 1280, height: 850 },
+    })
+    app.step()
+    if (connected) {
+      const a = await app.join()
+      const b = await app.join()
+      await exercise(t, app, a, b)
+      app.restart()
+      const { sites, cash_cents } = await app.advance()
+      assert.equal(cash_cents, 96_000_000)
+      const { strategy: s, battery } = sites[0].property
+      assert.deepEqual(s.pricing.tou, { off_peak_price: 0.35, on_peak_price: 0.60 })
+      assert.deepEqual(s.pricing.cost_plus, { markup_pct: 225, floor: 0.25, ceiling: 1.10 })
+      assert.deepEqual(s.pricing.surge, { base_price: 0.40, multiplier: 1.6, threshold: 0.80 })
+      assert.equal(s.pricing.flat.price_kwh, 0.50)
+      assert.equal(s.maintenance_investment, 5)
+      assert.equal(s.warranty_tier, 'Premium')
+      assert.equal(s.target_power_density, 1.05)
+      assert.equal(battery.peak_shave_threshold, 0.70)
+      await closeDay(app)
+    } else {
+      await exercise(t, app, await app.solo())
+      assert.deepEqual(app.writes, [])
+    }
+    app.check()
+  })
+}

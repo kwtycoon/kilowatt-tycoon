@@ -7,7 +7,7 @@ import { test } from 'node:test'
 import * as contract from '@kwt/host/contract'
 import {
   ActionKind, CommandStatus, ControlRequest, createCompany, createCpo, createStation, executeGame, handleOcpi,
-  CampaignLocation, Host, Layout, LOCATION_INFO, OcpiMethod, OcpiModule, OcpiVersion, OcppAction, OcppVersion,
+  CampaignLocation, Host, HostSaveState, Layout, LOCATION_INFO, OcpiMethod, OcpiModule, OcpiVersion, OcppAction, OcppVersion,
   OcpiCommand, ocpiCommand, OcpiStatus, OcppMessageType, receiveOcpp, sendOcpp, takeOcpp,
   operate, OperationKind, ProtocolGroup, readClock, readEquipment, readReport,
   release_manifest, StrategyControl, TICK_HZ, TrafficProfile,
@@ -23,6 +23,9 @@ function check(name, value, expected = true) {
 }
 
 const now = Date.parse('2028-01-01T00:00:00Z')
+test('storage status names are available to the embedding host', () => {
+  assert.deepEqual(HostSaveState, { Failed: 'failed', Retrying: 'retrying', Stored: 'stored' })
+})
 const site = { site: 1, layout: Layout.Express, traffic_profile: TrafficProfile.Accelerated }
 const options = { networkId: 'depot', nowMs: now, sites: [site] }
 const command = {

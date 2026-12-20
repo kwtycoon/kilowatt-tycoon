@@ -663,7 +663,7 @@ pub(super) fn links(
             node.border_radius = original.corners;
             commands
                 .entity(e)
-                .remove::<(Original, Button, Interaction, Control, Style)>();
+                .remove::<(Original, Button, Interaction, Control, Style, Name)>();
         } else {
             commands.entity(e).insert((
                 Original {
@@ -674,6 +674,7 @@ pub(super) fn links(
                     corners: node.border_radius,
                 },
                 Button,
+                Name::new(format!("View {}", lock.offer.name)),
                 Control::Preview(lock.offer.id),
                 Style::Link,
             ));

@@ -76,16 +76,19 @@ pub fn dispatch_technician_system(
     profile: Res<PlayerProfile>,
     clock: Res<GameClock>,
 ) {
-    // Freeze the rate even for a booking made before opening. No travel or
+    // Freeze rate and coverage even for a booking made before opening. No travel or
     // parts purchase can start until the clock and site are running.
     for event in jobs.read() {
         service.admit(event, clock.total_game_time, |c, site| {
-            TechnicianRate::quote(
-                c,
-                profile.character,
-                hero.as_ref()
-                    .is_some_and(|h| h.guards(site, event.charger_entity)),
-            )
+            kwt_engine::technician::FieldQuote {
+                rate: TechnicianRate::quote(
+                    c,
+                    profile.character,
+                    hero.as_ref()
+                        .is_some_and(|h| h.guards(site, event.charger_entity)),
+                ),
+                warranty: Sites(&sites, &profile).policy(site).warranty,
+            }
         });
     }
     if !clock.is_paused() && build.is_none_or(|b| b.is_open) {

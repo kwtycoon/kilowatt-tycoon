@@ -149,7 +149,12 @@ impl<O: Send + Sync + 'static, R: LabourRate> FieldService<'_, '_, O, R> {
         let (mut c, _) = self.units.get_mut(a.entity).expect("validated charger");
         let request = self.registry.get_mut(a.id).expect("validated request");
         let base = self.tech.calculate_job_cost();
-        let labour = base * request.field_rate.unwrap_or_default().multiplier();
+
+        let quote = request.field_quote.unwrap_or(FieldQuote {
+            rate: R::default(),
+            warranty: policy.warranty,
+        });
+        let labour = base * quote.rate.multiplier();
         let releasing = c.current_fault == Some(FaultType::StuckConnector);
         let cost = if let Some(service) = &mut request.service {
             let paid = service.finish(&mut c, ledger, base, request.dispatch_costs_recorded);
@@ -160,7 +165,7 @@ impl<O: Send + Sync + 'static, R: LabourRate> FieldService<'_, '_, O, R> {
                 ledger,
                 c.current_fault == Some(FaultType::CableTheft),
                 labour,
-                policy.warranty,
+                quote.warranty,
             );
             c.total_repair_opex += paid;
             paid

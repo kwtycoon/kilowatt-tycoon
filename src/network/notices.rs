@@ -1,7 +1,7 @@
 //! Turn company facts into the existing game cards and local bell history.
 //! The same log entry can survive a refit. Its live action never does.
 use super::{
-    Cabinet, NetworkId, Session, Site, Snapshot, Transition,
+    Cabinet, NetworkId, SaveState, Session, Site, Snapshot, Transition,
     company::{Activity, Fact, HISTORY},
 };
 use crate::{
@@ -94,7 +94,15 @@ fn station_notice(
             "Visit declined"
         }
         .into(),
-        ChargingStarted { .. } => "Charging started".into(),
+        ChargingStarted {
+            session,
+            attempt,
+            opening_wh,
+            ..
+        } => format!(
+            "Session {} started   ·   Attempt {}   ·   Meter {opening_wh:.1} Wh",
+            session.serial, attempt.number
+        ),
         ChargingSuspended { .. } => "Power suspended".into(),
         ChargingResumed { .. } => "Power resumed".into(),
         ChargingStopped {
@@ -109,7 +117,10 @@ fn station_notice(
                 "Charge complete"
             };
             let value = revenue.map_or_else(String::new, |amount| format!("   ·   ${amount:.2}"));
-            format!("{end}   ·   {:.2} kWh{value}", reading.energy_wh / 1000.)
+            format!(
+                "{end}   ·   Session {}   ·   {:.1} Wh{value}   ·   Meter {:.1} Wh",
+                reading.session.serial, reading.energy_wh, reading.meter_wh
+            )
         }
         FaultDetected { charger, fault } => {
             let mut msg = ToastNotification::new(
@@ -164,7 +175,12 @@ fn station_notice(
         .into(),
         ChargerReset { .. } => "Rebooted".into(),
         ReservationCreated { .. } => "Reserved".into(),
-        ReservationEnded { .. } => "Reservation ended".into(),
+        ReservationEnded { reason, .. } => match reason {
+            kwt_server::ReservationEnd::Cancelled => "Reservation cancelled",
+            kwt_server::ReservationEnd::Expired => "Reservation expired",
+            kwt_server::ReservationEnd::Used => "Reservation used",
+        }
+        .into(),
         TariffChanged(p) => format!("Pricing updated   ·   {}", p.mode.display_name()),
         // These are telemetry or undetected faults, never operator alerts.
         MeterUpdated(_)
@@ -329,6 +345,7 @@ pub(super) enum Alert {
     Grid,
     Overload,
     Demand,
+    Save,
 }
 
 impl Alert {
@@ -347,6 +364,7 @@ pub(super) struct Cursor {
     generation: u64,
     network: Option<NetworkId>,
     sequence: u64,
+    save: Option<SaveState>,
 }
 
 pub(super) fn post_activity(
@@ -365,8 +383,10 @@ pub(super) fn post_activity(
     let (root, history) = &mut *container;
     let mut unread = std::collections::BTreeSet::new();
     let joining = cursor.generation != session.generation();
+    let mut local = Vec::new();
     if joining {
-        if cursor.network.as_ref() == Some(&frame.network_id) {
+        let same_network = cursor.network.as_ref() == Some(&frame.network_id);
+        if same_network {
             unread.extend(
                 history
                     .recent()
@@ -380,22 +400,30 @@ pub(super) fn post_activity(
                 commands.entity(e).try_despawn();
             }
         }
-        history.reset_shared();
+        local = history.reset_shared(same_network, |id| {
+            frame.sites.iter().any(|site| site.id == id.0)
+        });
         *cursor = Cursor {
             generation: session.generation(),
             network: Some(frame.network_id.clone()),
             sequence: 0,
+            save: if same_network { cursor.save } else { None },
         };
     }
+    let reading = modal.is_some_and(|m| m.is_open && m.page == RecordsPage::Notifications);
     let company = &frame.company;
-    if company
-        .activity
-        .last()
-        .is_none_or(|e| e.sequence <= cursor.sequence)
+    if !joining
+        && session
+            .save
+            .as_ref()
+            .is_none_or(|report| cursor.save == Some(report.state))
+        && company
+            .activity
+            .last()
+            .is_none_or(|e| e.sequence <= cursor.sequence)
     {
         return;
     }
-    let reading = modal.is_some_and(|m| m.is_open && m.page == RecordsPage::Notifications);
     for item in &company.activity {
         if item.sequence <= cursor.sequence {
             continue;
@@ -463,6 +491,46 @@ pub(super) fn post_activity(
                     });
                 }
             }
+        }
+    }
+    history.restore_local(local);
+    if let Some(report) = &session.save
+        && cursor.save != Some(report.state)
+    {
+        let previous = cursor.save.replace(report.state);
+        // Routine successful saves never compete with operational alerts.
+        if previous.is_some() || report.state != SaveState::Stored {
+            for (e, _, tag) in &existing {
+                if tag == Some(&Alert::Save) {
+                    commands.entity(e).try_despawn();
+                }
+            }
+            let (kind, title, detail) = match report.state {
+                SaveState::Failed => (
+                    NoticeKind::Save,
+                    "Host save failed",
+                    "Recent changes may be lost if the host stops.",
+                ),
+                SaveState::Retrying => (
+                    NoticeKind::Save,
+                    "Host retrying save",
+                    "Waiting for storage confirmation.",
+                ),
+                SaveState::Stored => (
+                    NoticeKind::Confirmed,
+                    "Host save restored",
+                    "The host confirmed the company was saved.",
+                ),
+            };
+            let mut msg = ToastNotification::new(kind, title, detail);
+            let mut at = GameClock::default();
+            at.day = frame.company.day;
+            if let Some(site) = frame.sites.iter().find(|s| Some(s.id) == session.viewed) {
+                at.game_time = site.local_seconds;
+            }
+            msg.recorded = Some(history.record(&msg, &at, None, reading));
+            let entity = msg.post(&mut commands, *root);
+            commands.entity(entity).insert(Alert::Save);
         }
     }
 }

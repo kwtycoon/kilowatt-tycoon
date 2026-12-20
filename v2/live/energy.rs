@@ -36,7 +36,7 @@ pub(super) struct EnergyPanel {
 #[derive(Component)]
 struct Close;
 
-#[derive(Component, Copy, Clone)]
+#[derive(Component, Copy, Clone, Debug)]
 enum Field {
     Status,
     SupplyLabel,
@@ -178,6 +178,7 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
                 |p: &mut ChildSpawnerCommands, field: Field, x: f32, y: f32, size, color| {
                     p.spawn((
                         field,
+                        Name::new(format!("Reading/Energy/{field:?}")),
                         Text::new(""),
                         face(size),
                         TextColor(color),
@@ -201,6 +202,7 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
             p.spawn((
                 Button,
                 PowerControls,
+                Name::new("Energy controls"),
                 Node {
                     border_radius: BorderRadius::all(px(7.)),
                     justify_content: JustifyContent::Center,
@@ -219,6 +221,7 @@ fn mount(mut commands: Commands, server: Res<AssetServer>) {
             p.spawn((
                 Button,
                 EnergyButton,
+                Name::new("Close Energy"),
                 Close,
                 Node {
                     border_radius: BorderRadius::all(px(7.)),

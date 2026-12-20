@@ -17,6 +17,9 @@ BROWSERS = ("chromium", "firefox")
 # Queue the slowest two-tab scenarios first when runners are scarce.
 DESKTOP_GROUPS = {
     "network": ("network", "installed-power"),
+    "hud": ("hud",),
+    "feedback": ("feedback",),
+    "manage": ("manage",),
     "service": ("service",),
     "pricing": ("pricing",),
     "hosts": ("solo", "embedded"),

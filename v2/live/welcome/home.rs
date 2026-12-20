@@ -137,7 +137,6 @@ pub(super) fn present(
     p: &mut ChildSpawnerCommands,
     face: &Face,
     assets: &AssetServer,
-    kind: CharacterKind,
     page: Page,
     saves: &CompanySaves,
     records: &WeeklyRecords,
@@ -148,7 +147,7 @@ pub(super) fn present(
         (Page::Challenge(choice), _) => challenge(p, face, assets, choice, records),
         (Page::Replace, Some(summary)) => confirm(p, face, assets, summary),
         (Page::Home, Some(summary)) => company(p, face, assets, summary, saves),
-        _ => choose(p, face, assets, kind, saves),
+        _ => choose(p, face, assets, saves),
     }
 }
 
@@ -181,7 +180,7 @@ fn explore(p: &mut ChildSpawnerCommands, face: &Face, assets: &AssetServer) {
                             .spawn((
                                 Button,
                                 ButtonAction::Sample(i),
-                                Control::Card(false),
+                                Control::Secondary,
                                 Name::new(site.name.clone()),
                                 Node {
                                     border_radius: BorderRadius::all(px(14.)),

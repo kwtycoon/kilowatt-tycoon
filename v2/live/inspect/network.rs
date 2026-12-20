@@ -56,9 +56,9 @@ fn operator_cap(outlet: &Outlet) -> Option<f32> {
     outlet.constraints.get("operator").map(|limit| limit.kw)
 }
 
-fn meter_reading(outlet: &Outlet) -> String {
+fn meter_reading(outlet: &Outlet, tick: u64) -> String {
     let unit = outlet.charger_id.serial;
-    let target = if let Some(contact) = occupant(outlet) {
+    let mut target = if let Some(contact) = occupant(outlet) {
         let visit: String = contact
             .visit
             .chars()
@@ -75,6 +75,32 @@ fn meter_reading(outlet: &Outlet) -> String {
     } else {
         format!("Cabinet {unit}")
     };
+    let remaining = |end: u64| {
+        let seconds = end.saturating_sub(tick).div_ceil(kwt_server::HZ);
+        format!("{}:{:02} left", seconds / 60, seconds % 60)
+    };
+    if let Some(hold) = &outlet.reservation {
+        target.push_str(&format!("  ·  Reserved, {}", remaining(hold.until)));
+    }
+    // Never display a host-supplied source (it may contain partner IDs).
+    // The shortest external deadline can change without the cap changing.
+    let external = outlet
+        .constraints
+        .iter()
+        .filter(|(name, _)| *name != "operator")
+        .filter_map(|(_, cap)| cap.until)
+        .min();
+    for (name, expiry) in [
+        (
+            "Operator",
+            outlet.constraints.get("operator").and_then(|cap| cap.until),
+        ),
+        ("External", external),
+    ] {
+        if let Some(end) = expiry {
+            target.push_str(&format!("\n{name} limit   ·   {}", remaining(end)));
+        }
+    }
     let cap = match (outlet.limit, operator_cap(outlet)) {
         (_, Some(own)) if outlet.paused_session.is_some() => {
             format!("Paused  ·  Operator {own} kW")
@@ -272,7 +298,7 @@ fn paint(
     let Some(o) = site.outlets.get(outlet) else {
         return;
     };
-    let mut reading = meter_reading(o);
+    let mut reading = meter_reading(o, site.tick);
     if let Some(frame) = session.displayed_frame()
         && let Some(progress) = service_reading(&frame.calendar, &site.technician, o)
     {
@@ -400,26 +426,48 @@ mod tests {
     use super::*;
 
     #[test]
+    fn deadlines_follow_the_displayed_tick_and_keep_host_source_names_private() {
+        let mut outlet = Outlet::default();
+        for (source, seconds) in [("operator", 91), ("partner-42", 15)] {
+            outlet.constraints.insert(
+                source.into(),
+                kwt_server::PowerConstraint {
+                    kw: 40.,
+                    until: Some(seconds * kwt_server::HZ),
+                },
+            );
+        }
+        let text = meter_reading(&outlet, 10 * kwt_server::HZ);
+        assert!(text.contains("Operator limit   ·   1:21 left"));
+        assert!(text.contains("External limit   ·   0:05 left"));
+        assert!(!text.contains("partner-42"));
+        outlet.constraints.remove("operator");
+        let text = meter_reading(&outlet, 12 * kwt_server::HZ);
+        assert!(!text.contains("Operator limit"));
+        assert!(text.contains("External limit   ·   0:03 left"));
+    }
+
+    #[test]
     fn cap_controls_edit_only_the_operator_setting() {
         use Operation::*;
         let mut o = Outlet::default();
         o.rating = 150.;
         o.limit = Some(60.);
         // An effective reading alone never grants control of a ceiling.
-        assert!(meter_reading(&o).contains("External cap 60 kW"));
+        assert!(meter_reading(&o, 0).contains("External cap 60 kW"));
         assert_eq!(cap_change(Less, &o), Some(("−10 kW", Some(50.))));
         assert_eq!(cap_change(Clear, &o), None);
 
         let cap = |kw| kwt_server::PowerConstraint { kw, until: None };
         o.constraints.insert("external".into(), cap(40.));
         o.limit = Some(40.);
-        assert!(meter_reading(&o).contains("External cap 40 kW"));
+        assert!(meter_reading(&o, 0).contains("External cap 40 kW"));
         assert_eq!(cap_change(Less, &o), Some(("−10 kW", Some(30.))));
         assert_eq!(cap_change(More, &o), None);
         assert_eq!(cap_change(Clear, &o), None);
 
         o.constraints.insert("operator".into(), cap(60.));
-        let text = meter_reading(&o);
+        let text = meter_reading(&o, 0);
         assert!(text.contains("Effective cap 40 kW") && text.contains("Operator 60 kW"));
         assert_eq!(cap_change(Less, &o), Some(("−10 kW", Some(50.))));
         assert_eq!(cap_change(More, &o), Some(("+10 kW", Some(70.))));
@@ -432,7 +480,7 @@ mod tests {
             charger: o.charger_id,
             serial: 1,
         });
-        assert!(meter_reading(&o).contains("Paused"));
+        assert!(meter_reading(&o, 0).contains("Paused"));
         assert_eq!(cap_change(Clear, &o), None);
         assert_eq!(cap_change(Less, &o), Some(("−10 kW", Some(140.))));
     }

@@ -80,6 +80,22 @@ pub struct Hero {
     surface: Option<(u64, Arc<Footpaths>)>,
 }
 
+pub(super) fn parts_paid(station: &Station, incident: u64) -> bool {
+    station
+        .world()
+        .resource::<StationRepairs>()
+        .dispatch_costs_recorded(RepairRequestId(incident))
+}
+
+fn repair_price(station: &Station, site: &SiteState, c: &Charger, incident: u64) -> Option<f32> {
+    let price = HeroAssignment::quote(site, c)?;
+    Some(if parts_paid(station, incident) {
+        0.
+    } else {
+        price
+    })
+}
+
 pub(crate) fn entrance(site: &SiteState) -> Vec2 {
     let at = SiteGrid::grid_to_world(0, site.grid.entry_pos.1);
     footpaths::projection(&site.grid).scene(at, 0.).xz() + vec2(-3.3, footpaths::MEETING_POINT - 2.)
@@ -204,6 +220,7 @@ impl Hero {
         &mut self,
         station: &Station,
         site: &SiteState,
+        game: &GameState,
         order: &Order,
     ) -> Result<(), &'static str> {
         let mut pad = None;
@@ -251,12 +268,16 @@ impl Hero {
                             .world()
                             .get::<Charger>(unit)
                             .ok_or("missing cabinet")?;
-                        let quote = HeroAssignment::quote(site, c).ok_or("no hardware repair")?;
+                        let quote =
+                            repair_price(station, site, c, incident).ok_or("no hardware repair")?;
                         if station.incident(outlet) != Some(incident)
                             || !price.is_finite()
                             || price < quote
                         {
                             return Err("repair quote changed");
+                        }
+                        if game.ledger.shortfall(quote).is_some() {
+                            return Err("not enough cash for parts");
                         }
                         if let Some(part) = c.current_fault.and_then(Spare::for_fault)
                             && (!site.parts_cart.at(pad) || !site.parts_cart.has(part))
@@ -441,7 +462,8 @@ impl Hero {
                         let c = station.world().get::<Charger>(id).unwrap();
                         if let Goal::Repair { incident, price } = goal {
                             if station.incident(i) != Some(incident)
-                                || HeroAssignment::quote(site, c).is_none_or(|cost| cost > price)
+                                || repair_price(station, site, c, incident)
+                                    .is_none_or(|cost| cost > price)
                             {
                                 self.stop();
                                 return None;

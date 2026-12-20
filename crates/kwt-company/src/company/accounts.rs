@@ -187,6 +187,11 @@ impl Company {
         }
         // Use the same registers as OCPP, OCPI and the business report.
         game.total_energy_delivered_kwh = (self.network.delivered_wh() / 1000.) as f32;
+        // A failed attempt can still succeed on another lead. The server
+        // classifies the visit once, at exit, including on unobserved sites.
+        let failed = self.network.abandoned_visits().min(i32::MAX as u64) as i32;
+        game.daily_history.current_day.sessions_failed_today += failed - game.sessions_failed;
+        game.sessions_failed = failed;
         // The sample and any sale ending at midnight belong to the day
         // just completed. A site's utility day is an independent boundary.
         if self.network.utc_ticks().is_multiple_of(DAY) {
@@ -200,6 +205,12 @@ impl Company {
         let state = &self.campaign;
         let clock = self.network.clock();
         let records = state.game.daily_history.records.len();
+        let failed = self.network.abandoned_visits().min(i32::MAX as u64) as i32;
+        if state.game.sessions_failed != failed
+            || !(0..=failed).contains(&state.game.daily_history.current_day.sessions_failed_today)
+        {
+            return Err("inconsistent unserved visit count".into());
+        }
         if u64::from(state.day) != clock.utc_day
             || !state.game.ledger.utc_dates
             || state.game.ledger.current_date != clock.utc.date_naive()

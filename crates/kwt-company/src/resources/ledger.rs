@@ -495,6 +495,13 @@ impl Ledger {
         self.cache_cash
     }
 
+    /// Compare a quoted price with posted cash, including fractional dollars.
+    /// Free work stays available even if the account is overdrawn.
+    pub fn shortfall(&self, price: f32) -> Option<Decimal> {
+        let amount = to_decimal(price);
+        (amount > Decimal::ZERO && amount > self.cache_cash).then(|| amount - self.cache_cash)
+    }
+
     /// Cash balance as f32 for game-state comparison.
     pub fn cash_balance_f32(&self) -> f32 {
         decimal_to_f32(self.cache_cash)

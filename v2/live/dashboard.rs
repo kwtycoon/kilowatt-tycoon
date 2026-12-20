@@ -15,7 +15,7 @@ const DIM: Color = Color::srgb_u8(172, 196, 218);
 const COST: Color = Color::srgb_u8(255, 147, 128);
 const SLATE: Color = Color::srgb_u8(32, 50, 69);
 
-#[derive(Component)]
+#[derive(Component, Clone, Copy, Debug)]
 enum Field {
     Day,
     Income,
@@ -30,6 +30,12 @@ enum Field {
     Latest,
     Tick(usize),
 }
+impl Field {
+    fn reading(self) -> impl Bundle {
+        (self, Name::new(format!("Reading/Reports/{self:?}")))
+    }
+}
+
 #[derive(Component)]
 struct Bar(usize);
 
@@ -93,9 +99,9 @@ fn mount(
                     .with_children(|today| {
                         today.spawn(spread()).with_children(|heading| {
                             heading.spawn(text("Income so far", 17., PAPER));
-                            heading.spawn((text("", 14., GOLD), Field::Day));
+                            heading.spawn((text("", 14., GOLD), Field::Day.reading()));
                         });
-                        today.spawn((text("", 28., MINT), Field::Income));
+                        today.spawn((text("", 28., MINT), Field::Income.reading()));
                         for (caption, field) in [
                             ("Completed visits", Field::Visits),
                             ("Failed visits", Field::Missed),
@@ -104,7 +110,7 @@ fn mount(
                         ] {
                             today.spawn(spread()).with_children(|r| {
                                 r.spawn(text(caption, 15., DIM));
-                                r.spawn((text("", 15., PAPER), field));
+                                r.spawn((text("", 15., PAPER), field.reading()));
                             });
                         }
                     });
@@ -116,7 +122,7 @@ fn mount(
                     .with_children(|history| {
                         history.spawn(spread()).with_children(|r| {
                             r.spawn(text("Daily net profit", 17., PAPER));
-                            r.spawn((text("", 14., DIM), Field::Latest));
+                            r.spawn((text("", 14., DIM), Field::Latest.reading()));
                         });
                         // A common zero line keeps loss days below gains.
                         history
@@ -160,7 +166,7 @@ fn mount(
                                             ));
                                             slot.spawn((
                                                 text("", 13., DIM),
-                                                Field::Tick(i),
+                                                Field::Tick(i).reading(),
                                                 Node {
                                                     position_type: PositionType::Absolute,
                                                     bottom: px(0),
@@ -181,7 +187,7 @@ fn mount(
                     ] {
                         all.spawn(spread()).with_children(|r| {
                             r.spawn(text(caption, 15., DIM));
-                            r.spawn((text("", 15., PAPER), field));
+                            r.spawn((text("", 15., PAPER), field.reading()));
                         });
                     }
                 });
@@ -197,6 +203,7 @@ fn mount(
                         ] {
                             let mut b = buttons.spawn((
                                 Button,
+                                Name::new(format!("Reports {name}")),
                                 action,
                                 Node {
                                     border_radius: BorderRadius::all(px(9)),
@@ -237,9 +244,17 @@ fn mount(
     }
 }
 
-fn chart(values: &[DailyRecord]) -> [Option<(u32, f32)>; 7] {
-    let recent = &values[values.len().saturating_sub(7)..];
-    std::array::from_fn(|i| recent.get(i).map(|r| (r.day, r.net_profit())))
+fn chart(values: &[DailyRecord], connected: bool) -> [Option<(u32, f32)>; 7] {
+    let start = values.len().saturating_sub(7);
+    std::array::from_fn(|i| {
+        let index = start + i;
+        values.get(index).map(|r| {
+            // Each connected record closes one company day. Its calendar
+            // date can be any day of the month, including across a restart.
+            let day = if connected { index as u32 + 1 } else { r.day };
+            (day, r.net_profit())
+        })
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -249,6 +264,7 @@ fn refresh(
     sites: Res<MultiSiteManager>,
     clock: Res<GameClock>,
     game: Res<GameState>,
+    session: Option<Res<kilowatt_tycoon::network::Session>>,
     mut fields: Query<(&Field, &mut Text, &mut TextColor)>,
     mut bars: Query<(&Bar, &mut Node, &mut BackgroundColor)>,
 ) {
@@ -259,7 +275,7 @@ fn refresh(
         return;
     };
     let today = &game.daily_history.current_day;
-    let history = chart(&game.daily_history.records);
+    let history = chart(&game.daily_history.records, mode.connected);
     let max = history
         .iter()
         .flatten()
@@ -274,6 +290,10 @@ fn refresh(
             Field::Missed => today.sessions_failed_today.to_string(),
             Field::Energy => format!("{:.1} kWh", site.energy_delivered_kwh_today),
             Field::Uptime => format!("{:.0}%", site.site_upgrades.estimated_uptime_percent()),
+            Field::Stations if mode.connected => session
+                .as_ref()
+                .and_then(|s| s.displayed_frame())
+                .map_or_else(|| "–".into(), |f| f.company.station_count.to_string()),
             Field::Stations => format!(
                 "{} / {}",
                 sites.owned_sites.len(),
@@ -281,11 +301,11 @@ fn refresh(
             ),
             Field::Completed => game.sessions_completed.to_string(),
             Field::Revenue => {
-                let n = game.ledger.net_revenue_f32();
-                tint.set_if_neq(TextColor(sign(n)));
-                amount(n)
+                let n = game.ledger.net_revenue();
+                tint.set_if_neq(TextColor(if n.is_sign_negative() { COST } else { MINT }));
+                ui::statement_dollars(n)
             }
-            Field::Cash => deck::money(game.cash),
+            Field::Cash => ui::statement_dollars(game.ledger.cash_balance()),
             Field::Latest => {
                 if let Some((day, profit)) = history.iter().flatten().next_back() {
                     tint.set_if_neq(TextColor(sign(*profit)));
@@ -343,9 +363,13 @@ mod tests {
                 },
             })
             .collect();
-        assert_eq!(chart(&[]), [None; 7]);
-        let series = chart(&visits);
+        assert_eq!(chart(&[], false), [None; 7]);
+        let series = chart(&visits, false);
         assert_eq!(series[0], Some((3, -1.)));
         assert_eq!(series[6], Some((9, 5.)));
+        let mut visits = visits;
+        visits[8].day = 1;
+        assert_eq!(chart(&visits, true), series);
+        assert_eq!(chart(&visits, false)[6], Some((1, 5.)));
     }
 }

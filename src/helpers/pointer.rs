@@ -43,30 +43,31 @@ pub struct GamePointer {
     pub is_touch: bool,
 }
 
-/// Updates `GamePointer` from mouse or touch inputs each frame.
-///
-/// Priority:
-/// 1. If 2+ fingers are touching, clear all state (two-finger gestures handled by camera system).
-/// 2. Mouse cursor position + left mouse button (desktop).
-/// 3. Primary touch finger (single touch on mobile/tablet).
+/// A tap can begin and end between rendered frames. Touch takes priority
+/// over the last mouse location, which a hybrid browser may keep indefinitely.
 pub fn update_pointer_state(
     mut pointer: ResMut<GamePointer>,
     windows: Query<&Window, With<PrimaryWindow>>,
     mouse_button: Res<ButtonInput<MouseButton>>,
     touches: Res<Touches>,
+    mut gesture: Local<bool>,
 ) {
-    let touch_count = touches.iter().count();
-
-    // Two-finger gestures: suppress game interactions, camera handles this separately.
-    if touch_count >= 2 {
+    let mut contacts = touches.iter().chain(touches.iter_just_released());
+    let first = contacts.next();
+    // Do not turn the last finger of a pinch into a placement drag.
+    if *gesture || contacts.next().is_some() || touches.any_just_canceled() {
+        *gesture = touches.iter().next().is_some();
         *pointer = GamePointer::default();
-        return;
-    }
-
-    // Try mouse first (desktop path).
-    let mouse_position = windows.single().ok().and_then(|w| w.cursor_position());
-
-    if let Some(pos) = mouse_position {
+    } else if let Some(finger) = first {
+        let id = finger.id();
+        *pointer = GamePointer {
+            screen_position: Some(finger.position()),
+            just_pressed: touches.just_pressed(id),
+            pressed: touches.get_pressed(id).is_some(),
+            just_released: touches.just_released(id),
+            is_touch: true,
+        };
+    } else if let Some(pos) = windows.single().ok().and_then(Window::cursor_position) {
         *pointer = GamePointer {
             screen_position: Some(pos),
             just_pressed: mouse_button.just_pressed(MouseButton::Left),
@@ -74,39 +75,78 @@ pub fn update_pointer_state(
             just_released: mouse_button.just_released(MouseButton::Left),
             is_touch: false,
         };
-        return;
+    } else {
+        *pointer = GamePointer::default();
     }
+}
 
-    // Fall back to single touch finger.
-    if touch_count == 1
-        && let Some(finger) = touches.iter().next()
-    {
-        let id = finger.id();
-        *pointer = GamePointer {
-            screen_position: Some(finger.position()),
-            just_pressed: touches.just_pressed(id),
-            // A finger is "pressed" whenever it is on the screen.
-            pressed: true,
-            just_released: false,
-            is_touch: true,
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use TouchPhase::{Canceled, Ended, Moved, Started};
+    use bevy::input::touch::{TouchInput, TouchPhase, touch_screen_input_system};
+
+    #[test]
+    fn a_tap_reaches_the_lot_once_and_a_pinch_never_places_a_tile() {
+        let mut app = App::new();
+        app.init_resource::<Touches>()
+            .init_resource::<ButtonInput<MouseButton>>()
+            .init_resource::<GamePointer>()
+            .add_message::<TouchInput>()
+            .add_systems(
+                Update,
+                (touch_screen_input_system, update_pointer_state).chain(),
+            );
+        let cursor = vec2(10., 20.);
+        let mut window = Window::default();
+        window.set_cursor_position(Some(cursor));
+        let window = app.world_mut().spawn((window, PrimaryWindow)).id();
+        let pad = vec2(387., 219.);
+        let mut frame = |events: &[(u64, TouchPhase, Vec2)]| {
+            for &(id, phase, position) in events {
+                app.world_mut().write_message(TouchInput {
+                    phase,
+                    window,
+                    position,
+                    force: None,
+                    id,
+                });
+            }
+            app.update();
+            let p = app.world().resource::<GamePointer>();
+            (
+                p.screen_position,
+                p.just_pressed,
+                p.pressed,
+                p.just_released,
+                p.is_touch,
+            )
         };
-        return;
+        let idle = (Some(cursor), false, false, false, false);
+        let blocked = (None, false, false, false, false);
+        assert_eq!(frame(&[]), idle);
+        assert_eq!(
+            frame(&[(1, Started, pad), (1, Ended, pad)]),
+            (Some(pad), true, false, true, true)
+        );
+        assert_eq!(frame(&[]), idle);
+        assert_eq!(
+            frame(&[(2, Started, pad)]),
+            (Some(pad), true, true, false, true)
+        );
+        assert_eq!(
+            frame(&[(2, Moved, cursor)]),
+            (Some(cursor), false, true, false, true)
+        );
+        assert_eq!(
+            frame(&[(2, Ended, cursor)]),
+            (Some(cursor), false, false, true, true)
+        );
+        assert_eq!(frame(&[(3, Started, pad), (4, Started, cursor)]), blocked);
+        assert_eq!(frame(&[(4, Ended, cursor)]), blocked);
+        assert_eq!(frame(&[(3, Moved, cursor)]), blocked);
+        assert_eq!(frame(&[(3, Ended, cursor)]), blocked);
+        assert_eq!(frame(&[(5, Started, pad), (5, Canceled, pad)]), blocked);
+        assert_eq!(frame(&[]), idle);
     }
-
-    // Check for just-released touch (finger lifted; touch no longer in iter()).
-    let just_released_touch = touches.iter_just_released().next().is_some();
-    if just_released_touch {
-        // Keep last known position but signal release.
-        *pointer = GamePointer {
-            screen_position: pointer.screen_position,
-            just_pressed: false,
-            pressed: false,
-            just_released: true,
-            is_touch: true,
-        };
-        return;
-    }
-
-    // No active input.
-    *pointer = GamePointer::default();
 }

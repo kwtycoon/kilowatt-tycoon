@@ -123,7 +123,8 @@ pub fn work<O, R: kwt_engine::technician::LabourRate>(
     }
     if !hero.requested {
         if hero.activity != HeroActivity::Guarding
-            && (hero.activity != HeroActivity::NeedsFunds || game.cash >= hero.cost)
+            && (hero.activity != HeroActivity::NeedsFunds
+                || game.ledger.shortfall(hero.cost).is_none())
         {
             hero.guard_only();
         }
@@ -177,7 +178,7 @@ pub fn work<O, R: kwt_engine::technician::LabourRate>(
         hero.activity = HeroActivity::Waiting;
         return None;
     }
-    if hero.cost > 0. && game.cash < hero.cost {
+    if game.ledger.shortfall(hero.cost).is_some() {
         hero.activity = HeroActivity::NeedsFunds;
         hero.requested = false;
         return None;

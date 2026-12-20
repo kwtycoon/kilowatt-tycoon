@@ -56,6 +56,10 @@ pub(super) fn validate(s: &Site, plan: &Plan) -> Result<(), &'static str> {
                 .iter()
                 .map(|o| o.pad)
                 .eq(plan.units.iter().map(|u| u.0)))
+        || p.prepaid_parts.len() > s.incidents.len()
+        || p.prepaid_parts
+            .iter()
+            .any(|&id| !s.incidents.contains(&Some(id)))
         || !p.power_history.valid()
         || !p.hero.position.is_finite()
         || !p.hero.yaw.is_finite()

@@ -138,7 +138,10 @@ fn work(
     let mut bill = std::mem::take(&mut site.repair_bill);
     for event in jobs.read() {
         bill.0.clear();
-        service.admit(event, tick.now, |_, _| LabourPercent::default());
+        service.admit(event, tick.now, |_, _| FieldQuote {
+            rate: LabourPercent::default(),
+            warranty: site.policy.repair.warranty,
+        });
     }
     service.dispatch(&*site, &mut bill, tick.now);
     if let Some(dest) = service.travel(&*site, &mut bill, &access, tick) {

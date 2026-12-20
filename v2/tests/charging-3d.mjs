@@ -2,10 +2,9 @@
 // visit reuses the first cabinet after a Wasm restore and a physical exit.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { button, click, feedback, key, mesa, shown, state } from './game-page.mjs'
-import {
-  companyLoader, gameTabs, inspectCabinet, observe, reply, request, send, take, withEvents,
-} from './company-page.mjs'
+import { button, feedback, key, mesa, shown, state, tap } from './game-page.mjs'
+import { observe, reply } from './company-page.mjs'
+import { installedCompany } from './installed-company.mjs'
 
 const visit = (location, tick, visit) => ({
   location, tick, visit, energy_kwh: 2, patience: 'high', vehicle: 'sedan', inlet: 'Ccs1',
@@ -14,34 +13,34 @@ const visit = (location, tick, visit) => ({
 test('decline, pause, resume and stop only the selected visit', {
   timeout: mesa ? 1_200_000 : 360_000,
 }, async t => {
-  const freshGuest = companyLoader(t)
   const sites = [1, 2].map(site => ({
     site, layout: 'Express', seed: 42, supervised: true, random_faults: false,
     utc_offset_seconds: 0, arrivals_until: 0,
   }))
   const network = 'sessions'
-  let host = (await freshGuest()).live(network, Date.parse('2027-05-02T12:00:00Z'), JSON.stringify(sites))
-  t.after(() => host.free())
-  host.configure_scenario(JSON.stringify({
+  const app = await installedCompany(t, {
+    sites, networkId: network, nowMs: Date.parse('2027-05-02T12:00:00Z'), viewport: { width: 1600, height: 900 },
+  })
+  app.sdk.configureScenario(app.company, {
     arrivals: [visit(1, 2, 'first'), visit(2, 2, 'denied'), visit(1, 1800, 'next')],
-  }))
-  const step = () => JSON.parse(host.advance(30))
+  })
+  const step = () => app.step(30)
   const first = f => f.sites[0].outlets[1]
   const second = f => f.sites[1].outlets[1]
   let frame = step()
   while (frame.tick < 1500 && !(first(frame).awaiting_admission && second(frame).awaiting_admission)) frame = step()
   assert.equal(first(frame).contact.visit, 'first')
   assert.equal(second(frame).contact.visit, 'denied')
-  const { a, b, tabs, errors } = await gameTabs(t, frame)
+  const a = await app.join()
+  const b = await app.join()
+  const { tabs } = app
   let site = 0
   const selected = () => frame.sites[site].outlets[1]
-  const execute = cmd => JSON.parse(host.execute(JSON.stringify(cmd)))
+  // Reapply captured commands directly only to challenge the authority's stale-target checks.
+  const execute = cmd => app.sdk.executeGame(app.company, cmd)
   async function publish(next) {
-    frame = withEvents(host, frame, next)
-    for (const p of tabs) {
-      await send(p, frame)
-      await observe(p, frame, site)
-    }
+    frame = next
+    for (const p of tabs) await observe(p, frame, site)
   }
   async function meter() {
     const o = selected()
@@ -62,31 +61,25 @@ test('decline, pause, resume and stop only the selected visit', {
   async function inspect(index) {
     site = index
     for (const p of tabs) {
-      if ((await state(p)).viewed_site_id !== site + 1) {
-        await button(p, 'Choose station')
-        await click(p, 'VisitSite_' + (site + 1))
-        await observe(p, frame, site)
-      }
-      await inspectCabinet(p, selected().pad)
+      await app.visit(p, site)
+      await app.inspect(p, selected().pad, p === b)
     }
     await meter()
   }
   async function control(name, input, status, defer = false) {
     await shown(b, name, false)
-    assert.equal(await take(b), null)
-    const { id, intent: { command } } = await request(a, name, 1)
+    const entry = await app.command(a, name, status, { defer })
+    const { command } = entry
     const o = selected()
     assert.equal(command.network_id, network)
     assert.equal(command.site, site + 1)
     assert.deepEqual(command.charger_id, o.charger_id)
     assert.deepEqual(command.action, { kind: 'operate', input: { ...input, outlet: 1, attempt: o.attempt } })
-    const result = execute(command)
-    assert.equal(result.status, status, result.reason)
-    if (!defer) await reply(a, id, result)
-    return { command, id, result }
+    return entry
   }
 
   await inspect(1)
+  assert.deepEqual(app.writes, [])
   await control('Decline visit', { kind: 'admission', allow: false, visit: 'denied' }, 'pending')
   await feedback(a, 'Waiting for disconnect')
   let declined = step()
@@ -105,7 +98,7 @@ test('decline, pause, resume and stop only the selected visit', {
   assert.equal((await state(a)).inspector.Meter, original)
   await key(b, 'BracketLeft')
   for (const code of ['z', 'm', 'k', 'k']) await key(b, code)
-  assert.equal(await take(b), null)
+  assert.equal(app.writes.length, 1, 'camera and lead selection are local')
   await meter()
   const admit = await control('Admit visit', { kind: 'admission', allow: true, visit: 'first' }, 'pending')
   assert.equal(execute(admit.command).status, 'rejected')
@@ -120,10 +113,7 @@ test('decline, pause, resume and stop only the selected visit', {
   assert.equal(selected().wh, active.wh)
   await meter()
   assert.deepEqual(selected().paused_session, active.contact.session)
-  const saved = host.checkpoint()
-  const resumed = (await freshGuest()).restore(saved)
-  host.free()
-  host = resumed
+  app.restart()
   await control('Resume charging', { kind: 'set_suspended', suspended: false }, 'applied')
   await publish(step())
   assert.deepEqual(selected().contact, active.contact)
@@ -135,9 +125,9 @@ test('decline, pause, resume and stop only the selected visit', {
   const stop = await control('Stop charging', { kind: 'stop' }, 'pending', true)
   assert.equal(execute(stop.command).status, 'rejected')
   await publish(step())
-  await reply(a, stop.id, stop.result)
+  stop.deliver()
   await feedback(a, 'Charging stopped')
-  await reply(a, stop.id, stop.result, false)
+  await reply(a, stop.id, stop.outcome, false)
   assert.equal(selected().receipts, 1)
   const paid = selected().wh
   let next = step()
@@ -147,7 +137,7 @@ test('decline, pause, resume and stop only the selected visit', {
   assert.equal(selected().receipts, 1)
   assert.equal(selected().wh, paid)
   assert.equal(second(frame).receipts, 0)
-  const events = JSON.parse(host.events_since(0n)).events.map(e => e.event)
+  const events = JSON.parse(app.company.events_since(0n)).events.map(e => e.event)
   for (const key of ['charging_started', 'charging_suspended', 'charging_resumed', 'charging_stopped']) {
     assert.equal(events.filter(e => e[key]).length, 1, key)
   }
@@ -156,6 +146,7 @@ test('decline, pause, resume and stop only the selected visit', {
   await control('Admit visit', { kind: 'admission', allow: true, visit: 'next' }, 'pending')
   await publish(step())
   assert.equal(execute(stop.command).status, 'rejected')
+  await reply(a, stop.id, stop.outcome, false)
   await publish(step())
   assert.ok(selected().charging && selected().wh > paid)
   assert.equal(selected().receipts, 1)
@@ -164,14 +155,11 @@ test('decline, pause, resume and stop only the selected visit', {
   const last = selected()
   for (const open of [true, false]) {
     await shown(b, 'Toggle charger breaker', false)
-    const { id, intent: { command } } = await request(a, 'Toggle charger breaker', 1)
+    const { command } = await app.command(a, () => tap(a, 'Toggle charger breaker'))
     assert.deepEqual(command, {
       network_id: network, site: 1, installation: 0, charger_id: last.charger_id,
       action: { kind: 'operate', input: { kind: 'breaker', outlet: 1, open } },
     })
-    const result = execute(command)
-    assert.equal(result.status, 'applied', result.reason)
-    await reply(a, id, result)
     await publish(step())
     assert.equal(selected().breaker_open, open)
     assert.equal(selected().isolated, open)
@@ -184,10 +172,9 @@ test('decline, pause, resume and stop only the selected visit', {
     }
     if (open) {
       await shown(a, 'Toggle availability', false)
-      const restored = (await freshGuest()).restore(host.checkpoint())
-      host.free()
-      host = restored
+      app.restart()
     }
   }
-  assert.deepEqual(errors, [])
+  assert.equal(app.writes.length, 8)
+  app.check()
 })

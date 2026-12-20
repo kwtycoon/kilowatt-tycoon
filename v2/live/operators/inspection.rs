@@ -86,7 +86,7 @@ pub(super) fn inspect(
 ) {
     let mut visible = [false; 3];
     for (card, full, cursor, node) in &cards {
-        if !(full || view.0.is_some()) || node.size().y < 1. {
+        if !(full || view.showing(card.0)) || node.size().y < 1. {
             continue;
         }
         let i = index(card.0);

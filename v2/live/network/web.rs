@@ -76,6 +76,15 @@ pub fn present(tick: f64) -> Result<(), JsError> {
     })
 }
 
+/// Optional, host-reported persistence status, independent of simulation ticks.
+#[wasm_bindgen(js_name = networkSaveStatus)]
+pub fn save_status(json: &str) -> Result<bool, JsError> {
+    with_session(|session| {
+        let report = serde_json::from_str(json).map_err(|e| e.to_string())?;
+        Ok(session.report_save(report))
+    })
+}
+
 #[wasm_bindgen(js_name = networkDisconnect)]
 pub fn disconnect() -> Result<(), JsError> {
     with_session(|session| {

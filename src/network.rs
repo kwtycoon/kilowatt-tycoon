@@ -20,6 +20,24 @@ pub use kwt_company::observation::{Person, Site, Snapshot, Technician};
 #[cfg(test)]
 mod company_tests;
 
+/// The embedding application alone knows whether it persisted the company.
+/// Do not accept a checkpoint, storage key or arbitrary server error here.
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SaveReport {
+    pub network_id: NetworkId,
+    pub revision: u32,
+    pub state: SaveState,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SaveState {
+    Failed,
+    Retrying,
+    Stored,
+}
+
 #[derive(Resource, Default)]
 pub struct Session {
     previous: Option<Snapshot>,
@@ -35,6 +53,7 @@ pub struct Session {
     connected: bool,
     generation: u64,
     joined_through: u64,
+    save: Option<SaveReport>,
 }
 
 impl Session {
@@ -53,6 +72,23 @@ impl Session {
 
     pub fn connected(&self) -> bool {
         self.connected
+    }
+
+    /// Storage can change while the simulation clock is stationary.
+    pub fn report_save(&mut self, report: SaveReport) -> bool {
+        if !self.connected
+            || self
+                .latest()
+                .is_none_or(|f| f.network_id != report.network_id)
+            || self
+                .save
+                .as_ref()
+                .is_some_and(|s| s.revision >= report.revision)
+        {
+            return false;
+        }
+        self.save = Some(report);
+        true
     }
 
     pub fn can_operate(&self) -> bool {
@@ -143,6 +179,10 @@ impl Session {
     pub fn resync(&mut self, mut frame: Snapshot) -> Result<(), String> {
         self.validate(&frame)?;
         self.disconnect();
+        self.save = self
+            .save
+            .take()
+            .filter(|s| s.network_id == frame.network_id);
         // The joining snapshot is a baseline, never a notification replay.
         frame.transitions = None;
         self.joined_through = frame.company.activity.last().map_or(0, |a| a.sequence);
@@ -325,6 +365,9 @@ impl Session {
             return Err("inconsistent network clock".into());
         }
         let company = &frame.company;
+        if company.station_count < frame.sites.len() {
+            return Err("inconsistent company station count".into());
+        }
         if u64::from(company.day) != frame.clock.utc_day
             || company.game.ledger.current_date != frame.clock.utc.date_naive()
         {

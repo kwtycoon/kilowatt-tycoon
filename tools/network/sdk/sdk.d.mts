@@ -5,6 +5,14 @@ import type {
   OcppMessageType, OcppVersion, Operation, PollRequest, PollResponse, Scenario, SiteConfig,
 } from './contract.mjs'
 
+export const HostSaveState: Readonly<{ Failed: 'failed', Retrying: 'retrying', Stored: 'stored' }>
+/** Set Stored only once the application has durably committed its private record. */
+export type HostSaveReport = {
+  network_id: NetworkId
+  revision: number
+  state: typeof HostSaveState[keyof typeof HostSaveState]
+}
+
 export type CompanyOptions = {
   networkId: NetworkId
   sites: readonly SiteConfig[]

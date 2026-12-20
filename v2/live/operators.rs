@@ -30,8 +30,7 @@ use inspection::Inspection;
 mod meter;
 
 const STUDIO_ANGLES: [f32; 3] = [0.13, -0.29, -0.08];
-// Three simultaneous offscreen WebGL views. Keep the same aspect ratio
-// and square badge crop at half the native rendering resolution.
+// Keep the same framing and square badge crop at half resolution on WebGL.
 const PORTRAIT_SIZE: UVec2 = if cfg!(target_arch = "wasm32") {
     UVec2::new(416, 384)
 } else {
@@ -423,25 +422,56 @@ pub(super) struct Studio {
 }
 #[derive(Component)]
 pub(super) struct Turntable {
-    kind: CharacterKind,
+    pub(super) kind: CharacterKind,
     angle: f32,
     offset: f32,
     full: bool,
 }
 
-#[derive(Component)]
-pub(super) struct Rotate;
-#[derive(Component)]
-pub(super) struct RotateLabel;
-#[derive(Component)]
-pub(super) struct RotateHint;
+/// Only a card on the picker can start an automatic turn. The name badge,
+/// saved-company screen and pause screen all use their own framing.
 #[derive(Resource, Default)]
-struct Preview(Option<f32>);
+struct Preview {
+    selected: Option<CharacterKind>,
+    frames: u8,
+    elapsed: f32,
+    #[cfg(target_arch = "wasm32")]
+    blend: [f32; 3],
+}
+
+impl Preview {
+    fn showing(&self, kind: CharacterKind) -> bool {
+        self.selected == Some(kind) && self.frames >= 3
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+#[derive(Component)]
+struct Cover(CharacterKind);
+
+/// Keep the original photograph over a cold render target. The camera
+/// starts at the same portrait framing, then pulls back once it is visible.
+#[cfg(target_arch = "wasm32")]
+pub(super) fn cover(p: &mut ChildSpawnerCommands, assets: &AssetServer, kind: CharacterKind) {
+    let name = FIGURES[index(kind)];
+    p.spawn((
+        Cover(kind),
+        ImageNode::new(assets.load(format!("kw://v2/art/operators/{name}-portrait.jpg"))),
+        Node {
+            position_type: PositionType::Absolute,
+            border_radius: BorderRadius::top(px(12)),
+            width: percent(100),
+            height: percent(100),
+            ..default()
+        },
+        Pickable::IGNORE,
+    ));
+}
 
 #[derive(Component)]
 pub(super) struct StudioLens {
     full: bool,
-    kind: CharacterKind,
+    pub(super) kind: CharacterKind,
 }
 
 fn frame(full: bool) -> Transform {
@@ -453,38 +483,39 @@ fn frame(full: bool) -> Transform {
     Transform::from_translation(eye).looking_at(aim, Vec3::Y)
 }
 
-type PreviewLabels = Or<(With<RotateLabel>, With<RotateHint>)>;
-
 fn preview(
     mut view: ResMut<Preview>,
+    profile: Res<PlayerProfile>,
     time: Res<Time<Real>>,
-    controls: Query<Ref<Interaction>, With<Rotate>>,
-    models: Models,
-    mut labels: Query<(&mut Text, Has<RotateLabel>), PreviewLabels>,
+    cards: Query<&CharacterCard>,
+    stages: Query<&Studio>,
+    #[cfg(target_arch = "wasm32")] mut covers: Query<(&Cover, &mut ImageNode)>,
 ) {
-    if controls.is_empty() {
-        view.0 = None;
-    } else if controls
-        .iter()
-        .any(|i| i.is_changed() && *i == Interaction::Pressed)
-    {
-        view.0 = if view.0.is_some() {
-            None
-        } else {
-            Some(time.elapsed_secs())
-        };
+    let selected = profile
+        .character
+        .filter(|&kind| cards.iter().any(|c| c.kind == kind));
+    if selected != view.selected {
+        view.selected = selected;
+        view.frames = 0;
+        view.elapsed = 0.;
     }
-    let waiting = view.0.is_some() && !CharacterKind::all().into_iter().all(|k| models.ready(k));
-    for (mut label, button) in &mut labels {
-        let value = match (button, view.0.is_some()) {
-            (false, true) if waiting => "Loading 3D models…",
-            (true, true) => "Show portraits",
-            (true, false) => "Rotate models",
-            (false, true) => "Drag to turn  ·  Scroll to zoom",
-            (false, false) => "Switch operator",
-        };
-        if label.0 != value {
-            label.0 = value.into();
+    let dt = time.delta_secs().min(0.1);
+    if let Some(kind) = selected
+        && stages.iter().any(|s| s.kind == kind && !s.full)
+    {
+        view.frames = view.frames.saturating_add(1);
+        if view.showing(kind) {
+            view.elapsed += dt;
+        }
+    }
+    #[cfg(target_arch = "wasm32")]
+    for (cover, mut image) in &mut covers {
+        let i = index(cover.0);
+        let direction = if view.showing(cover.0) { 1. } else { -1. };
+        view.blend[i] = (view.blend[i] + direction * dt / 0.22).clamp(0., 1.);
+        let alpha = 1. - view.blend[i];
+        if image.color.alpha() != alpha {
+            image.color.set_alpha(alpha);
         }
     }
 }
@@ -500,7 +531,7 @@ fn focus(
         let dest = if detail.active() {
             detail.frame()
         } else {
-            frame(lens.full || view.0.is_some())
+            frame(lens.full || (view.showing(lens.kind) && view.elapsed > 0.12))
         };
         let speed = if detail.active() || lens.full {
             17.
@@ -639,7 +670,9 @@ fn mount(
         // On web the initial deal uses frames from these exact cameras.
         // Do not start three offscreen PBR passes behind still portraits.
         #[cfg(target_arch = "wasm32")]
-        if !models.ready(portrait.0) || (!full && view.0.is_none()) {
+        if !models.ready(portrait.0)
+            || (!full && view.selected != Some(portrait.0) && view.blend[i] == 0.)
+        {
             if image.image != models.art.prints[i] {
                 image.image = models.art.prints[i].clone();
                 let size = PORTRAIT_SIZE.as_vec2() * 2.;
@@ -678,7 +711,6 @@ fn mount(
 fn spin(
     time: Res<Time<Real>>,
     inspection: Res<Inspection>,
-    profile: Res<PlayerProfile>,
     view: Res<Preview>,
     controls: Query<(&Interaction, &CharacterCard)>,
     mut turns: Query<(&mut Turntable, &mut Transform)>,
@@ -690,7 +722,6 @@ fn spin(
         let over = controls
             .iter()
             .any(|(a, c)| c.kind == kind && *a != Interaction::None);
-        let selected = profile.character == Some(kind);
         let base = STUDIO_ANGLES[index(kind)];
         let detail = inspection.0[index(kind)];
         let held = detail.drag.is_some();
@@ -702,18 +733,18 @@ fn spin(
                 0.11 * (t * 0.53).sin()
             };
             base + table.offset + idle
-        } else if let Some(start) = view.0 {
-            if t - start > 0.45 && !held && !detail.active() {
+        } else if view.selected == Some(kind) {
+            if view.elapsed > 0.45 && !held && !detail.active() {
                 table.offset += dt * std::f32::consts::TAU / 8.;
             }
             base + table.offset
         } else if over {
             -0.55 * base + (t * 1.1).sin() * 0.12
         } else {
-            base + (t * 0.71 + index(kind) as f32).sin() * if selected { 0.11 } else { 0.033 }
+            base + (t * 0.71 + index(kind) as f32).sin() * 0.033
         };
         // On a return from a multi-turn preview always take the short arc.
-        if !table.full && view.0.is_none() {
+        if !table.full && view.selected != Some(kind) {
             table.offset = 0.;
         }
         let d = (target - table.angle + std::f32::consts::PI).rem_euclid(std::f32::consts::TAU)
@@ -913,9 +944,8 @@ fn pose(
     }
 }
 
-// Keep glTF decoding out of both setup paths. The turntable can still
-// explicitly request the cast before the station is open.
-// Only the turntable needs all three. Once requested, reuse the handles.
+// The selected operator reuses the same glTF in the picker and on site.
+// Loading a saved company or browsing locations needs no picker models.
 #[cfg(target_arch = "wasm32")]
 fn request_figures(
     mut art: ResMut<Art>,
@@ -924,13 +954,16 @@ fn request_figures(
     scene: Res<super::Scene>,
     view: Res<Preview>,
 ) {
-    let selected = scene.active.then_some(profile.character).flatten();
-    for kind in CharacterKind::all() {
-        let i = index(kind);
-        if (selected == Some(kind) || view.0.is_some()) && art.files[i].path().is_none() {
-            let name = FIGURES[i];
-            art.files[i] = assets.load(format!("kw://v2/art/operators/{name}.glb"));
-        }
+    let Some(kind) = profile
+        .character
+        .filter(|&kind| scene.active || view.selected == Some(kind))
+    else {
+        return;
+    };
+    let i = index(kind);
+    if art.files[i].path().is_none() {
+        let name = FIGURES[i];
+        art.files[i] = assets.load(format!("kw://v2/art/operators/{name}.glb"));
     }
 }
 
@@ -950,6 +983,9 @@ fn track_portraits(art: Res<Art>, mut loading: ResMut<kilowatt_tycoon::states::L
 
 #[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
 pub(super) struct RestPose;
+
+#[derive(SystemSet, Clone, Debug, PartialEq, Eq, Hash)]
+pub(super) struct Portraits;
 
 pub(super) fn install(app: &mut App) {
     #[cfg(target_arch = "wasm32")]
@@ -976,8 +1012,8 @@ pub(super) fn install(app: &mut App) {
         .add_systems(
             PostUpdate,
             (
-                mount,
                 preview,
+                mount,
                 inspection::inspect,
                 focus,
                 spin,
@@ -985,6 +1021,7 @@ pub(super) fn install(app: &mut App) {
                 blink.in_set(RestPose),
             )
                 .chain()
+                .in_set(Portraits)
                 .before(TransformSystems::Propagate)
                 .before(UiSystems::Prepare),
         );

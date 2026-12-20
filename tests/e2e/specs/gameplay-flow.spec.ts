@@ -821,25 +821,62 @@ test.describe("Full gameplay flow", () => {
     expect(await companyCopies(page)).toEqual(original);
   });
 
-  test("3D operator portraits only fetch the full cast when Rotate models is pressed", async ({ page }, info) => {
+  test("3D picker keeps its cards visible and loads only the chosen operator", async ({ page }, info) => {
     test.skip(info.project.name !== "iphone-14-landscape");
-    const requested = new Set<string>();
-    const loaded = new Set<string>();
+    const requested: string[] = [];
     const figure = /\/operators\/(ant|doc|mallard)\.glb(?:\.gz)?$/;
     page.on("request", request => {
       const name = new URL(request.url()).pathname.match(figure)?.[1];
-      if (name) requested.add(name);
+      if (name) requested.push(name);
     });
-    page.on("requestfinished", request => {
-      const name = new URL(request.url()).pathname.match(figure)?.[1];
-      if (name) loaded.add(name);
+    // The next selection and Continue must work even with a slow model.
+    let resume!: () => void;
+    const waiting = new Promise<void>(resolve => { resume = resolve; });
+    await page.route(/\/operators\/ant\.glb(?:\.gz)?$/, async route => {
+      await waiting;
+      await route.continue();
     });
     await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
-    await waitForElement(page, "Button_Rotate models", 120_000);
-    expect(requested.size).toBe(0);
-    await tapElementUntil(page, "Button_Rotate models", "Rotate operators", () => requested.size > 0);
-    await expect.poll(() => [...loaded].sort(), { timeout: 60_000 }).toEqual(["ant", "doc", "mallard"]);
-    await tapElementUntil(page, "NextButton", "Continue after preview", b => !!b?.elements.StartButton?.width);
+    await waitForElement(page, "NextButton", 120_000);
+    const chosen = (kind: string) => (b: BridgeState) => b.readings["Operator/" + kind] === "Selected";
+    const cards = ["Antonia Watts", "Mallard McCharge", "Doc Volt Raccoon"].map(n => "Button_Choose " + n);
+    const opening = (await bridge(page))!;
+    expect(opening.elements["Button_Rotate models"]).toBeUndefined();
+    expect(chosen("Raccoon")(opening)).toBe(true);
+    await expect.poll(() => [...requested], { timeout: 60_000 }).toEqual(["doc"]);
+    const monitor = await page.evaluateHandle(names => {
+      const tracker = { missing: 0, frames: 0, active: true };
+      function check() {
+        if (!tracker.active) return;
+        const view = (window as any).__kwtycoon_bridge;
+        const badges = Object.keys(view.readings).filter(k => k.startsWith("Operator/"));
+        if (badges.length !== 1 || names.some(n => !view.elements[n]?.width)) tracker.missing++;
+        tracker.frames++;
+        requestAnimationFrame(check);
+      }
+      check();
+      return tracker;
+    }, [...cards, "NextButton"]);
+    try {
+      await tapElementUntil(page, "Button_Next operator", "Step once", chosen("Ant"));
+      await expect.poll(() => [...requested]).toEqual(["doc", "ant"]);
+      await tapElementUntil(page, cards[1]!, "Choose Mallard", chosen("Mallard"));
+      await expect.poll(() => [...requested]).toEqual(["doc", "ant", "mallard"]);
+      await page.keyboard.press("ArrowLeft");
+      await expect.poll(async () => chosen("Ant")((await bridge(page))!)).toBe(true);
+      const current = (await bridge(page))!;
+      for (const key of cards) expect(current.elements[key]).toEqual(opening.elements[key]);
+      const counts = await monitor.evaluate(m => { m.active = false; return m; });
+      expect(counts.frames).toBeGreaterThan(1);
+      expect(counts.missing).toBe(0);
+      expect(requested.filter(n => n === "ant")).toHaveLength(1);
+      await tapElementUntil(page, "NextButton", "Continue during download", b => !!b.elements.StartButton?.width);
+    } finally {
+      resume();
+    }
+    await page.keyboard.press("Escape");
+    await waitForElement(page, "NextButton", 60_000);
+    expect(chosen("Ant")((await bridge(page))!)).toBe(true);
   });
 
   test("3D game builds a station, changes views and opens for charging", async ({ page }, info) => {

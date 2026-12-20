@@ -67,6 +67,7 @@ pub fn spawn_labeled_row<M: Component>(
                 TextColor(colors::TEXT_SECONDARY),
             ));
             row.spawn((
+                Name::new(format!("Reading/{label}")),
                 Text::new(initial_value),
                 TextFont {
                     font_size: FontSize::Px(12.0),
@@ -222,6 +223,7 @@ pub fn spawn_slider_control<M: Component>(
                         }
                     });
                     row.spawn((
+                        Name::new(format!("Reading/Strategy/{control:?}")),
                         Text::new(initial_value),
                         TextFont {
                             font_size: FontSize::Px(12.0),

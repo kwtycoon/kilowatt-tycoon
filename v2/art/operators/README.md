@@ -12,7 +12,7 @@ All three operators use locally generated Blender geometry and materials.
 
 ## Inspect in the game
 
-Start with `cargo v2`. In the picker, use **Rotate models** to see the full figures. Scroll over the area you want to inspect. The model holds its angle until you zoom back out. Drag sideways to turn it or vertically to adjust the framing while zoomed. Right-click over the figure to reset the zoom. **Show portraits** returns all three to their opening views. The pause menu has the same drag and zoom controls on the selected operator.
+Start with `cargo v2`. Choose an operator. The camera pulls back and the selected figure turns automatically. On the web, the portrait stays visible while the model loads. Scroll over the area you want to inspect. The model holds its angle until you zoom back out. Drag sideways to turn it or vertically to adjust the framing while zoomed. Right-click over the figure to reset the zoom. **Show portraits** returns all three to their opening views. The pause menu has the same drag and zoom controls on the selected operator.
 
 During play, select your operator or press **O** with the selection tool active. The camera follows the operator on a walk and frames the cabinet when they start work. Press **F8** for a solo portrait. Use **C** to cycle through the face, hands, equipment, shoes and full figure. The third press frames Ant’s connector face. Scroll to zoom and drag with the middle mouse button to turn around the selected detail. Press **Esc** to leave the photo, then **O** or **Esc** to return to your previous camera.
 

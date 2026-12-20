@@ -55,7 +55,7 @@ pub struct CharacterCard {
     pub kind: CharacterKind,
 }
 
-/// Marker component for the cards container (to enable despawn/respawn on selection change)
+/// Only the classic picker reorders cards around its selected operator.
 #[derive(Component)]
 pub struct CardsContainer;
 
@@ -172,14 +172,13 @@ pub fn setup_character_selection(
         return;
     }
 
-    spawn_character_selection_ui_with_profile(&mut commands, &image_assets, Some(selected));
+    spawn_character_selection_ui(&mut commands, &image_assets, selected);
 }
 
-/// Spawn the character selection UI with an optional selected character
-fn spawn_character_selection_ui_with_profile(
+fn spawn_character_selection_ui(
     commands: &mut Commands,
     image_assets: &ImageAssets,
-    selected: Option<CharacterKind>,
+    selected: CharacterKind,
 ) {
     // Create the root UI container (semi-transparent so the game world is visible behind)
     commands
@@ -223,24 +222,20 @@ fn spawn_character_selection_ui_with_profile(
                             },
                             CardsContainer,
                         ))
-                        .with_children(|cards| {
-                            // Determine card order: selected in center, others on sides
-                            let characters = if let Some(sel) = selected {
-                                // Reorder so selected is in the middle
-                                let mut chars = CharacterKind::all().to_vec();
-                                chars.retain(|&c| c != sel);
-                                vec![chars[0], sel, chars[1]]
-                            } else {
-                                CharacterKind::all().to_vec()
-                            };
-
-                            for character in characters {
-                                let is_selected = Some(character) == selected;
-                                spawn_character_card(cards, image_assets, character, is_selected);
-                            }
-                        });
+                        .with_children(|cards| classic_cards(cards, image_assets, selected));
                 });
         });
+}
+
+fn classic_cards(parent: &mut ChildSpawnerCommands, images: &ImageAssets, selected: CharacterKind) {
+    let mut others = CharacterKind::all()
+        .into_iter()
+        .filter(|&kind| kind != selected);
+    let left = others.next().expect("first alternative");
+    let right = others.next().expect("second alternative");
+    for kind in [left, selected, right] {
+        spawn_character_card(parent, images, kind, kind == selected);
+    }
 }
 
 /// Spawn a character card (selected or unselected style)
@@ -470,34 +465,30 @@ fn spawn_character_card(
     }
 }
 
-/// Handle character card selection - despawn and respawn entire UI atomically
+/// The 3D picker highlights its fixed cards in place. Replacing the whole
+/// overlay here would also tear down its portrait targets during a click.
 pub fn handle_character_selection(
-    mut interaction_query: Query<
-        (&Interaction, &CharacterCard),
-        (Changed<Interaction>, With<Button>),
-    >,
+    cards: Query<(&Interaction, &CharacterCard), (Changed<Interaction>, With<Button>)>,
     mut profile: ResMut<PlayerProfile>,
     mut commands: Commands,
-    setup_ui_query: Query<Entity, With<CharacterSetupUI>>,
+    classic: Query<Entity, With<CardsContainer>>,
     image_assets: Res<ImageAssets>,
 ) {
-    for (interaction, card) in &mut interaction_query {
-        if *interaction == Interaction::Pressed {
-            // Select this character
-            profile.character = Some(card.kind);
-
-            // Despawn the entire UI
-            for entity in &setup_ui_query {
-                commands.entity(entity).try_despawn();
-            }
-
-            // Immediately respawn with new selection
-            spawn_character_selection_ui_with_profile(
-                &mut commands,
-                &image_assets,
-                Some(card.kind),
-            );
-        }
+    let Some(kind) = cards
+        .iter()
+        .find_map(|(press, card)| (*press == Interaction::Pressed).then_some(card.kind))
+    else {
+        return;
+    };
+    if profile.character == Some(kind) {
+        return;
+    }
+    profile.character = Some(kind);
+    for entity in &classic {
+        commands
+            .entity(entity)
+            .despawn_children()
+            .with_children(|cards| classic_cards(cards, &image_assets, kind));
     }
 }
 
@@ -935,6 +926,36 @@ mod tests {
             repeat: false,
             window: Entity::PLACEHOLDER,
         });
+    }
+
+    #[test]
+    fn a_selection_keeps_the_picker_and_its_fixed_cards_alive() {
+        let mut app = App::new();
+        app.init_resource::<ImageAssets>()
+            .insert_resource(PlayerProfile::new())
+            .add_systems(Update, handle_character_selection);
+        let root = app.world_mut().spawn(CharacterSetupUI).id();
+        let cards = CharacterKind::all().map(|kind| {
+            app.world_mut()
+                .spawn((
+                    ChildOf(root),
+                    Button,
+                    CharacterCard { kind },
+                    Interaction::None,
+                ))
+                .id()
+        });
+        for i in [1, 0, 2, 1, 1] {
+            *app.world_mut().get_mut::<Interaction>(cards[i]).unwrap() = Interaction::Pressed;
+            app.update();
+            assert_eq!(
+                app.world().resource::<PlayerProfile>().character,
+                Some(CharacterKind::all()[i])
+            );
+            assert_eq!(app.world().get::<Children>(root).unwrap().as_ref(), &cards);
+            *app.world_mut().get_mut::<Interaction>(cards[i]).unwrap() = Interaction::None;
+            app.update();
+        }
     }
 
     #[test]

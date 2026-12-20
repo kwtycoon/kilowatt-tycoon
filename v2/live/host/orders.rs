@@ -105,13 +105,30 @@ impl RepairQuote {
         id: Entity,
         c: &Charger,
         requests: &RepairRequestRegistry,
+        session: Option<&kilowatt_tycoon::network::Session>,
     ) -> Option<Self> {
         let fault = c.current_fault?;
         let mut price = HeroAssignment::quote(site, c)?;
         // A technician may already have bought this part on a previous attempt.
-        if requests.active_for_charger(id).is_some_and(|r| {
-            r.site_id == site.id && r.fault_type == Some(fault) && r.dispatch_costs_recorded
-        }) {
+        let paid = if let Some(session) = session {
+            let lot = session
+                .displayed_frame()?
+                .sites
+                .iter()
+                .find(|s| s.id == site.id.0)?;
+            let index = lot
+                .outlets
+                .iter()
+                .position(|o| Some(o.pad) == c.grid_position)?;
+            lot.incidents
+                .get(index)?
+                .is_some_and(|incident| lot.property.prepaid_parts.contains(&incident))
+        } else {
+            requests
+                .active_for_charger(id)
+                .is_some_and(|r| r.matches_charger(c, site.id) && r.dispatch_costs_recorded)
+        };
+        if paid {
             price = 0.;
         }
         Some(Self {
@@ -143,7 +160,10 @@ pub(in crate::live) enum UnitOrder {
     BringCart,
     Restock(Spare),
     Repair(RepairQuote),
-    Short { price: f32, missing: f32 },
+    Short {
+        price: f32,
+        missing: rust_decimal::Decimal,
+    },
 }
 
 impl UnitOrder {
@@ -158,7 +178,10 @@ impl UnitOrder {
             Self::BringCart => format!("Bring cart with {name}   [H]"),
             Self::Restock(part) => format!("Restock {}   [H]", part.name().to_lowercase()),
             Self::Repair(quote) => format!("Repair with {name}   ·   ${:.0}   [H]", quote.price),
-            Self::Short { missing, .. } => format!("{name}   ·   ${missing:.0} short for parts"),
+            Self::Short { missing, .. } => format!(
+                "{name}   ·   {} short for parts",
+                kilowatt_tycoon::ui::statement_dollars(missing)
+            ),
         }
     }
 }
@@ -381,11 +404,13 @@ impl Patrol {
         {
             return UnitOrder::Garage;
         }
-        if let Some(quote) = RepairQuote::current(site, entity, c, &orders.requests) {
-            if quote.price > 0. && orders.game.cash < quote.price {
+        if let Some(quote) =
+            RepairQuote::current(site, entity, c, &orders.requests, orders.session.as_deref())
+        {
+            if let Some(missing) = orders.game.ledger.shortfall(quote.price) {
                 return UnitOrder::Short {
                     price: quote.price,
-                    missing: (quote.price - orders.game.cash).ceil(),
+                    missing,
                 };
             }
             if let Some(part) = Spare::for_fault(quote.fault) {
@@ -1475,7 +1500,7 @@ pub(in crate::live) fn advance(
                 && site.parts_cart.at(c.grid_position)
                 && Spare::for_fault(quote.fault).is_none_or(|p| site.parts_cart.has(p))
                 && c.fault_occurred_at == quote.occurred_at
-                && RepairQuote::current(site, id, c, &requests)
+                && RepairQuote::current(site, id, c, &requests, None)
                     .is_some_and(|q| q.price <= quote.price)
             {
                 hero.assign_repair(site.id, id);
@@ -1513,6 +1538,26 @@ mod tests {
             ray: Ray3d::new(view.eye(), Dir3::new(target - view.eye()).unwrap()),
             following,
         }
+    }
+
+    #[test]
+    fn a_hero_quote_preserves_the_last_cent_and_allows_free_work_in_debt() {
+        let mut game = GameState::default();
+        game.ledger.reset(199.99);
+        let missing = game.ledger.shortfall(200.).unwrap();
+        let offer = UnitOrder::Short {
+            price: 200.,
+            missing,
+        };
+        assert!(
+            offer
+                .title(CharacterKind::Raccoon)
+                .contains("$0.01 short for parts")
+        );
+        game.ledger.reset(200.);
+        assert!(game.ledger.shortfall(200.).is_none());
+        game.ledger.reset(-1.);
+        assert!(game.ledger.shortfall(0.).is_none());
     }
 
     #[test]

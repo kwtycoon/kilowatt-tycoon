@@ -889,6 +889,44 @@ fn heroes_travel_and_complete_an_authorized_repair_across_restore() {
         CartStop::Bay((2, 1))
     );
     let incident = host.network.sites[&1].incident(0).unwrap();
+    let station = &twin.network.sites[&1];
+    let mut repair = GameCommand::bind(
+        twin.network.id().clone(),
+        1,
+        station.site().installation,
+        &station.observations().outlets,
+        Action::Hero {
+            order: Order::Repair {
+                outlet: 0,
+                incident,
+                price: 200.,
+            },
+        },
+    )
+    .unwrap();
+    twin.campaign.game.ledger.reset(199.99);
+    twin.campaign.game.cash = 199.99;
+    let before_order = twin.campaign.heroes[&1].position;
+    assert_eq!(twin.play(&repair), Err("not enough cash for parts"));
+    assert_eq!(twin.campaign.heroes[&1].position, before_order);
+    assert!(!twin.campaign.heroes[&1].moving());
+    assert_eq!(accounts::balance(&twin.campaign.game), 19999);
+    play(
+        &mut twin,
+        1,
+        Action::Strategy {
+            control: StrategyControl::WarrantyTier,
+            decrease: false,
+        },
+    );
+    repair.action = Action::Hero {
+        order: Order::Repair {
+            outlet: 0,
+            incident,
+            price: 0.,
+        },
+    };
+    twin.play(&repair).unwrap();
     let before = host.campaign.game.cash;
     play(
         &mut host,
@@ -946,6 +984,51 @@ fn heroes_travel_and_complete_an_authorized_repair_across_restore() {
         host.campaign.heroes[&2].assignment.activity,
         HeroActivity::Guarding
     );
+}
+
+#[test]
+fn unserved_exits_count_once_across_sites_midnight_and_restore() {
+    use kwt_server::Layout;
+    let mut host = Company::with_epoch(
+        NetworkId::default(),
+        "2027-05-02T23:58:00Z".parse().unwrap(),
+        vec![
+            station(1, Layout::FirstStreet),
+            Config {
+                arrivals_until: 1,
+                supervised: true,
+                admission_timeout_ticks: Some(1),
+                ..Config::accelerated(2, Layout::Express)
+            },
+        ],
+    )
+    .unwrap();
+    for _ in 0..100 * HZ {
+        host.step();
+        if host.network.abandoned_visits() > 0 {
+            break;
+        }
+    }
+    let report = host.business_report();
+    assert_eq!(report.locations[0].abandoned, 0);
+    assert_eq!(report.locations[1].abandoned, 1);
+    let viewed = host.snapshot_for(|id| id == 1);
+    assert_eq!(viewed["sites"].as_array().unwrap().len(), 1);
+    let game = &viewed["company"]["game"];
+    assert_eq!(game["sessions_failed"], 1);
+    assert_eq!(
+        game["daily_history"]["current_day"]["sessions_failed_today"],
+        1
+    );
+    let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    while host.tick() < 121 * HZ {
+        host.step();
+    }
+    let game = host.game();
+    assert_eq!(game.sessions_failed, 1);
+    assert_eq!(game.sessions_completed, 0);
+    assert_eq!(game.daily_history.current_day.sessions_failed_today, 0);
+    assert_eq!(game.daily_history.records[0].sessions_failed_today, 1);
 }
 
 #[test]
@@ -1719,7 +1802,24 @@ fn an_hour_of_ac_delivery_agrees_with_the_company_meter_through_restore() {
 }
 
 #[test]
-fn a_covered_repair_keeps_its_parts_credit_when_restored_during_service() {
+fn repair_coverage_is_quoted_at_booking_and_survives_travel_and_restore() {
+    // Book Standard and upgrade after parts, add Premium after booking,
+    // or cancel Premium before the technician even leaves the shop.
+    for (book, change, parts_credit, net_cents) in [
+        (Some(false), None, 200., 25),
+        (None, Some(true), 0., 20025),
+        (Some(true), Some(false), 200., 5),
+    ] {
+        check_repair_coverage(book, change, parts_credit, net_cents);
+    }
+}
+
+fn check_repair_coverage(
+    book: Option<bool>,
+    change: Option<bool>,
+    parts_credit: f32,
+    net_cents: i64,
+) {
     use kwt_server::{FaultType, Scenario, ScheduledFault, TechnicianPlan, operations::Status};
     let mut host = Company::new(vec![station(1, kwt_server::Layout::Express)]).unwrap();
     let charger = host.network.equipment().next().unwrap().id;
@@ -1741,14 +1841,19 @@ fn a_covered_repair_keeps_its_parts_credit_when_restored_during_service() {
     .unwrap();
     host.step();
     let incident = host.network.sites[&1].incident(0).unwrap();
-    play(
-        &mut host,
-        1,
-        Action::Strategy {
-            control: StrategyControl::WarrantyTier,
-            decrease: false,
-        },
-    );
+    let adjust = |host: &mut Company, decrease| {
+        play(
+            host,
+            1,
+            Action::Strategy {
+                control: StrategyControl::WarrantyTier,
+                decrease,
+            },
+        );
+    };
+    if let Some(decrease) = book {
+        adjust(&mut host, decrease);
+    }
     let opening = accounts::balance(&host.campaign.game);
     play(
         &mut host,
@@ -1758,6 +1863,10 @@ fn a_covered_repair_keeps_its_parts_credit_when_restored_during_service() {
             incident,
         },
     );
+    if let Some(decrease) = change {
+        adjust(&mut host, decrease);
+        host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    }
     for _ in 0..60 * HZ {
         host.step();
         if !host.network.sites[&1]
@@ -1772,12 +1881,20 @@ fn a_covered_repair_keeps_its_parts_credit_when_restored_during_service() {
     let bill = &host.network.sites[&1].site().repair_bill;
     assert_eq!(
         bill.expenses(),
-        &[(kwt_engine::technician::Expense::Parts, 200., 200.)]
+        &[(kwt_engine::technician::Expense::Parts, 200., parts_credit)]
     );
+    assert_eq!(frame(&mut host).sites[0].property.prepaid_parts, [incident]);
     let mut twin = Company::restore(&host.checkpoint().unwrap()).unwrap();
     for game in [&mut host, &mut twin] {
+        if change.is_none() {
+            adjust(game, false);
+            adjust(game, false);
+        }
         for _ in 0..120 * HZ {
-            game.step()
+            game.step();
+            if game.network.calendar.orders.values().next().unwrap().status == Status::Resolved {
+                break;
+            }
         }
         let ledger = &game.campaign.game.ledger;
         let totals = ledger.daily_totals(ledger.current_date);
@@ -1791,17 +1908,18 @@ fn a_covered_repair_keeps_its_parts_credit_when_restored_during_service() {
                 totals.repair_labor,
                 totals.warranty_recovery
             ),
-            (200., 0.25, 200.)
+            (200., 0.25, (20025 - net_cents) as f32 / 100.)
         );
-        assert_eq!(accounts::balance(&game.campaign.game), opening - 25);
-        assert_eq!(game.business_report().repair_cost_cents, 25);
-        assert!(
+        assert_eq!(accounts::balance(&game.campaign.game), opening - net_cents);
+        assert_eq!(game.business_report().repair_cost_cents, net_cents);
+        assert_eq!(
             game.campaign
                 .sites
                 .get_site(SiteId(1))
                 .unwrap()
                 .pending_warranty
-                > 0.
+                > 0.,
+            change != Some(false)
         );
         assert!(ledger.is_balanced());
     }

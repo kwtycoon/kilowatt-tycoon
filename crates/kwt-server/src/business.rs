@@ -249,6 +249,17 @@ impl Totals {
 }
 
 impl Network {
+    /// Count a departure only after the driver's last opportunity to retry.
+    /// This spans all locations and is independent of observer subscriptions.
+    pub fn abandoned_visits(&self) -> u64 {
+        self.journal
+            .totals
+            .locations
+            .values()
+            .map(|site| site.abandoned)
+            .sum()
+    }
+
     /// Lifetime readings of all physical installations, including retired
     /// cabinets. Local day rollovers and viewer subscriptions do not reset it.
     pub fn delivered_wh(&self) -> f64 {

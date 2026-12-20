@@ -48,7 +48,7 @@ flowchart TB
     end
 
     Source["Your site data<br/>CSMS, API or extension"] -->|"snapshot v1, once"| Import
-    Connected <-->|"interface 7"| Sessions
+    Connected <-->|"interface 8"| Sessions
     Sessions --> Company
     Company -->|events| OCPP
     Company -->|events| OCPI
@@ -142,7 +142,7 @@ A CSMS therefore cannot control a solo game. Use a [Company](#run-a-living-simul
 
 With `?network`, the browser game becomes a display and controller for a Company running in your host. It runs no simulation, saves or solo protocol feeds of its own.
 
-The game itself never opens a connection. A script on the page passes data between the game and your host using [seven functions](CONNECTED_PLAY.md#page-integration). The repository's [example script](../examples/connected/connect.js) polls over HTTP about ten times a second. You can replace it with your own transport.
+The game itself never opens a connection. A script on the page passes data between the game and your host using [eight functions](CONNECTED_PLAY.md#page-integration). The repository's [example script](../examples/connected/connect.js) polls over HTTP about ten times a second. You can replace it with your own transport.
 
 What to expect:
 
@@ -462,10 +462,10 @@ A contract here is any format that two separately built pieces must agree on. No
 | Contract | Connects | Version | Defined in | If it doesn't match |
 | --- | --- | --- | --- | --- |
 | Site snapshot and messages | Your page and the game iframe | `contract_version` **1** | [`v2/site-import/contract/v1`](../v2/site-import/contract/v1/) | `kwt:error` with `UNSUPPORTED_VERSION` |
-| Company interface: commands, results and snapshots | Host and connected game | **7** | [`company.rs`](../crates/kwt-company/src/company.rs), [`embedding.schema.json`](embedding.schema.json) | The example host answers HTTP 409, and the game refuses the snapshot |
+| Company interface: commands, results and snapshots | Host and connected game | **8** | [`company.rs`](../crates/kwt-company/src/company.rs), [`embedding.schema.json`](embedding.schema.json) | The example host answers HTTP 409, and the game refuses the snapshot |
 | Map check | Host and connected game | A hash of each layout | [`layout.rs`](../crates/kwt-engine/src/headless/layout.rs) | Same as above |
-| Page functions (`networkSnapshot` and six others) | Page script and connected game | Covered by interface 7 | [`web.rs`](../v2/live/network/web.rs) | The function throws an error |
-| `PlayerHost`: `compatibility`, `join`, `poll`, `leave` | The example web server and any backend | Covered by interface 7 | [`serve.d.mts`](../examples/connected/serve.d.mts) | `serve` refuses to start |
+| Page functions (`networkSnapshot` and seven others) | Page script and connected game | Covered by interface 8 | [`web.rs`](../v2/live/network/web.rs) | The function throws an error |
+| `PlayerHost`: `compatibility`, `join`, `poll`, `leave` | The example web server and any backend | Covered by interface 8 | [`serve.d.mts`](../examples/connected/serve.d.mts) | `serve` refuses to start |
 | Release pair | Game archive and host archive | `format` **1** | [`release.mjs`](../tools/network/release.mjs) | `make verify-release` fails |
 
 The connected game's snapshot isn't described in the published JSON Schema. Pass it through unchanged rather than building your own.
@@ -476,7 +476,7 @@ The connected game's snapshot isn't described in the published JSON Schema. Pass
 | --- | --- | --- | --- |
 | OCPP-J messages | Station adapter and CSMS | **1.6J** or **2.0.1**, chosen per station | [`kwt-ocpp`](../crates/kwt-ocpp/src/wire.rs), [support table](PROTOCOL_SUPPORT.md) |
 | OCPI requests | CPO adapter and eMSP | **2.3.0** | [`kwt-ocpi`](../crates/kwt-ocpi/src/wire.rs), [support table](PROTOCOL_SUPPORT.md) |
-| Requested operations and results | Adapters and your host | Covered by interface 7 | [`adapter.rs`](../crates/kwt-server/src/adapter.rs), [`command.rs`](../crates/kwt-server/src/command.rs) |
+| Requested operations and results | Adapters and your host | Covered by interface 8 | [`adapter.rs`](../crates/kwt-server/src/adapter.rs), [`command.rs`](../crates/kwt-server/src/command.rs) |
 | Event journal | Network and anything following it | Latest 4,096 events, by cursor | [`events.rs`](../crates/kwt-server/src/events.rs) |
 | Pump | `kwt-server pump` and the Python pilot | **4** | [`pump.rs`](../crates/kwt-server/src/pump.rs) |
 

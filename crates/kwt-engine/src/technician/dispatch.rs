@@ -181,7 +181,7 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
         c: &Charger<O>,
         site: SiteId,
         now: f32,
-        quote: impl FnOnce() -> R,
+        quote: impl FnOnce() -> FieldQuote<R>,
     ) -> bool {
         if c.connectors.service
             || c.connectors.callout.is_some()
@@ -205,7 +205,7 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
         }
         self.get_mut(event.request_id)
             .unwrap()
-            .field_rate
+            .field_quote
             .get_or_insert_with(quote);
         tech.queue_dispatch(
             event.request_id,
@@ -296,7 +296,11 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
             Job::Service(seconds) => seconds,
             Job::Fault(fault) => {
                 if self.mark_dispatch_costs_recorded(id) {
-                    field_parts(ledger, unit, fault, policy.warranty);
+                    let coverage = self
+                        .get(id)
+                        .and_then(|r| r.field_quote)
+                        .map_or(policy.warranty, |q| q.warranty);
+                    field_parts(ledger, unit, fault, coverage);
                     ledger.dispatched();
                 }
                 policy.duration(fault.repair_duration_secs())
@@ -317,7 +321,7 @@ impl<O: Send + Sync + 'static, R: LabourRate> FieldService<'_, '_, O, R> {
         &mut self,
         event: &TechnicianDispatchEvent,
         now: f32,
-        quote: impl FnOnce(&Charger<O>, SiteId) -> R,
+        quote: impl FnOnce(&Charger<O>, SiteId) -> FieldQuote<R>,
     ) {
         if let Ok((c, owner)) = self.units.get(event.charger_entity) {
             self.registry

@@ -693,6 +693,25 @@ pub fn handle_speed_buttons(
     }
 }
 
+/// Keep cents on statements, including balances too large to pass through f32.
+pub fn statement_dollars(n: rust_decimal::Decimal) -> String {
+    let sign = if n.is_sign_negative() && !n.is_zero() {
+        "-"
+    } else {
+        ""
+    };
+    let raw = format!("{:.2}", n.abs());
+    let mut out = format!("{sign}$");
+    let stop = raw.find('.').unwrap_or(raw.len());
+    for (i, ch) in raw.chars().enumerate() {
+        if i > 0 && i < stop && (stop - i).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
 /// The cash bar and equipment offers show whole dollars in both views.
 pub fn whole_dollars(value: f32) -> String {
     grouped_integer(value as i64, "$")

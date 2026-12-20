@@ -4,7 +4,7 @@ use super::*;
 use kwt_engine::{
     faults::Inspection,
     headless::{LabourPercent, StationRepairs},
-    technician::RepairRequestId,
+    technician::{FieldQuote, RepairRequestId},
 };
 use kwt_server::operations::Status;
 
@@ -31,11 +31,13 @@ impl Company {
             .entity(outlet)
             .is_ok_and(|entity| hero.assignment.guards(SiteId(site), entity));
         let quote = TechnicianRate::for_service(previous, Some(hero.kind), watching);
+        let warranty = station.site().policy.repair.warranty;
         let mut registry = station.world_mut().resource_mut::<StationRepairs>();
         if let Some(request) = registry.get_mut(RepairRequestId(incident)) {
-            request
-                .field_rate
-                .get_or_insert(LabourPercent((quote.multiplier() * 100.).round() as u16));
+            request.field_quote.get_or_insert(FieldQuote {
+                rate: LabourPercent((quote.multiplier() * 100.).round() as u16),
+                warranty,
+            });
         }
     }
 

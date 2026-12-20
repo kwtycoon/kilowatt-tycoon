@@ -24,6 +24,8 @@ pub struct NoticeRecord {
     pub unread: bool,
     #[cfg(feature = "v2")]
     pub(crate) sequence: Option<u64>,
+    #[cfg(feature = "v2")]
+    site: Option<SiteId>,
 }
 
 /// Attached to the company HUD. Company changes tear it down, but switching
@@ -62,9 +64,35 @@ impl NoticeHistory {
     }
 
     #[cfg(feature = "v2")]
-    pub(crate) fn reset_shared(&mut self) {
-        self.entries.clear();
+    pub(crate) fn reset_shared(
+        &mut self,
+        same_network: bool,
+        visible: impl Fn(SiteId) -> bool,
+    ) -> Vec<(u64, NoticeRecord)> {
+        // A host resync replaces shared history. Anchor each private message
+        // to the last activity it followed, including several at one tick.
+        let mut local = Vec::new();
+        let mut through = 0;
+        for entry in self.entries.drain(..).rev() {
+            if let Some(sequence) = entry.sequence {
+                through = sequence;
+            } else if same_network && entry.site.is_none_or(&visible) {
+                local.push((through, entry));
+            }
+        }
         self.revision += 1;
+        local
+    }
+
+    #[cfg(feature = "v2")]
+    pub(crate) fn restore_local(&mut self, local: Vec<(u64, NoticeRecord)>) {
+        for (through, entry) in local {
+            let at = self
+                .entries
+                .partition_point(|r| r.sequence.is_some_and(|s| s > through));
+            self.entries.insert(at, entry);
+        }
+        self.entries.truncate(HISTORY_LIMIT);
     }
 
     pub fn read_all(&mut self) {
@@ -98,6 +126,8 @@ impl NoticeHistory {
             unread: !reading,
             #[cfg(feature = "v2")]
             sequence: None,
+            #[cfg(feature = "v2")]
+            site: msg.site,
         });
         self.entries.truncate(HISTORY_LIMIT);
         self.revision
@@ -417,6 +447,36 @@ mod tests {
         assert!(slots.visible(4, false) && slots.visible(1, false));
         assert!(!slots.visible(0, false) && !slots.visible(3, false) && !slots.visible(2, false));
         assert!(slots.visible(4, true) && !slots.visible(1, true));
+    }
+
+    #[cfg(feature = "v2")]
+    #[test]
+    fn replay_keeps_local_diagnostics_between_the_same_observations() {
+        let mut log = NoticeHistory::default();
+        let clock = GameClock::default();
+        let shared = ToastNotification::new(NoticeKind::Activity, "Shared", "");
+        let note = |name: &'static str| ToastNotification::new(NoticeKind::Command, name, "");
+        log.record_shared(1, &shared, &clock, None, true);
+        log.record(&note("Private").at(SiteId(2)), &clock, None, true);
+        log.record(&note("One").at(SiteId(1)), &clock, None, false);
+        log.record(&note("Two"), &clock, None, true);
+        log.record_shared(2, &shared, &clock, None, true);
+        log.record(&note("Three"), &clock, None, true);
+        let local = log.reset_shared(true, |id| id == SiteId(1));
+        for i in 1..=3 {
+            log.record_shared(i, &shared, &clock, None, true);
+        }
+        log.restore_local(local);
+        assert_eq!(log.unread(), 1);
+        assert_eq!(
+            log.recent()
+                .iter()
+                .map(|r| r.title.as_str())
+                .collect::<Vec<_>>(),
+            ["Shared", "Three", "Shared", "Two", "One", "Shared"]
+        );
+        assert!(log.reset_shared(false, |_| true).is_empty());
+        assert!(log.recent().is_empty());
     }
 
     #[test]

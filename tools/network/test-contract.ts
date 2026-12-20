@@ -4,7 +4,7 @@ import {
   executeGame, handleOcpi, Layout, OcpiMethod, OcpiModule, OcppVersion, operate, OperationKind,
   OcpiCommand, ocpiCommand, OcppAction, OcppMessageType, receiveOcpp, sendOcpp, takeOcpp,
   OCPP_MAX_STACK_LEVEL, PlayerInputKind, RESTART_TICKS, ResetMode, readClock, readEquipment, readReport, StrategyControl, TrafficProfile,
-  type CommandOutcome, type GameCommand, type Intent, type SiteConfig,
+  HostSaveState, type HostSaveReport, type CommandOutcome, type GameCommand, type Intent, type SiteConfig,
 } from '@kwt/host'
 import { CampaignLocation, ControlRequest, LOCATION_INFO, type PollRequest } from '@kwt/host/contract'
 
@@ -14,6 +14,9 @@ const label: string = LOCATION_INFO[CampaignLocation.CanalStreet].name
 const site: SiteConfig = { site: 1, layout: Layout.Express, traffic_profile: TrafficProfile.Accelerated }
 const custom: TrafficProfile = { custom: { arrivals_per_day: 325, dc_kwh: [5, 50] } }
 const company = createCompany({ networkId: 'west', sites: [site, { ...site, site: 2, traffic_profile: custom }] })
+const storage: HostSaveReport = { network_id: 'west', revision: 4, state: HostSaveState.Retrying }
+// @ts-expect-error raw storage errors do not belong in the game
+const unsafeReport: HostSaveReport = { ...storage, error: 'backend detail' }
 configureScenario(company, { arrivals: [], faults: [] })
 const charger = readEquipment(company)[0].id
 const station = createStation(company, charger, OcppVersion.V201)

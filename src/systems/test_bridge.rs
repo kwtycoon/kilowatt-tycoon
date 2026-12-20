@@ -61,8 +61,14 @@ struct BridgeSnapshot {
     ledger: BTreeMap<String, String>,
     #[cfg(feature = "v2")]
     grid_limits: Option<String>,
+    #[cfg(feature = "v2")]
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    readings: BTreeMap<String, String>,
     unread: usize,
     notices: Vec<String>,
+    #[cfg(feature = "v2")]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    activity: Vec<NoticeSnapshot>,
     drive_bys: usize,
     drivers: usize,
     active_sessions: usize,
@@ -83,6 +89,16 @@ struct BridgeSnapshot {
     // Stable key order keeps identical frames byte-for-byte equal so we
     // can skip rebuilding the JS object when the game is idle.
     elements: BTreeMap<String, ElementRect>,
+}
+
+#[cfg(feature = "v2")]
+#[derive(Serialize, Clone, Debug)]
+struct NoticeSnapshot {
+    sequence: u64,
+    station: Option<String>,
+    title: String,
+    detail: String,
+    unread: bool,
 }
 
 #[derive(Resource, Default)]
@@ -333,7 +349,8 @@ pub fn update_test_bridge(
     // Inspect the text in the rendered panels. A host snapshot can be newer
     // than the visit, balance or grid limit currently painted for the player.
     #[cfg(feature = "v2")]
-    let (inspector, ledger, grid_limits) = {
+    let (inspector, ledger, grid_limits, readings) = {
+        let mut readings = BTreeMap::new();
         let mut inspector = BTreeMap::new();
         let mut ledger = BTreeMap::new();
         let mut grid_limits = None;
@@ -345,11 +362,13 @@ pub fn update_test_bridge(
                 inspector.insert(key.to_owned(), text.0.clone());
             } else if let Some(key) = name.strip_prefix("Ledger/") {
                 ledger.insert(key.to_owned(), text.0.clone());
+            } else if let Some(key) = name.strip_prefix("Reading/") {
+                readings.insert(key.to_owned(), text.0.clone());
             } else if name.as_str() == "Grid import limits" {
                 grid_limits = Some(text.0.clone());
             }
         }
-        (inspector, ledger, grid_limits)
+        (inspector, ledger, grid_limits, readings)
     };
     let mut snapshot = BridgeSnapshot {
         feedback: feedback.and_then(|f| f.text()),
@@ -359,7 +378,26 @@ pub fn update_test_bridge(
         ledger,
         #[cfg(feature = "v2")]
         grid_limits,
+        #[cfg(feature = "v2")]
+        readings,
         unread: history.map_or(0, |h| h.unread()),
+        #[cfg(feature = "v2")]
+        activity: history.map_or_else(Vec::new, |history| {
+            history
+                .recent()
+                .iter()
+                .filter_map(|notice| {
+                    Some(NoticeSnapshot {
+                        sequence: notice.sequence?,
+                        station: notice.station.clone(),
+                        title: notice.title.clone(),
+                        detail: notice.detail.clone(),
+                        unread: notice.unread,
+                    })
+                })
+                .take(12)
+                .collect()
+        }),
         notices: history.map_or_else(Vec::new, |h| {
             h.recent().iter().take(8).map(|n| n.title.clone()).collect()
         }),
@@ -626,11 +664,15 @@ fn add_placement_hints(
             i += 1;
         }
     }
-    if tool.is_transformer() {
-        for (i, &(x, y)) in guide.anchors(site, tool).iter().enumerate() {
+    // Target legal cells by coordinate so the same lot can be built using
+    // mouse and touch independently of iteration order and camera position.
+    for (i, &(x, y)) in guide.anchors(site, tool).iter().enumerate() {
+        project(format!("BuildTarget_{x}_{y}"), x, y, 0.);
+        if tool.is_transformer() {
             project(format!("PlacementHint_Transformer_{i}"), x, y, 0.);
         }
-    } else if tool == BuildTool::Sell {
+    }
+    if tool == BuildTool::Sell {
         for (i, unit) in grid.transformers.iter().enumerate() {
             let (x, y) = unit.pos;
             if grid.sale_target(x, y).is_some() {

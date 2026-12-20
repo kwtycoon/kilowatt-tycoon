@@ -42,6 +42,7 @@ export interface BridgeState {
   num_owned_sites: number;
   viewed_site_id: number | null;
   carousel_index: number;
+  readings: Record<string, string>;
   elements: Record<string, ElementRect>;
 }
 

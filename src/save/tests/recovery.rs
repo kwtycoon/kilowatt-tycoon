@@ -304,7 +304,7 @@ fn technician_booked_before_opening_keeps_the_rate_and_bills_parts_once() {
         .unwrap();
     assert_eq!(req.id, request_id);
     assert_eq!(
-        req.field_rate,
+        req.field_quote.map(|quote| quote.rate),
         Some(TechnicianRate::Watching(CharacterKind::Ant))
     );
     w.resource_mut::<BuildState>().is_open = true;

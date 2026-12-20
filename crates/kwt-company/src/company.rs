@@ -139,6 +139,8 @@ impl Action {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct CompanyFrame {
+    /// Company total, independent of the viewer's site subscription.
+    pub station_count: usize,
     pub activity: Vec<Activity>,
     pub game: GameState,
     pub achievements: AchievementState,
@@ -148,6 +150,8 @@ pub struct CompanyFrame {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Property<O = CharacterKind> {
     pub cabinets: Vec<Charger<O>>,
+    /// Active incidents whose parts have already been paid for.
+    pub prepaid_parts: Vec<u64>,
     pub upgrades: SiteUpgrades,
     pub strategy: ServiceStrategy,
     pub traffic: TrafficLevel,
@@ -190,7 +194,7 @@ pub struct Company {
 impl Company {
     pub const CHECKPOINT_VERSION: u32 = 3;
     /// The browser and host must use compatible snapshots and game commands.
-    pub const INTERFACE_VERSION: u32 = 7;
+    pub const INTERFACE_VERSION: u32 = 8;
 
     /// The shared command and snapshot contract. Layout revisions identify the
     /// bundled plans, independently of the campaign and protocol save formats.
@@ -485,7 +489,7 @@ impl Company {
                         return Err("operator already helping");
                     }
                 }
-                hero.order(station, site, order)?;
+                hero.order(station, site, &state.game, order)?;
             }
             Action::Operate { input } => {
                 let operation =
@@ -647,6 +651,7 @@ impl Company {
             snapshot["calendar"] = json!(calendar);
         }
         snapshot["company"] = json!({
+            "station_count": self.network.sites.len(),
             "game": state.game,
             "achievements": state.achievements,
             "activity": state.activity.visible(snapshot["sites"].as_array().unwrap()).collect::<Vec<_>>(),
@@ -673,6 +678,10 @@ impl Company {
                 .collect();
             entry["property"] = json!(Property::<()> {
                 cabinets,
+                prepaid_parts: (0..physical.pads.len())
+                    .filter_map(|i| station.incident(i))
+                    .filter(|&incident| hero::parts_paid(station, incident))
+                    .collect(),
                 upgrades: site.site_upgrades.clone(),
                 strategy: site.service_strategy.clone(),
                 traffic: station.config.traffic_level,

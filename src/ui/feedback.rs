@@ -181,7 +181,10 @@ fn display(
                 .site
                 .and_then(|id| sites.get_site(id))
                 .map(|s| s.name.clone());
-            let msg = ToastNotification::new(NoticeKind::Command, item.title, item.detail);
+            let mut msg = ToastNotification::new(NoticeKind::Command, item.title, item.detail);
+            if let Some(id) = item.site {
+                msg = msg.at(id);
+            }
             log.record(&msg, &clock, name, true);
         }
     }

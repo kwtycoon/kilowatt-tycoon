@@ -14,7 +14,7 @@ use kilowatt_tycoon::{
     ui::{self, LedgerTab},
 };
 use rust_decimal::Decimal;
-use ui::{NoticeHistory, RecordsPage};
+use ui::{NoticeHistory, RecordsPage, statement_dollars as usd};
 
 mod awards;
 mod ledger;
@@ -427,24 +427,6 @@ fn render(
             ranking(p, ui, &data, score, retry, service.is_some())
         });
     }
-}
-
-fn usd(n: Decimal) -> String {
-    let sign = if n.is_sign_negative() && !n.is_zero() {
-        "-"
-    } else {
-        ""
-    };
-    let raw = format!("{:.2}", n.abs());
-    let mut out = format!("{sign}$");
-    let stop = raw.find('.').unwrap_or(raw.len());
-    for (i, ch) in raw.chars().enumerate() {
-        if i > 0 && i < stop && (stop - i).is_multiple_of(3) {
-            out.push(',');
-        }
-        out.push(ch);
-    }
-    out
 }
 
 fn ranking(

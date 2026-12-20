@@ -2838,7 +2838,7 @@
         "name": "Canal Street"
       }
     ],
-    "interface": 7,
+    "interface": 8,
     "max_requests": 32,
     "ocpi": {
       "commands": [

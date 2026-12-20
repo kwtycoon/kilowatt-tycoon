@@ -10,7 +10,7 @@ Run `cargo v2 --mute` for a silent session or open [the local game without sound
 
 ## Your first station
 
-1. Pick Antonia Watts, Mallard McCharge or Doc Volt Raccoon. **Rotate models** pulls back to show the three full figures. Scroll over a detail to zoom in, drag to turn or reframe the model and right-click to reset. Use the arrow keys or click a card, then press Enter. Keep the suggested name or type a new one. Esc returns to the operator picker.
+1. Pick Antonia Watts, Mallard McCharge or Doc Volt Raccoon. The selected operator turns automatically once the model is ready. You can continue while it loads. Scroll over a detail to zoom in, drag to turn or reframe the model and right-click to reset. Use the arrow keys or click a card, then press Enter. Keep the suggested name or type a new one. Esc returns to the operator picker.
 2. Choose **Service shift** to buy an equipped lot and start with a repair, or start the tutorial or skip it to build from scratch. First Street Station has a $1,000,000 starting budget. Choose **Build → Chargers → Level 2** and click a marked pad. Level 2 can run without a transformer here. For a DC charger, follow the in-game power requirements and place a transformer under **Build → Power**.
 3. Press Esc to put down the tool. **Start day** lets drivers in. If the station is missing something, the prompt opens the relevant build tools. You can keep building during service.
 4. Click a customer, charger or person to inspect them. Choose **Hero** to send your operator to a spot or charger. Click the operator or press **O** to meet them. Press **F8** to hide the interface for a portrait.
