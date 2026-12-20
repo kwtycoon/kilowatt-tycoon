@@ -369,7 +369,7 @@ fn reserve_panel(
     } else if energy.open {
         398.
     } else if selected.0.is_some() && !mode.manage && !mode.view_controls {
-        384.
+        inspect::DOCK_WIDTH * inspect::inspection_scale(scale.0) + 32.
     } else {
         0.
     };

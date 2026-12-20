@@ -1,7 +1,9 @@
 use super::{Action, Family, Service, View, Workshop, connector_quote, studio};
 use crate::live::connector_status::{Condition, Severity};
 use crate::live::control::ButtonFace;
-use crate::live::inspect::{DIM, GOLD, INK, LINE, MINT, MUTED, PANEL, PAPER, TILE, WARNING};
+use crate::live::inspect::{
+    DIM, GOLD, INK, LINE, MINT, MUTED, PANEL, PAPER, TILE, WARNING, inspection_scale,
+};
 use bevy::{
     prelude::*,
     ui::{FocusPolicy, RelativeCursorPosition},
@@ -606,7 +608,7 @@ pub(super) fn refresh(
     }
     let scale = (window.size() / ui_scale.0 / (DIALOG + Vec2::splat(24.)))
         .min_element()
-        .min(1.);
+        .min(inspection_scale(ui_scale.0));
     if let Ok(mut t) = frame.single_mut() {
         t.set_if_neq(UiTransform::from_scale(Vec2::splat(scale)));
     }

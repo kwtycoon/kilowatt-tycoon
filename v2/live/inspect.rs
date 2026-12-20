@@ -2,7 +2,7 @@
 //! selection, transactions, dispatch queue or action observers.
 use bevy::{
     prelude::*,
-    ui::{FocusPolicy, UiSystems},
+    ui::{FocusPolicy, UiSystems, Val2},
 };
 use kilowatt_tycoon::ui::input::{Button, Interaction};
 use kilowatt_tycoon::{
@@ -37,6 +37,14 @@ pub(super) const GOLD: Color = Color::srgb_u8(255, 196, 66);
 pub(super) const MINT: Color = Color::srgb_u8(108, 227, 178);
 pub(super) const WARNING: Color = Color::srgb_u8(255, 131, 115);
 
+pub(super) const DOCK_WIDTH: f32 = 352.;
+
+// The HUD shrinks to fit a 1600×900 desktop. Let the inspector and
+// connector dialog use more of a short landscape screen for touch.
+pub(super) fn inspection_scale(ui_scale: f32) -> f32 {
+    (0.58 / ui_scale).clamp(1., 1.4)
+}
+
 #[derive(Component, Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Command {
     Close,
@@ -45,6 +53,20 @@ pub(super) enum Command {
     Cable,
     Previous,
     Next,
+}
+
+impl Command {
+    fn view_label(self, active: bool, compact: bool) -> Option<&'static str> {
+        let (short, full) = match self {
+            Self::Focus => ("Focus", "Focus [Z]"),
+            Self::Meter if active => ("Back", "Back [M]"),
+            Self::Meter => ("Meter", "Meter [M]"),
+            Self::Cable if active => ("Back", "Back [K]"),
+            Self::Cable => ("Cable", "Cable [K]"),
+            Self::Previous | Self::Next | Self::Close => return None,
+        };
+        Some(if compact { short } else { full })
+    }
 }
 
 #[derive(Component)]
@@ -162,16 +184,25 @@ fn visibility(
     mode: Res<super::ViewMode>,
     scale: Res<UiScale>,
     window: Single<&Window, With<bevy::window::PrimaryWindow>>,
-    mut inspectors: Query<&mut Node, With<DockedInspector>>,
+    workshop: Query<(), With<super::workshop::Workshop>>,
+    mut inspectors: Query<(&mut Node, &mut UiTransform), With<DockedInspector>>,
 ) {
-    let display = if mode.manage || mode.view_controls {
+    let display = if mode.manage || mode.view_controls || !workshop.is_empty() {
         Display::None
     } else {
         Display::Flex
     };
     // Fit the live content instead of stretching a short panel to the lot.
-    let limit = px((window.height() / scale.0 - 180.).clamp(130., 703.));
-    for mut node in &mut inspectors {
+    let factor = inspection_scale(scale.0);
+    let limit = px(((window.height() / scale.0 - 180.) / factor).clamp(130., 703.));
+    // Bevy scales around the center. Keep the top-right corner anchored.
+    let shift = 50. * (factor - 1.);
+    for (mut node, mut transform) in &mut inspectors {
+        transform.set_if_neq(UiTransform {
+            scale: Vec2::splat(factor),
+            translation: Val2::percent(-shift, shift),
+            ..default()
+        });
         if node.max_height != limit {
             node.max_height = limit;
         }
@@ -351,7 +382,7 @@ fn mount(
                     position_type: PositionType::Absolute,
                     right: px(16.),
                     top: px(112.),
-                    width: px(352.),
+                    width: px(DOCK_WIDTH),
                     max_height: px(703.),
                     padding: UiRect::axes(px(16.), px(14.)),
                     border: UiRect::all(px(1.)),
@@ -402,20 +433,19 @@ fn mount(
                         .with_child(label(font, "×", 23., PAPER));
                 });
                 panel.spawn(row()).with_children(|nav| {
-                    for (command, icon, text, name) in [
-                        (
-                            Command::Focus,
-                            ButtonIcon::Focus,
-                            "Focus [Z]",
-                            "Focus charger",
-                        ),
-                        (Command::Meter, ButtonIcon::Meter, "Meter [M]", "Meter view"),
-                        (Command::Cable, ButtonIcon::Cable, "Cable [K]", "Cable view"),
+                    for (command, icon, name) in [
+                        (Command::Focus, ButtonIcon::Focus, "Focus charger"),
+                        (Command::Meter, ButtonIcon::Meter, "Meter view"),
+                        (Command::Cable, ButtonIcon::Cable, "Cable view"),
                     ] {
                         nav.spawn((button(true, 44.), command, Name::new(name)))
                             .with_children(|action| {
                                 icon.spawn(action, &assets);
-                                action.spawn(label(font, text, 15., PAPER));
+                                action.spawn((
+                                    Name::new(format!("Reading/Charger/{command:?}")),
+                                    label(font, "", 15., PAPER),
+                                    TextLayout::default().with_no_wrap(),
+                                ));
                             });
                     }
                 });
@@ -1345,7 +1375,7 @@ fn style_buttons(
     ),
     menu: Query<&RadialMenu, With<DockedInspector>>,
     chargers: Query<&Charger>,
-    (build, mode): (Res<BuildState>, Res<super::ViewMode>),
+    (build, mode, scale): (Res<BuildState>, Res<super::ViewMode>, Res<UiScale>),
     mut buttons: Query<
         (
             &Interaction,
@@ -1386,6 +1416,7 @@ fn style_buttons(
         let active = mode
             .detail
             .is_some_and(|d| d.unit == entity && Some(d.view.button()) == command.copied());
+        let view_label = command.and_then(|cmd| cmd.view_label(active, scale.0 < 0.75));
         let mut face = ButtonFace::STANDARD;
         let mut tint = PAPER;
         if restricted && (action.is_some() || order) {
@@ -1423,10 +1454,7 @@ fn style_buttons(
                 face = ButtonFace::Disabled;
                 tint = if offer.is_some() { GOLD } else { MUTED };
             }
-        } else if matches!(
-            command,
-            Some(Command::Focus | Command::Meter | Command::Cable)
-        ) {
+        } else if view_label.is_some() {
             if active {
                 face = ButtonFace::SELECTED;
                 tint = INK;
@@ -1477,19 +1505,37 @@ fn style_buttons(
                         )
                     };
                     text.set_if_neq(Text::new(title));
-                } else if let Some(cmd @ (Command::Meter | Command::Cable)) = command {
-                    text.set_if_neq(Text::new(match (cmd, active) {
-                        (Command::Cable, false) => "Cable [K]",
-                        (Command::Cable, true) => "Back [K]",
-                        (_, false) => "Meter [M]",
-                        (_, true) => "Back [M]",
-                    }));
+                } else if let Some(title) = view_label {
+                    text.set_if_neq(Text::new(title));
                 }
                 // Live connector, Garage and network fields own their status colors.
                 if command.is_some() || order || action.is_some() {
                     color.set_if_neq(TextColor(tint));
                 }
             }
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+#[test]
+fn compact_charger_views_drop_shortcuts_but_keep_the_return_action() {
+    for (command, title, key) in [
+        (Command::Focus, "Focus", 'Z'),
+        (Command::Meter, "Meter", 'M'),
+        (Command::Cable, "Cable", 'K'),
+    ] {
+        assert_eq!(command.view_label(false, true), Some(title));
+        assert_eq!(
+            command.view_label(false, false).unwrap(),
+            format!("{title} [{key}]")
+        );
+        if command != Command::Focus {
+            assert_eq!(command.view_label(true, true), Some("Back"));
+            assert_eq!(
+                command.view_label(true, false).unwrap(),
+                format!("Back [{key}]")
+            );
         }
     }
 }
@@ -1516,6 +1562,7 @@ fn the_inspector_unlocks_cable_protection_when_the_price_becomes_affordable() {
         .init_resource::<TechnicianApproach>()
         .init_resource::<TechnicianState>()
         .init_resource::<super::ViewMode>()
+        .init_resource::<UiScale>()
         .add_systems(Update, (mount, sections, style_buttons).chain());
     let unit = Charger::default();
     let price = unit.anti_theft_cable_price();

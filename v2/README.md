@@ -48,7 +48,8 @@ Your next job appears on the report and the welcome screen. At the station, choo
 | P, Energy or the kVA reading | Toggle power flow and the utility bill |
 | [ and ] | Inspect the previous or next local charger |
 | Z or Focus | Frame the selected charger |
-| M or K | Inspect the selected charger’s meter or cable |
+| M or Meter | See the selected charger's meter. Choose Back or press M again to return. |
+| K or Cable | Follow the cable. Choose Back or press K again to return. |
 | L or the cash balance | Open the company ledger |
 | 1–4 | Select Level 2 or 50, 150 or 350 kW DC |
 | 5–7 | Select a 500, 1,000 or 2,500 kVA transformer |

@@ -130,8 +130,9 @@ fn push_to_window(json: &str) {
 fn to_rect(ugt: &UiGlobalTransform, cn: &ComputedNode, dpr: f32) -> ElementRect {
     let cx = ugt.translation.x / dpr;
     let cy = ugt.translation.y / dpr;
-    let w = cn.size().x / dpr;
-    let h = cn.size().y / dpr;
+    // Layout precedes UI transforms. Include inherited scale and rotation
+    // when reporting the visible bounds of each control.
+    let [w, h] = (ugt.matrix2.abs() * cn.size() / dpr).to_array();
     ElementRect {
         x: cx - w / 2.0,
         y: cy - h / 2.0,

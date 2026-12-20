@@ -10,10 +10,14 @@ const mode = (p, title) => readings(p, { 'Bench/Title': title, 'Bench/Mode': 'We
 
 async function chargerActions(p) {
   await shown(p, 'Focus charger')
+  await readings(p, p.viewportSize().width === 844
+    ? { 'Charger/Focus': 'Focus', 'Charger/Meter': 'Meter', 'Charger/Cable': 'Cable' }
+    : { 'Charger/Focus': 'Focus [Z]', 'Charger/Meter': 'Meter [M]', 'Charger/Cable': 'Cable [K]' })
   const { elements } = await state(p)
   const box = name => elements['Button_' + name]
   const actions = ['Focus charger', 'Meter view', 'Cable view'].map(box)
   for (const [index, action] of actions.entries()) {
+    assert.ok(action.height >= 24, `Charger action height ${action.height}`)
     assert.ok(action.width > 2 * box('Previous charger').width)
     assert.ok(action.height > box('Next charger').height)
     assert.ok(action.y >= box('Next charger').y + box('Next charger').height - 1)
@@ -31,6 +35,8 @@ async function pinout(p, inlet) {
   const { elements } = await state(p)
   const tabs = Object.keys(elements).filter(k => k.startsWith('Button_Bench View(') && elements[k].width)
   assert.deepEqual(tabs.sort(), ['Button_Bench View(Fit)', 'Button_Bench View(Pinout)'])
+  for (const tab of tabs) assert.ok(elements[tab].height >= 21, tab)
+  await shown(p, 'Focus charger', false)
   await shown(p, 'Bench Playback', false)
   await shown(p, 'Bench Reset', false)
 }
@@ -50,6 +56,12 @@ test('saved solo pauses the bench and compares both compatible AC inlets', {
   await p.waitForFunction(() => window.__kwtycoon_bridge.elements['Button_Close inspector']?.x < 844)
   await chargerActions(p)
   await capture(p, 'solo', 'charger-actions')
+  await tap(p, 'Meter view')
+  await readings(p, { 'Charger/Meter': 'Back' })
+  await tap(p, 'Cable view')
+  await readings(p, { 'Charger/Meter': 'Meter', 'Charger/Cable': 'Back' })
+  await tap(p, 'Focus charger')
+  await readings(p, { 'Charger/Cable': 'Cable' })
   await tap(p, 'Inspect connector')
   await shown(p, 'Bench Replace')
   await pinout(p, 'J1772')
@@ -65,6 +77,7 @@ test('saved solo pauses the bench and compares both compatible AC inlets', {
   await pinout(p, 'J1772')
   await key(p, 'Escape')
   await shown(p, 'Bench Back', false)
+  await chargerActions(p)
   assert.equal((await state(p)).speed, speed)
   assert.equal((await state(p)).cash, cash)
   assert.deepEqual(app.writes, [])
