@@ -170,16 +170,6 @@ fn scene(app: &mut App) {
     app.add_systems(Update, mipmaps::surface_maps);
     app.init_resource::<Scene>()
         .init_resource::<ViewMode>()
-        .init_resource::<navigation::TouchFocus>()
-        .add_systems(
-            PreUpdate,
-            (
-                navigation::touch_focus
-                    .after(bevy::input::InputSystems)
-                    .before(bevy::ui::UiSystems::Focus),
-                navigation::restore_cursor.after(bevy::ui::UiSystems::Focus),
-            ),
-        )
         .add_systems(
             Update,
             navigation::read

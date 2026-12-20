@@ -25,40 +25,6 @@ use kilowatt_tycoon::{
 pub(super) const FOV: f32 = 0.63;
 pub(super) const TOUCH_SLOP: f32 = 9.;
 
-/// In WebGL a tap can start and end before the next frame. Bevy's focus
-/// pass sees a press but no active finger, or picks a stale mouse position
-/// on hybrid devices. Supply the real tap only for that pass, letting Bevy
-/// handle z-order, clipping, pressed state and release as usual. The picker
-/// and save confirmation need this while the lot camera is inactive.
-#[derive(Resource, Default)]
-pub(super) struct TouchFocus(Option<Option<Vec2>>);
-
-pub(super) fn touch_focus(
-    touches: Res<Touches>,
-    mut focus: ResMut<TouchFocus>,
-    mut window: Single<&mut Window>,
-) {
-    if !touches.any_just_pressed() || touches.any_just_canceled() {
-        return;
-    }
-    let mut contacts = touches.iter().chain(touches.iter_just_released());
-    if let Some(touch) = contacts.next()
-        && contacts.next().is_none()
-        && touches.just_pressed(touch.id())
-    {
-        focus.0 = Some(window.cursor_position());
-        window
-            .bypass_change_detection()
-            .set_cursor_position(Some(touch.start_position()));
-    }
-}
-
-pub(super) fn restore_cursor(mut focus: ResMut<TouchFocus>, mut window: Single<&mut Window>) {
-    if let Some(cursor) = focus.0.take() {
-        window.bypass_change_detection().set_cursor_position(cursor);
-    }
-}
-
 #[derive(Default)]
 pub(super) struct Navigation {
     pub frame: Motion,
@@ -298,6 +264,7 @@ pub(super) fn read(
     let finger = first.or_else(|| touches.iter_just_released().next());
     let cursor = finger
         .map(Touch::position)
+        .or(pointer.screen_position)
         .or_else(|| window.cursor_position());
     if let Some(at) = cursor.filter(|&at| over(at)) {
         let factor = match wheel.unit {

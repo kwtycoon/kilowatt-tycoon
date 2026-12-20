@@ -88,7 +88,7 @@ pub(in crate::live) fn install(app: &mut App) {
         PreUpdate,
         transport
             .after(bevy::input::InputSystems)
-            .before(crate::live::navigation::touch_focus)
+            .before(kilowatt_tycoon::helpers::pointer::update_pointer_state)
             .before(bevy::ui::UiSystems::Focus)
             .run_if(resource_exists::<Take>),
     )

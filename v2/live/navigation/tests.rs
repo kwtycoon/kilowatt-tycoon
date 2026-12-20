@@ -99,10 +99,14 @@ fn fixture() -> App {
         .add_message::<PinchGesture>()
         .add_message::<RotationGesture>()
         .add_message::<TouchInput>()
-        .add_systems(PreUpdate, touch_screen_input_system)
+        .add_systems(
+            PreUpdate,
+            touch_screen_input_system.in_set(bevy::input::InputSystems),
+        )
         .add_systems(Update, read);
     app.world_mut().resource_mut::<BuildState>().selected_tool = BuildTool::Select;
-    app.world_mut().spawn(Window::default());
+    app.world_mut()
+        .spawn((Window::default(), bevy::window::PrimaryWindow));
     app.world_mut().spawn((Orbit::default(), Camera::default()));
     app
 }
@@ -354,16 +358,13 @@ fn quick_tap_takes_priority_over_a_parked_mouse_on_the_picker_and_lot() {
         .single_mut(app.world_mut())
         .unwrap()
         .set_cursor_position(Some(old));
-    app.init_resource::<TouchFocus>().add_systems(
-        PreUpdate,
-        (
-            touch_focus,
-            move |w: Single<&Window>| assert_eq!(w.cursor_position(), Some(at)),
-            restore_cursor,
-        )
-            .chain()
-            .after(touch_screen_input_system),
-    );
+    app.add_plugins(kilowatt_tycoon::helpers::PointerPlugin)
+        .add_message::<bevy::window::WindowEvent>()
+        .add_systems(
+            PreUpdate,
+            (move |w: Single<&Window>| assert_eq!(w.cursor_position(), Some(at)))
+                .in_set(bevy::ui::UiSystems::Focus),
+        );
     for (id, active) in [(42, false), (43, true)] {
         app.world_mut().resource_mut::<Scene>().active = active;
         finger(&mut app, id, TouchPhase::Started, at);
