@@ -21,30 +21,35 @@ class GameChecks(TestCase):
             {"browser": "chromium", "group": "hosts"},
         ])
 
-    def test_ci_covers_each_desktop_file_and_mobile_group_once(self):
-        cases = {file.name.removesuffix("-3d.mjs") for file in (check_game.ROOT / "v2/tests").glob("*-3d.mjs")}
-        cases -= {"interop", "soak"}  # Separate live peers and extended trials.
+    def test_branch_and_pr_have_six_jobs_including_the_integration_producer(self):
         for event in ("push", "pull_request"):
             matrix = check_game.ci_matrix(event)["include"]
-            actual = []
-            for job in matrix:
-                group = job["group"]
-                for case in check_game.DESKTOP_GROUPS.get(group, (group,)):
-                    actual.append((job["browser"], case))
-            expected = [("chromium", group) for group in check_game.MOBILE_GROUPS]
-            if event == "push":
-                expected.extend((browser, case) for browser in check_game.BROWSERS for case in cases)
-            else:
-                expected.extend([("chromium", "solo"), ("chromium", "embedded")])
-            self.assertCountEqual(actual, expected)
+            self.assertEqual(len(matrix), 6)
+            self.assertCountEqual([(job["browser"], job["group"]) for job in matrix], [
+                ("chromium", "hosts"), ("firefox", "charging"),
+                *(("chromium", group) for group in check_game.BRANCH_MOBILE),
+            ])
+
+    def test_main_covers_each_desktop_file_and_mobile_group_once(self):
+        cases = {file.name.removesuffix("-3d.mjs") for file in (check_game.ROOT / "v2/tests").glob("*-3d.mjs")}
+        cases -= {"interop", "soak"}  # Separate live peers and extended trials.
+        actual = []
+        for job in check_game.ci_matrix("main")["include"]:
+            group = job["group"]
+            for case in check_game.DESKTOP_GROUPS.get(group, (group,)):
+                actual.append((job["browser"], case))
+        expected = [("chromium", group) for group in check_game.FULL_MOBILE]
+        expected.extend((browser, case) for browser in check_game.BROWSERS for case in cases)
+        self.assertCountEqual(actual, expected)
 
     def test_interleaved_mobile_tests_cover_all_projects_without_duplicates(self):
         tests = [f"[{device}] › phone.spec.ts:1:1 › test {i}" for device in ("phone", "tablet") for i in range(17)]
         listing = "Listing tests:\n  " + "\n  ".join(tests) + "\nTotal: 34 tests in 1 file\n"
-        groups = [check_game.mobile_tests(listing, group) for group in check_game.MOBILE_GROUPS]
-        self.assertCountEqual([test for group in groups for test in group], tests)
-        for group in groups:
-            self.assertEqual({test.split()[0] for test in group}, {"[phone]", "[tablet]"})
+        for names in (check_game.BRANCH_MOBILE, check_game.FULL_MOBILE):
+            groups = [check_game.mobile_tests(listing, group) for group in names]
+            self.assertCountEqual([test for group in groups for test in group], tests)
+            for group in groups:
+                self.assertEqual({test.split()[0] for test in group}, {"[phone]", "[tablet]"})
         for invalid in (listing.replace("34", "33"), listing.replace(tests[0] + "\n", tests[1] + "\n"), ""):
             with self.assertRaises(ValueError):
                 check_game.mobile_tests(invalid, check_game.MOBILE_GROUPS[0])

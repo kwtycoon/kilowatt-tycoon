@@ -24,16 +24,25 @@ DESKTOP_GROUPS = {
     "charging": ("charging",),
     "placement": ("placement",),
 }
-MOBILE_GROUPS = tuple(f"mobile-{i}" for i in range(1, 8))
+FULL_MOBILE = tuple(f"mobile-{i}" for i in range(1, 8))
+BRANCH_MOBILE = tuple(f"mobile-branch-{i}" for i in range(1, 5))
+MOBILE_GROUPS = FULL_MOBILE + BRANCH_MOBILE
+SUITES = ("push", "pull_request", "main", "integration")
 
 
 def ci_matrix(event):
-    desktop = [(browser, group) for group in DESKTOP_GROUPS for browser in reversed(BROWSERS)]
-    if event in ("pull_request", "integration"):
-        desktop = [("chromium", "hosts")]
-    jobs = desktop
-    if event != "integration":
-        jobs += [("chromium", group) for group in MOBILE_GROUPS]
+    if event == "main":
+        jobs = [(browser, group) for group in DESKTOP_GROUPS for browser in reversed(BROWSERS)]
+        jobs.extend(("chromium", group) for group in FULL_MOBILE)
+    elif event in ("push", "pull_request"):
+        # Keep one install and handoff check, a second browser on the
+        # connected charge path, and every mobile case in four partitions.
+        jobs = [("chromium", "hosts"), ("firefox", "charging")]
+        jobs.extend(("chromium", group) for group in BRANCH_MOBILE)
+    elif event == "integration":
+        jobs = [("chromium", "hosts")]
+    else:
+        raise ValueError(f"Unknown browser suite: {event}")
     return {"include": [{"browser": browser, "group": group} for browser, group in jobs]}
 
 
@@ -43,9 +52,10 @@ def mobile_tests(listing, group):
     # put all those flows on a single runner.
     rows = [line.strip() for line in listing.splitlines() if line.lstrip().startswith("[")]
     total = re.search(r"^Total: (\d+) tests? in ", listing, re.MULTILINE)
-    if not total or int(total[1]) != len(rows) or len(set(rows)) != len(rows) or len(rows) < len(MOBILE_GROUPS):
+    groups = BRANCH_MOBILE if group in BRANCH_MOBILE else FULL_MOBILE
+    if not total or int(total[1]) != len(rows) or len(set(rows)) != len(rows) or len(rows) < len(groups):
         raise ValueError("Incomplete or duplicate Playwright test list")
-    return rows[MOBILE_GROUPS.index(group)::len(MOBILE_GROUPS)]
+    return rows[groups.index(group)::len(groups)]
 
 
 class GameServer(ThreadingHTTPServer):
@@ -134,7 +144,7 @@ def main():
     parser.add_argument("--native-host", type=Path, metavar="FILE",
                         help="also run the loopback test against a compiled Rust game_host")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--matrix", choices=("push", "pull_request", "integration"), help="print the CI job matrix and exit")
+    mode.add_argument("--matrix", choices=SUITES, help="print the CI job matrix and exit")
     mode.add_argument("--group", choices=(*DESKTOP_GROUPS, *MOBILE_GROUPS), help="one CI browser group")
     mode.add_argument("--mobile", action="store_true", help="only the CI phone and tablet projects")
     mode.add_argument("--smoke", action="store_true", help="only solo and installed two-tab Manage")

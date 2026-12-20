@@ -303,11 +303,13 @@ Both suites pin the same Playwright version. The five mobile projects emulate ph
 
 CI builds the game and hosts in parallel. Each browser job checks the archive digests before unpacking them. The **Production game and mobile Playwright** summary reports build time separately. The browser stage has a 20-minute budget from the first browser job entering the queue to the last one finishing. It includes browser setup and artifact downloads. Reruns measure only the current attempt.
 
+Branches other than `main` and all pull requests run six jobs. Chromium checks the installed host and control handoff, Firefox checks connected charging, and four Chromium jobs share the complete mobile suite. Pushes to `main` run every desktop group on both browsers and split mobile across seven jobs. A manual CI run checks the installed host in Chromium and attaches the integration bundle.
+
 The [runner](../tools/network/check_game.py) interleaves Playwright’s project-qualified test list across mobile jobs so the longer phone flows run concurrently. Use the group from the failing job to repeat it on a local release pair.
 
 ```sh
 python3 tools/network/check_game.py --matrix push
-python3 tools/network/check_game.py --browser chromium --group mobile-1
+python3 tools/network/check_game.py --browser chromium --group mobile-branch-1
 ```
 
 The job uploads the selected tests, log and failure traces and screenshots under `browser-tests/`. Running `--mobile` locally still runs every mobile project in one invocation.

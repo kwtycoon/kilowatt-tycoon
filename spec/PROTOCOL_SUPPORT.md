@@ -126,4 +126,4 @@ All other OCPI modules and endpoint roles are unsupported. This covers one CPO n
 
 ## Check for drift
 
-Run `cargo test --locked -p kwt-ocpp --test roundtrip` and `cargo test --locked -p kwt-ocpi --test integration`. The checks compare the tables with both action catalogues and live discovery. The [CI schema step](../.github/workflows/ci.yml) separately validates each request and response using the pinned Python package. A new action, direction or role needs a documented row and test. Keep deployment credentials, partner traces and private device implementations outside the repository.
+Run `cargo test --locked -p kwt-ocpp --test roundtrip` and `cargo test --locked -p kwt-ocpi --test integration`. The checks compare the tables with both action catalogues and live discovery. The [release schema check](../tools/network/verify-release.sh) separately validates each request and response using the pinned Python package. A new action, direction or role needs a documented row and test. Keep deployment credentials, partner traces and private device implementations outside the repository.

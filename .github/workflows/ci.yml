@@ -114,65 +114,6 @@ jobs:
       - name: Run clippy
         run: cargo clippy --locked --workspace --all-targets --all-features --no-deps -- -D warnings
 
-      - name: Check compilation
-        run: cargo check --locked --all-targets --all-features
-
-      - name: Test the simulation independently of game features
-        run: cargo test --locked -p kwt-engine
-
-      - name: Check server and company independence
-        run: |
-          for package in kwt-server kwt-company; do
-            cargo tree --locked -p "$package" --prefix none -e normal,build > "$RUNNER_TEMP/$package-deps"
-            if grep -E '^(kilowatt_tycoon|bevy_(render|gizmos|window|winit|camera|sprite|ui|audio)|wgpu|winit|reqwest) ' "$RUNNER_TEMP/$package-deps"; then
-              echo "$package must run without the game, rendering or transport"
-              exit 1
-            fi
-            cargo test --locked -p "$package"
-          done
-
-      - name: Check deterministic multi-site replay
-        run: |
-          for sites in 1 2 10; do
-            cargo run --locked -p kwt-server -- replay "$sites" 120 0
-          done
-
-      - name: Run game, engine and server tests with shared Northstar systems
-        run: |
-          set -o pipefail
-          log="$RUNNER_TEMP/workspace-tests.log"
-          if ! cargo test --locked --workspace --all-features 2>&1 | tee "$log"; then
-            grep -E '(^test .* \.\.\. FAILED$|^thread .* panicked at|^error:|^missing control mappings:)' "$log" |
-              sed -e 's/%/%25/g' -e 's/^/::error title=Rust workspace::/'
-            exit 1
-          fi
-
-      - uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-
-      - name: Build and run standalone Rust consumers outside the workspace
-        run: python tools/network/test_rust_consumers.py
-
-      - name: Test network recovery and loopback protocols
-        run: |
-          python -m pip install -r tools/network/requirements.txt
-          cargo build --locked -p kwt-server
-          set -o pipefail
-          log="$RUNNER_TEMP/network-tests.log"
-          if ! python -m unittest discover -s tools/network -v 2>&1 | tee "$log"; then
-            sed -nE 's/^(FAIL|ERROR): (test_[[:alnum:]_]+) .*/::error title=Network integration::\2 failed/p' "$log"
-            exit 1
-          fi
-
-      - name: Check both OCPP action catalogues against independent schemas
-        run: |
-          export KWT_OCPP_FIXTURES="$RUNNER_TEMP/fixtures.jsonl" KWT_OCPP_SAMPLES="$RUNNER_TEMP/samples.jsonl"
-          python tools/network/protocol_schemas.py prepare "$KWT_OCPP_FIXTURES"
-          cargo test --locked -p kwt-ocpp --test roundtrip
-          python tools/network/protocol_schemas.py verify "$KWT_OCPP_SAMPLES"
-
-
   wasm-check:
     if: github.event_name != 'workflow_dispatch'
     name: Wasm builds and network runtime
@@ -260,7 +201,11 @@ jobs:
       - id: plan
         run: |
           suite="$GITHUB_EVENT_NAME"
-          if [[ "$suite" == workflow_dispatch ]]; then suite=integration; fi
+          if [[ "$suite" == workflow_dispatch ]]; then
+            suite=integration
+          elif [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            suite=main
+          fi
           echo "matrix=$(python3 tools/network/check_game.py --matrix "$suite")" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-node@v7

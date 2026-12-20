@@ -69,7 +69,7 @@ This is the common design for closing gaps. Several existing handlers still impl
 1. Change the original control or typed action first. Prefer an existing handler. Add an enum family to [sources.md](sources.md) only when a new family appears. A prefix denotes one enum in one file.
 2. Update the relevant seven-column table. Assign each source binding once. Group entry points only if they share the same decision. Use a second row if reading and changing, or choosing and buying, require different access. Record release scope separately from implementation and cite a deferred task ID for deferred work.
 3. Record the actual guard and consequence, including unlock, alternative input, cancellation and stale state when applicable. Document unexposed branches as Internal. Add a scenario to [parity checks](../HUD_PARITY.md) or extend a linked test.
-4. Run the check from the repository root. It prints totals and lists each required write still missing a complete path, with its catalog and expected behavior. It groups the remaining required gaps by access and status so you can find the readings, local controls and automatic outcomes to check next. It also runs in the workspace test job.
+4. Run the check from the repository root. It prints totals and lists each required write still missing a complete path, with its catalog and expected behavior. It groups the remaining required gaps by access and status so you can find the readings, local controls and automatic outcomes to check next. It also runs with the workspace tests in `make verify-release`.
 
 ```sh
 cargo test --locked --test control_inventory -- --nocapture
