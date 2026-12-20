@@ -211,44 +211,11 @@ jobs:
           fi
           echo "matrix=$(python3 tools/network/check_game.py --matrix "$suite")" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-          cache: npm
-          cache-dependency-path: v2/package-lock.json
-      - run: npm ci --prefix v2 --no-audit --no-fund
+      - id: game
+        uses: ./.github/actions/build-game
 
       - name: Check production models and the site import contract
         run: npm test --prefix v2
-
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: wasm32-unknown-unknown
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: production-game
-          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
-
-      - name: Cache Trunk tools
-        uses: actions/cache@v6
-        with:
-          path: ~/.cache/trunk
-          key: trunk-tools-${{ runner.os }}
-
-      - name: Install Trunk 0.21.14
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl -fsSL --retry 3 -o trunk.tar.gz https://github.com/trunk-rs/trunk/releases/download/v0.21.14/trunk-x86_64-unknown-linux-gnu.tar.gz
-          echo 'f2b4680cd239693a646a2795e4633c625328d7b2a044fbe749fa3a2fe9e7036b  trunk.tar.gz' | sha256sum -c -
-          tar -xzf trunk.tar.gz -C "$HOME/.cargo/bin" trunk
-          trunk --version
-
-      - name: Package the release game
-        id: game
-        run: |
-          make web-game
-          echo "digest=$(sha256sum target/kwt-game-web.tar.gz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@v7
         with:
@@ -484,47 +451,3 @@ jobs:
             echo "::error::Playwright exceeded its 20-minute budget, including browser setup and queues."
             exit 1
           fi
-
-  # Fast track: publish the pair as soon as it is built. The browser tests run
-  # on the same files alongside. Add e2e-mobile to needs to wait for them.
-  deploy-v2:
-    name: Deploy v2.kwtycoon.com
-    needs: [production-game, production-host]
-    if: github.ref == 'refs/heads/v2' && github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    environment:
-      name: v2
-      url: https://v2.kwtycoon.com
-    steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: '24'
-      - uses: actions/download-artifact@v8
-        with:
-          pattern: production-*
-          path: target
-          merge-multiple: true
-
-      - name: Verify the release pair and split it for Cloudflare
-        env:
-          GAME_SHA: ${{ needs.production-game.outputs.digest }}
-          HOST_SHA: ${{ needs.production-host.outputs.digest }}
-        run: |
-          echo "$GAME_SHA  target/kwt-game-web.tar.gz" | sha256sum -c -
-          echo "$HOST_SHA  target/kwt-host.tar.gz" | sha256sum -c -
-          mkdir -p target/kwt-game-web
-          tar -xzf target/kwt-game-web.tar.gz -C target/kwt-game-web
-          tar -xzf target/kwt-host.tar.gz -C target
-          node tools/network/release.mjs pair target
-          node tools/cloudflare/build.mjs target "$GITHUB_SHA" "$RUNNER_TEMP/cloudflare"
-
-      - name: Upload to R2, deploy the Worker and check both domains
-        env:
-          CF_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
-          CF_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
-          CF_WORKER_NAME: ${{ vars.CF_WORKER_NAME }}
-        run: |
-          node tools/cloudflare/deploy.mjs "$RUNNER_TEMP/cloudflare"
-          printf '### [Play v2](https://v2.kwtycoon.com) · [Downloads](https://v2.kwtycoon.com/artifacts/)\n' >> "$GITHUB_STEP_SUMMARY"

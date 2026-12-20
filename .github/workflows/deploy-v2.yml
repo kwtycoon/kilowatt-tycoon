@@ -1,0 +1,109 @@
+name: Deploy v2
+
+# Publishes the game without waiting for the test suite, which runs on the
+# same push in ci.yml. A newer push waits its turn and never cancels a deploy.
+on:
+  push:
+    branches: [v2]
+
+concurrency:
+  group: deploy-v2
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment:
+      name: v2
+      url: https://v2.relioncharging.com
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+
+      # Compile only when the game itself changed. Builds from forks never match.
+      - name: Look for a finished build of this game
+        id: build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=production-game&per_page=50" --jq '.artifacts[]
+            | select((.expired | not) and .workflow_run.head_repository_id == .workflow_run.repository_id)
+            | "\(.workflow_run.id) \(.workflow_run.head_sha)"' > "$RUNNER_TEMP/builds"
+          while read -r run commit; do
+            if git diff --quiet "$commit" HEAD -- . ':!.github' ':!spec' ':!tests' ':!v2/tests' \
+              ':!tools/cloudflare' ':!tools/network' ':!*.md' 2> /dev/null; then
+              echo "Reusing the build of $commit"
+              echo "run=$run" >> "$GITHUB_OUTPUT"
+              break
+            fi
+          done < "$RUNNER_TEMP/builds"
+
+      - name: Download it
+        if: steps.build.outputs.run
+        uses: actions/download-artifact@v8
+        with:
+          name: production-game
+          path: target
+          run-id: ${{ steps.build.outputs.run }}
+          github-token: ${{ github.token }}
+
+      - name: Build the game
+        if: "!steps.build.outputs.run"
+        uses: ./.github/actions/build-game
+
+      - name: Keep the build for later deploys
+        if: "!steps.build.outputs.run"
+        uses: actions/upload-artifact@v7
+        with:
+          name: production-game
+          path: target/kwt-game-web.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+
+      - name: Lay out the game for Cloudflare
+        run: |
+          npm ci --prefix tools/cloudflare --no-audit --no-fund
+          bash tools/cloudflare/stage.sh target "$GITHUB_SHA"
+
+      # The same Worker and files, in Cloudflare's own runtime. A game that
+      # cannot start never reaches a player.
+      - name: Play it here first
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          LP_NUM_THREADS: '3'
+        run: |
+          log=$RUNNER_TEMP/wrangler.log
+          (cd tools/cloudflare && exec npx wrangler dev --port 8080 > "$log" 2>&1) &
+          trap 'tail -n 60 "$log"' ERR
+          npm ci --prefix v2 --no-audit --no-fund
+          (cd v2 && npx playwright install --with-deps chromium)
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          bash tools/cloudflare/check.sh target/cloudflare http://127.0.0.1:8080
+          xvfb-run -a node --test v2/tests/solo-3d.mjs
+
+      - name: Deploy with Wrangler
+        working-directory: tools/cloudflare
+        env:
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
+        run: npx wrangler deploy --message "$GITHUB_SHA"
+
+      - name: Check every address
+        run: |
+          bash tools/cloudflare/check.sh target/cloudflare https://v2.kwtycoon.com \
+            https://v2.kilowatttycoon.com https://v2.relioncharging.com || {
+            echo '::error::This release is live. To undo it, open the kwtycoon Worker in Cloudflare, then Deployments and Rollback.'
+            exit 1
+          }

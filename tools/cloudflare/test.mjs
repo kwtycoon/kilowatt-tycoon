@@ -1,119 +1,54 @@
 // node --test tools/cloudflare/test.mjs
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, readFile, stat, truncate, writeFile } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import test from 'node:test'
-import { pathToFileURL } from 'node:url'
-import { ASSET_LIMIT, build } from './build.mjs'
-import { stale, workerFor } from './deploy.mjs'
+import { fileURLToPath } from 'node:url'
 import { Leaderboard, leaderboard } from './leaderboard.mjs'
+import worker from './worker.mjs'
 
-const commit = 'a'.repeat(40)
-const engine = 'kilowatt_tycoon-0123_bg.wasm'
+const engine = 'kilowatt_tycoon-0123456789abcdef_bg.wasm'
 
-async function release() {
-  const root = await mkdtemp(join(tmpdir(), 'kwt-cloudflare-'))
-  const game = join(root, 'target/kwt-game-web')
-  await mkdir(join(game, 'full'), { recursive: true })
-  await writeFile(join(game, 'index.html'), `${engine}<section id="game-launch" hidden>`)
-  await writeFile(join(game, engine), '')
-  await truncate(join(game, engine), ASSET_LIMIT + 1)
-  await writeFile(join(game, 'full/edge.glb'), '')
-  await truncate(join(game, 'full/edge.glb'), ASSET_LIMIT)
-  for (const name of ['kwt-game-web.tar.gz', 'kwt-host.tar.gz', 'kwt-web-release.json']) {
-    await writeFile(join(root, 'target', name), name)
+test('staging keeps every file within the limit and turns the leaderboard on', async () => {
+  const target = await mkdtemp(join(tmpdir(), 'kwt-cloudflare-'))
+  const big = Buffer.alloc(26 * 1024 * 1024)
+  const files = {
+    'index.html': '<section id="game-launch" hidden>', [engine]: big, [`${engine}.gz`]: 'packed engine',
+    'v2/art/a.glb': 'usual', 'v2/art/a.glb.gz': 'packed usual', 'full/v2/art/a.glb': big, 'full/v2/art/a.glb.gz': big,
+    'full/v2/art/b.glb': big, 'full/v2/art/b.glb.gz': 'packed full',
   }
-  const out = join(root, 'out')
-  await build(join(root, 'target'), commit, out)
-  return out
-}
-
-/** Just enough of an R2 bucket to see what the Worker asks for. */
-function bucket(objects) {
-  const meta = key => ({ size: objects[key].length, httpEtag: '"tag"' })
-  return {
-    async head(key) { return key in objects ? meta(key) : null },
-    async get(key, { onlyIf, range }) {
-      if (!(key in objects)) return null
-      if (onlyIf.get('if-none-match') === '"tag"') return meta(key)
-      const [, from, to] = /^bytes=(\d+)-(\d*)$/.exec(range?.get('range') ?? '') ?? []
-      if (from === undefined) return { ...meta(key), body: objects[key] }
-      const offset = Number(from)
-      if (offset >= objects[key].length) throw new Error('range')
-      const body = objects[key].slice(offset, to ? Number(to) + 1 : undefined)
-      return { ...meta(key), body, range: { offset, length: body.length } }
-    },
+  for (const [name, content] of Object.entries(files)) {
+    await mkdir(dirname(join(target, 'game', name)), { recursive: true })
+    await writeFile(join(target, 'game', name), content)
   }
-}
+  execFileSync('tar', ['-czf', join(target, 'kwt-game-web.tar.gz'), '-C', join(target, 'game'), '.'])
+  execFileSync('bash', [fileURLToPath(new URL('stage.sh', import.meta.url)), target, 'abc123'])
+  const read = name => readFile(join(target, 'cloudflare/site', name), 'utf8')
+  const site = await readdir(join(target, 'cloudflare/site'), { recursive: true })
+  for (const name of [engine, 'full/v2/art/a.glb', 'full/v2/art/b.glb']) assert.ok(!site.includes(name), name)
+  assert.equal(await read('full/v2/art/a.glb.gz'), 'packed usual')
+  assert.equal(await read('full/v2/art/b.glb.gz'), 'packed full')
+  assert.equal(await read('index.html'), '<section id="game-launch" data-leaderboard="/api/leaderboard" hidden>')
+  assert.equal(await read('version.txt'), 'abc123\n')
+})
 
-test('large files and downloads come from R2, and everything else is an asset', async () => {
-  const out = await release()
-  assert.equal((await stat(join(out, 'site/full/edge.glb'))).size, ASSET_LIMIT)
-  await assert.rejects(stat(join(out, 'site', engine)))
-  assert.match(await readFile(join(out, 'site/index.html'), 'utf8'), /"game-launch" data-leaderboard="\/api\/leaderboard" hidden/)
-  assert.equal((await stat(join(out, 'bucket/game', engine))).size, ASSET_LIMIT + 1)
-  const latest = JSON.parse(await readFile(join(out, 'site/artifacts/latest.json')))
-  assert.equal(latest.commit, commit)
-  assert.equal(latest.files.length, 5)
-  await assert.rejects(build(join(out, '../target'), commit, out), /not empty/)
-  await assert.rejects(build(join(out, '../target'), 'v2', out), /full commit/)
-
-  const { default: worker } = await import(pathToFileURL(join(out, 'worker.mjs')))
-  const old = 'b'.repeat(40)
-  const BUILDS = bucket({
-    [`builds/${commit}/game/${engine}`]: 'engine',
-    [`builds/${commit}/kwt-host.tar.gz`]: 'new host',
-    [`builds/${old}/kwt-host.tar.gz`]: 'old host',
-  })
-  const ask = (path, headers = {}, method = 'GET') =>
-    worker.fetch(new Request(`https://v2.example/${path}`, { method, headers }), { BUILDS })
-
-  let r = await ask(engine)
-  assert.deepEqual([r.status, r.headers.get('content-type'), await r.text()], [200, 'application/wasm', 'engine'])
-  assert.match(r.headers.get('cache-control'), /immutable/)
-
-  r = await ask('artifacts/latest/kwt-host.tar.gz')
-  assert.deepEqual([r.status, r.headers.get('location')], [302, `/artifacts/${commit}/kwt-host.tar.gz`])
-  assert.equal(await (await ask(`artifacts/${old}/kwt-host.tar.gz`)).text(), 'old host')
-
-  const file = `artifacts/${commit}/kwt-host.tar.gz`
-  r = await ask(file, { range: 'bytes=4-' })
-  assert.deepEqual([r.status, r.headers.get('content-range'), await r.text()], [206, 'bytes 4-7/8', 'host'])
-  assert.equal((await ask(file, { range: 'bytes=99-' })).status, 416)
-  assert.equal((await ask(file, { 'if-none-match': '"tag"' })).status, 304)
-  r = await ask(file, {}, 'HEAD')
-  assert.deepEqual([r.status, r.headers.get('content-length')], [200, '8'])
-  assert.equal((await ask(file, {}, 'POST')).status, 405)
-
-  for (const path of ['missing.meta', 'artifacts/latest/', `artifacts/${commit}/game/${engine}`,
-    `artifacts/${commit}/..%2fkwt-host.tar.gz`, `artifacts/${commit}/none`, '%ff', 'constructor']) {
+test('the Worker serves a large file from its compressed copy', async () => {
+  const env = { ASSETS: { fetch: async url => new URL(url).pathname === `/${engine}.gz`
+    ? new Response('packed', { headers: { 'Cache-Control': 'immutable' } }) : new Response(null, { status: 404 }) } }
+  const ask = (path, init) => worker.fetch(new Request(`https://v2.example${path}`, init), env)
+  const r = await ask(`/${engine}`)
+  assert.deepEqual([r.status, ...['content-type', 'content-encoding', 'cache-control'].map(name => r.headers.get(name))],
+    [200, 'application/wasm', 'gzip', 'immutable'])
+  for (const path of ['/missing.glb', '/missing.meta', `/${engine}.meta`, '/api/other']) {
     assert.equal((await ask(path)).status, 404, path)
   }
+  assert.equal((await ask('/', { method: 'POST' })).status, 405)
 })
 
-test('the deploy finds exactly one Worker', () => {
-  const hosts = ['a.example', 'b.example']
-  const on = (hostname, service) => ({ hostname, service })
-  assert.equal(workerFor([on('a.example', 'game'), on('c.example', 'x'), on('b.example', 'game')], hosts), 'game')
-  assert.throws(() => workerFor([on('a.example', 'game')], hosts), /b\.example/)
-  assert.throws(() => workerFor([on('a.example', 'game'), on('b.example', 'other')], hosts), /different Workers/)
-})
-
-test('cleanup keeps the newest builds and the live one', () => {
-  const id = n => n.toString(16).padStart(40, '0')
-  const objects = [1, 2, 3, 4].flatMap(n => [
-    { Key: `builds/${id(n)}/a`, LastModified: `2026-12-0${n}T00:00:00Z` },
-    { Key: `builds/${id(n)}/b`, LastModified: `2026-12-0${n}T00:01:00Z` },
-  ])
-  objects.push({ Key: 'builds/notes.txt', LastModified: '2020-01-01T00:00:00Z' })
-  assert.deepEqual(stale(objects, id(4), 2), [id(2), id(1)])
-  assert.deepEqual(stale(objects, id(1), 2), [id(3), id(2)])
-  assert.deepEqual(stale(objects, id(4), 10), [])
-})
-
-test('the leaderboard keeps best scores and never lists player IDs', async () => {
+test('the leaderboard keeps one best score per player and never lists IDs', async () => {
   const db = new DatabaseSync(':memory:')
   const exec = (query, ...values) => {
     const rows = db.prepare(query).all(...values)
@@ -122,7 +57,7 @@ test('the leaderboard keeps best scores and never lists player IDs', async () =>
   const board = new Leaderboard({ storage: { sql: { exec } } })
   let allowed = true
   const env = {
-    LEADERBOARD: { idFromName: name => name, get: () => board },
+    LEADERBOARD: { getByName: () => ({ fetch: (...request) => board.fetch(new Request(...request)) }) },
     SUBMISSIONS: { limit: async () => ({ success: allowed }) },
   }
   const url = 'https://v2.example/api/leaderboard'
@@ -138,25 +73,33 @@ test('the leaderboard keeps best scores and never lists player IDs', async () =>
   const me = await first.json()
   assert.deepEqual([first.status, me.player_name, me.score], [201, 'Joule Thief', 500])
 
-  // Lower scores change nothing, higher ones replace it, and neither renames.
-  assert.equal((await (await post({ player_id: me.id, player_name: 'x', score: 400 })).json()).score, 500)
-  assert.deepEqual(await (await post({ player_id: me.id, player_name: 'x', score: 900 })).json(), { ...me, score: 900 })
+  // A lower score changes nothing. A better one brings the name it was earned under.
+  assert.deepEqual(await (await post({ player_id: me.id, player_name: 'New company', score: 400 })).json(), me)
+  assert.deepEqual(await (await post({ player_id: me.id, player_name: 'Watt', score: 900 })).json(),
+    { id: me.id, player_name: 'Watt', score: 900 })
 
   // An ID this board never issued, such as one from an older save, starts over.
   const other = await (await post({ player_id: 'unknown', player_name: '', score: -20 })).json()
   assert.notEqual(other.id, 'unknown')
-  assert.deepEqual(await list(), [{ player_name: 'Joule Thief', score: 900 }, { player_name: 'Player', score: -20 }])
-  assert.equal((await list('?limit=1')).length, 1)
-  assert.equal((await list('?limit=-1')).length, 1)
-  assert.equal((await list('?limit=x')).length, 2)
-  assert.equal([...(await (await post({ player_name: '🦆'.repeat(99), score: 1 })).json()).player_name].length, 32)
+  assert.deepEqual(await list(), [{ player_name: 'Watt', score: 900 }, { player_name: 'Player', score: -20 }])
 
-  for (const score of ['9', 1.5, null, 1e300]) assert.equal((await post({ player_name: 'x', score })).status, 400)
+  // Whoever reached a score first stays ahead, even after posting it again.
+  await post({ player_name: 'Later', score: 900 })
+  await post({ player_id: me.id, player_name: 'Watt', score: 900 })
+  assert.deepEqual((await list('?limit=2')).map(row => row.player_name), ['Watt', 'Later'])
+  assert.equal((await list('?limit=-1')).length, 1)
+  assert.equal((await list('?limit=x')).length, 3)
+  assert.equal([...(await (await post({ player_name: '🦆'.repeat(99), score: 1 })).json()).player_name].length, 20)
+
+  for (const score of ['9', 1.5, null, 1e15, -1e15]) assert.equal((await post({ player_name: 'x', score })).status, 400)
   assert.equal((await post(null)).status, 400)
   assert.equal((await post({ player_name: 'x'.repeat(2000), score: 1 })).status, 413)
   assert.equal((await post({ score: 1 }, { 'content-type': 'text/plain' })).status, 415)
   assert.equal((await leaderboard(new Request(url, { method: 'DELETE' }), env)).status, 405)
   allowed = false
   assert.equal((await post({ player_name: 'x', score: 1 })).status, 429)
-  assert.equal((await list()).length, 3)
+  assert.equal((await list()).length, 4)
+  env.LEADERBOARD = { getByName: () => ({ fetch: async () => { throw new Error('over the daily limit') } }) }
+  const busy = await leaderboard(new Request(url), env)
+  assert.deepEqual([busy.status, await busy.json()], [503, { error: 'The leaderboard is busy, try again later' }])
 })

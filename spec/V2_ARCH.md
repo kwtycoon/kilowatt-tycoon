@@ -93,18 +93,25 @@ The solo game uses the same engine rules and company data types, but runs them i
 
 ### The v2 site
 
-Each push to `v2` is published as soon as the game and host are built to [v2.kwtycoon.com](https://v2.kwtycoon.com) and [v2.kilowatttycoon.com](https://v2.kilowatttycoon.com) by the [deploy scripts](../tools/cloudflare/deploy.mjs). The browser tests check the same files alongside and don't hold up the deploy. The site is solo play only, with no host behind it.
+Each push to `v2` is published to [v2.relioncharging.com](https://v2.relioncharging.com), [v2.kwtycoon.com](https://v2.kwtycoon.com) and [v2.kilowatttycoon.com](https://v2.kilowatttycoon.com) by its [own workflow](../.github/workflows/deploy-v2.yml). The site is solo play only, with no host behind it.
+
+One Cloudflare Worker, described in [`wrangler.jsonc`](../tools/cloudflare/wrangler.jsonc), holds everything:
 
 | Part | Served from |
 | --- | --- |
-| Game files up to 25 MiB | Static assets of the Cloudflare Worker |
-| Larger game files | R2 bucket `kwt-v2-builds`, through the [Worker](../tools/cloudflare/worker.mjs) |
-| [`/artifacts/`](https://v2.kwtycoon.com/artifacts/) | The game, host SDK, manifest and checksums, from R2. The last 10 builds stay at `/artifacts/COMMIT/FILE` |
-| `/api/leaderboard` | A [SQLite Durable Object](../tools/cloudflare/leaderboard.mjs) in the same Worker, shared by both domains |
+| The game | Static assets, up to 25 MiB a file. The [Worker](../tools/cloudflare/worker.mjs) answers for a larger file from its compressed copy |
+| `/api/leaderboard` | A [SQLite Durable Object](../tools/cloudflare/leaderboard.mjs), shared by all three addresses |
+
+The workflow reuses a finished build when the game has not changed. It then starts the game in a browser against a local copy of the Worker, deploys with Wrangler, and checks every address. The full test suite runs alongside and doesn't hold up the deploy.
+
+- **Undo a release:** in Cloudflare, open the `kwtycoon` Worker, then Deployments and Rollback. This doesn't work across a change of save format, because an older game refuses newer saves.
+- **Remove a score:** open the Durable Object named `v2` in Data Studio and delete the row.
+- **Add an address:** add a custom domain to the Worker in Cloudflare, and list it in the workflow's last step.
+- **Access:** CI needs the secrets `CF_ACCOUNT_ID` and `CF_API_TOKEN`. The token needs only the Workers Editor role on the `kwtycoon` Worker.
+
+Saves belong to the address they were made on, so a company started on one address isn't on the others. `?quality=full` shows the usual mallard, because the full one is over 25 MiB even when compressed.
 
 The deployed page names its leaderboard in `data-leaderboard`. Any other copy of the build has none and never posts scores. A native build can set `KWT_LEADERBOARD_URL`.
-
-CI needs the secrets `CF_ACCOUNT_ID` and `CF_API_TOKEN`. The token needs edit access to Workers Scripts and Workers R2 Storage.
 
 ## The game clients
 
