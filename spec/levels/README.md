@@ -34,7 +34,7 @@ Almost all traffic is scooters and motorcycles, which charge only on Level 2. Sc
 Two parallel parking spaces face each way along the street. The posts sit at opposite ends of the bays so that the leads stay on the curb side. Start with one Level 2 post on each side, then build out all four. The [breaker panel](../BREAKER_PANELS.md#property-schedule) has four branch positions, two row feeds at full build and a main. Row numbers follow the installed charger numbers.
 
 - **Campaign** uses the four-bay map above. Rent and equipment belong to your saved company.
-- **Explore sites** starts a separate two-post practice shift. [Imported sites](../BROWSER_VIEWER.md#layout-and-equipment) can extend the street to fit more chargers.
+- **Explore sites** starts a separate two-post practice shift. [Imported sites](../../v2/site-import/INTEGRATION.md#pick-the-map) can extend the street to fit more chargers.
 - **Café regulars** is a [weekly test scenario](../RETURN_VISITS.md#weekly-challenge) with its own 50 kVA limit and $10,000 budget. Three groups leave each day at 9 AM, 3 PM and 9 PM. Each group grows from two drivers to four over the three days.
 
 ## Explore sites
@@ -59,7 +59,7 @@ Choose **Full menu → Explore sites** on the web, or **Explore sites** on the c
 
 ### One catalog, two ways in
 
-Both Explore sites and an [imported site](../BROWSER_PLUGIN.md) use [the layout catalog](../../assets/js/site/layouts.json). Each record has a stable ID, a name, a description, the game map, a photo, the practice charger count and whether the grid can grow. An imported snapshot can set `layout` to pin the map. Otherwise the launcher chooses one from the location, vehicle hints and charging inventory.
+Both Explore sites and an [imported site](../../v2/site-import/INTEGRATION.md) use [the layout catalog](../../assets/js/site/layouts.json). Each record has a stable ID, a name, a description, the game map, a photo, the practice charger count and whether the grid can grow. An imported snapshot can set `layout` to pin the map. Otherwise the launcher chooses one from the location, vehicle hints and charging inventory.
 
 Both paths use the [same game opening](../../v2/live/preview.rs). After grid sync, the game [resumes the occupied bays](../../v2/live/preview/site/sessions.rs) and runs arrivals, charging, service and departures in real time.
 

@@ -142,6 +142,8 @@ For programmatic control, the existing private `pump` pipe accepts one JSON obje
 
 For mixed layouts, send `{"sites":[...],"watch":[...]}` with the usual [site configurations](../../crates/kwt-server/src/lib.rs). Omit `watch` on subsequent steps to keep the selection or use `[]` for no site detail. The host sends maps on selection changes, ordered by the returned IDs. Each reply includes network totals, shared operations and detailed snapshots for the selected sites. Intermediate events are transient. A protocol adapter that needs all events must consume each relevant tick. The pilot sends an object with a shared RFC 3339 `epoch` and the two sites. It receives full two-site responses.
 
+Add `"checkpoint": true` to a step to get an opaque checkpoint string with the reply. It covers sites outside the watch list. Start a fresh process with `{"restore":"<checkpoint>"}` to get the usual metadata plus the full `restored` state. The next step must start at that tick.
+
 Run the [subscription test](test_scale.py) at scale after building the example. It checks a command, expiration, delivery at every charger and the final meter, postings and exits. CI uses three sites by default.
 
 ```sh
@@ -159,3 +161,63 @@ sh tools/network/test-package.sh
 ```
 
 The long [benchmark](benchmark.py) takes about 66 minutes. It alternates one and ten Quick Charge Express worlds in separate processes, warms up for 60 seconds and then measures 600 seconds at 30 Hz, and reports step-time percentiles, missed deadlines, CPU and memory.
+
+## Verify connected play
+
+Build a matching pair from the checkout root with the [web prerequisites](../../README.md#wasm). The [production runner](check_game.py) checks the entry point, binding and archive digests, serves the game on loopback and installs the private host offline. Set `CARGO_TARGET_DIR` to use a different build directory.
+
+```sh
+npm ci --prefix v2
+npm --prefix v2 exec -- playwright install chromium firefox
+make web
+sh tools/network/test-package.sh
+python3 tools/network/check_game.py --browser chromium --smoke
+# Installed HTTP host, connected game and HUD checks on one pair
+python3 tools/network/check_game.py --browser chromium --connected
+# Bridge recovery and breaker controls
+python3 tools/network/check_game.py --browser chromium --group network
+# Everything, with both the Wasm and the native loopback host
+cargo build --locked -p kwt-company --example game_host
+python3 tools/network/check_game.py --native-host target/debug/examples/game_host
+```
+
+Omit `--browser` to run Chromium and Firefox on the same pair. Each connected case opens the [embedding page](../../examples/connected/connect.js) against the installed host. The fixture controls the clock and can delay replies, replay stale requests or restore the company, while players act through the regular HUD. `--group` runs one CI group, such as `entry`, `catalog`, `upgrades`, `readings`, `service`, `repairs` or `feedback`. The [evidence index](../../spec/HUD_EVIDENCE.md) maps each HUD check to its group.
+
+| Test | Covers |
+| --- | --- |
+| [Smoke](../../v2/tests/solo-3d.mjs) and [two tabs](../../v2/tests/embedded-3d.mjs) | Manage in solo and on the example page: a price change, an observer refusal, a dropped reply with one result on retry, and a handoff. With `--native-host`, the same on a Rust company with sites 23 and 41. |
+| [Two-tab scenario](../../v2/tests/network-3d.mjs) | Explicit stepping and mid-charge recovery. [Explore](../../v2/tests/explore-3d.mjs) and [Frostpeak](../../v2/tests/frostpeak-3d.mjs) run in the full suite. |
+| [Installed power](../../v2/tests/installed-power-3d.mjs) | A handoff during a paused charge, an open breaker, a dropped reply and a host restore. Both players see one interrupted sale. Cycling the main keeps the open branch and the other site online. |
+| [Charging](../../v2/tests/charging-3d.mjs) | A decline, then another driver's admission, pause, restart, resume and stop, with the meter on both tabs and an old Stop replayed after the next car arrives. |
+| [Pricing](../../v2/tests/pricing-3d.mjs) | A charge across 09:00 while operator, host and import limits change. Both tabs reconcile energy, sale and cash. |
+| [Service](../../v2/tests/service-3d.mjs) | Soft and hard reboots, cooldowns, stale requests, Watch, a handoff during a jam, conflicting responders and a restore before one release and invoice. |
+| [Two-tab harness](../../v2/tests/company-page.mjs) | Meters, fees and receipts at exact ticks, and a paused session that keeps its contact and limits until resumed or stopped. |
+
+On Linux without a display the runner starts Xvfb with Mesa. On Ubuntu install `xvfb`, `xauth` and `libgl1-mesa-dri`. Software rendering checks behavior. Measure frame budgets on hardware. Logs and HUD captures go to `target/browser-tests/<browser>/`, with traces and tab screenshots on failure. Firefox under Xvfb skips continuous trace screenshots, which can pass a gigabyte in one scenario. Use a fresh output directory for each evidence run.
+
+For shorter checks, the [Wasm scripts](#run-the-network-without-a-filesystem) build separate test guests. The network fixture uses the Company guest and Trunk's default `dist/`. Set `KWT_GAME_DIST` and `KWT_HOST_ARCHIVE` to test a staged game and an installed archive.
+
+```sh
+cargo test --locked -p kwt-server --lib
+cargo v2-check network::tests
+cargo v2-check live::schedule_test
+sh tools/network/test-wasm.sh
+sh tools/network/test-company.sh
+trunk build --locked
+npm --prefix v2 run test:network
+npm --prefix v2 run test:charging
+```
+
+### Review the same station across roles
+
+Run `python3 tools/network/check_game.py --group hud-review` for each browser. The [comparison](../../v2/tests/hud-review-3d.mjs) uses the [First Street fixture](../../v2/tests/first-street.mjs) at both screen sizes, with mouse and touch, no drivers and no purchases after setup. Open `browser-tests/<browser>/hud/review/index.html` under the build directory. The [main branch jobs](../../.github/workflows/ci.yml) keep these reports even when they pass.
+
+To compare with an approved run, keep its `browser-tests` directory and set `KWT_HUD_BASELINES` to it. The comparison needs the same browser engine, scale and screen list, and matching graphics and fonts. On any changed pixel it saves the expected and actual images and a highlighted difference, then fails. The runner never updates a reference. To compare two saved artifacts without running the game, pass each browser's `hud/review` directory and a new output directory to the [offline comparison](../../v2/tools/compare-hud.mjs). It refuses an existing output directory.
+
+```sh
+node v2/tools/compare-hud.mjs reference/hud/review current/hud/review comparison
+```
+
+### Extended trial
+
+The [extended trial](../../v2/tests/soak-3d.mjs) runs only when selected: `python3 tools/network/check_game.py --browser chromium --soak` for two hours, or `--soak 5` for a five-minute dry run. Every five minutes it switches stations, dispatches one technician, reconciles four sales and restores the host. The full run expects 96 receipts, 192 kWh, $88.32 gross including connector release fees, and 24 invoices of $201.04. It writes `browser-tests/chromium/soak.jsonl` under the build directory with the host digest, browser, frame intervals, memory and checkpoint sizes. Keep it with the manifest and record the GPU and driver.

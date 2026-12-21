@@ -379,6 +379,48 @@
       ],
       "type": "object"
     },
+    "ArrivalRefusal": {
+      "description": "Why a trusted host's runtime arrival was refused. The command outcome\ncarries the snake_case name as its reason.",
+      "oneOf": [
+        {
+          "enum": [
+            "unknown_location",
+            "unknown_model"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "draining",
+          "description": "The company is draining and admits no new drivers.",
+          "type": "string"
+        },
+        {
+          "const": "past_tick",
+          "description": "The tick has already passed. Use a later tick.",
+          "type": "string"
+        },
+        {
+          "const": "invalid_visit",
+          "description": "Empty, longer than 64 bytes, with control characters, or `fleet-`.",
+          "type": "string"
+        },
+        {
+          "const": "duplicate_visit",
+          "description": "Another arrival, or a car already on site, uses this visit.",
+          "type": "string"
+        },
+        {
+          "const": "invalid_energy",
+          "description": "Outside 0.01 to 1000 kWh.",
+          "type": "string"
+        },
+        {
+          "const": "above_battery",
+          "description": "More energy than the car's battery holds.",
+          "type": "string"
+        }
+      ]
+    },
     "AttemptId": {
       "additionalProperties": false,
       "description": "A fitting can be refused or abandoned without ever opening a session.",

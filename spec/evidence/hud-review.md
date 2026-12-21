@@ -4,7 +4,7 @@ The [capture script](../../v2/tests/hud-review-3d.mjs) compares one solo save an
 
 ## Reproduce the station
 
-On 2026-12-20 the Linux run used Xvfb, Mesa software rendering and the shipping 3D defaults. The [browser runner](../CONNECTED_PLAY.md#review-the-same-station-across-roles) writes a gallery and a JSON manifest in each browser’s `hud/review` folder. Keep those directories with their release pair.
+On 2026-12-20 the Linux run used Xvfb, Mesa software rendering and the shipping 3D defaults. The [browser runner](../../tools/network/README.md#review-the-same-station-across-roles) writes a gallery and a JSON manifest in each browser’s `hud/review` folder. Keep those directories with their release pair.
 
 | Input | Value |
 | --- | --- |
@@ -32,7 +32,7 @@ Chromium 149.0.7827.55 completed all 66 captures in 908 seconds. Firefox 151.0 c
 
 ## Installed game coverage
 
-On 20 December 2026 the [installed browser suite](../CONNECTED_PLAY.md#verification) ran 32 scenarios per browser on Linux Mesa. Chromium 149 passed 30 and Firefox 151 passed 23 on the first attempt. The remaining 11 passed on focused reruns. This table counts each scenario once per browser, using its last successful run. The archive columns show SHA-256 prefixes.
+On 20 December 2026 the [installed browser suite](../../tools/network/README.md#verify-connected-play) ran 32 scenarios per browser on Linux Mesa. Chromium 149 passed 30 and Firefox 151 passed 23 on the first attempt. The remaining 11 passed on focused reruns. This table counts each scenario once per browser, using its last successful run. The archive columns show SHA-256 prefixes.
 
 | Game | Host | Chromium | Firefox | What changed |
 | --- | --- | ---: | ---: | --- |

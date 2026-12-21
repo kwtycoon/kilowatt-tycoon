@@ -42,9 +42,9 @@ The [embedding API](spec/EMBEDDING.md) includes runnable Rust, Node and TypeScri
 
 | Goal | Try it |
 | --- | --- |
-| **Explore a site from a charging station management system (CSMS)** | Add [Play in Kilowatt Tycoon](spec/CSMS_INTEGRATION.md) to a location. A snapshot opens a temporary game with that site's equipment, vehicles and limits. Changes stay in the game. After [web setup](#wasm), run `npm --prefix v2 run viewer:mock` in a second terminal and [pick a site](http://127.0.0.1:8794/). |
+| **Explore a site from a charging station management system (CSMS)** | Add [Play in Kilowatt Tycoon](v2/site-import/INTEGRATION.md) to a location. A snapshot opens a temporary game with that site's equipment, vehicles and limits. Changes stay in the game. After [web setup](#wasm), run `npm --prefix v2 run viewer:mock` in a second terminal and [pick a site](http://127.0.0.1:8794/). |
 | **Simulate traffic without graphics** | Run `cargo run --locked -p kwt-server -- scale 10 120 --unpaced` for two simulated minutes across ten sites. Track arrivals, power and energy in the JSON output. Use the [network interface](spec/NETWORK_INTERFACE.md) to issue commands and inspect events. |
-| **Build a charging controller in Rust** | [Control one charging session](spec/EXTERNAL_SIMULATORS.md) in your application. Authorize a driver, cap power at 20 kW and check the meter. Then see where an external charger simulator could fit. |
+| **Build a charging controller in Rust** | [Control one charging session](spec/EMBEDDING.md#first-rust-controller) in your application. Authorize a driver, cap power at 20 kW and check the meter. |
 | **Embed a station, network or company in Rust** | The [standalone examples](tools/network/README.md#embed-the-simulation-in-rust) include their maps and run headlessly. [Connect the browser game to a native Rust company](spec/CONNECTED_PLAY.md#connect-to-a-native-rust-company) or [attach it to a Node application](spec/PROTOCOL_INTEGRATION.md#attach-the-game-to-an-existing-company). |
 | **Share a live network** | Try `cargo v2-dev --network-demo` locally. In a [connected game](spec/CONNECTED_PLAY.md), one player controls the network. Other viewers can follow different vehicles, sites or meters at the same time. |
 | **Test a CSMS or roaming integration** | Run a [live network](tools/network/README.md#run-a-live-network-on-your-own-servers) or embed the [private Wasm package](spec/PROTOCOL_INTEGRATION.md). Connect simulated chargers to a CSMS over OCPP and expose locations, tariffs, sessions and receipts to a roaming partner over OCPI. |
@@ -135,7 +135,7 @@ For your own Node application, [attach the game to an existing company](spec/PRO
 | Build the browser game for local testing | `trunk build --locked` |
 | Install the separate Playwright tools | `npm ci --prefix tests/e2e` |
 | Package the matching game and private host | `make web` |
-| Run the [phone and tablet projects](spec/MOBILE.md#ci-integration) on the packaged game | `python3 tools/network/check_game.py --mobile` |
+| Run the [phone and tablet projects](tests/e2e/README.md#ci-integration) on the packaged game | `python3 tools/network/check_game.py --mobile` |
 | Test offline installation of the host archive | `sh tools/network/test-package.sh` |
 | Verify a [release pair and peer report](tools/network/interop/README.md#verify-a-release-pair) | `make verify-release` |
 

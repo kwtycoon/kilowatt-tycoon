@@ -9,7 +9,7 @@
 * **Separate integration from presentation.** Keep credentials, provider-specific joins and transport in adapters. The game chooses the camera, representative vehicle art and bay placement. Add a shared field only when an actual use case needs it. Record its owner and meaning.
 * **Prove reuse incrementally.** Connect one real producer and one consumer, exercise failures and compare against the original path before extracting more. Leave the game playable at each step.
 
-The [browser handoff](BROWSER_VIEWER.md) composes OCPI Locations and Sessions, optional OCPP measurements and the existing v2 game. The host supplies opening conditions once. The same Bevy world handles everything that follows. The [CSMS guide](CSMS_INTEGRATION.md) walks through the integration.
+The [browser handoff](../v2/site-import/INTEGRATION.md) composes OCPI Locations and Sessions, optional OCPP measurements and the existing v2 game. The host supplies opening conditions once. The same Bevy world handles everything that follows.
 
 ## Where the game runs
 

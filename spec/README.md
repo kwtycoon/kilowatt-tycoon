@@ -11,7 +11,7 @@ Start here. Find your role below, then read only the guides listed for it.
 | I want to | Use | Who owns the world | Guide |
 | --- | --- | --- | --- |
 | Play the game | Solo game | The game, saved on the device | [Quick start](../README.md#quick-start) |
-| Open one of my real sites in the game | Site handoff: an iframe, extension or local viewer | The game, after a one-time copy that is never saved | [Site import](../v2/site-import/README.md) |
+| Open one of my real sites in the game | Site handoff: an iframe, extension or local viewer | The game, after a one-time copy that is never saved | [Site import](../v2/site-import/INTEGRATION.md) |
 | Run a live network that people watch and operate | Connected game with a Company | Your host program | [CONNECTED_PLAY.md](CONNECTED_PLAY.md) |
 | Connect a live simulation to a CSMS, an eMSP or a utility | `@kwt/host` or `kwt-company` with the protocol adapters | Your host program | [PROTOCOL_INTEGRATION.md](PROTOCOL_INTEGRATION.md) |
 | The same, without writing a host | The live network host, `examples/online.mjs` | The host, saved in its state folder | [Network tools](../tools/network/README.md#run-a-live-network-on-your-own-servers) |
@@ -71,16 +71,16 @@ There is no migration. To change the Company interface, follow [changing the emb
 - [PROTOCOL_INTEGRATION.md](PROTOCOL_INTEGRATION.md): packages, compatibility, the Company clock, OCPP, OCPI, checkpoints and recovery. Ships in `@kwt/host` as its README.
 - [EMBEDDING.md](EMBEDDING.md): entry points, named values and layouts in Node and Rust.
 - [PROTOCOL_SUPPORT.md](PROTOCOL_SUPPORT.md): every OCPP action and OCPI module, with test coverage.
-- [NETWORK_INTERFACE.md](NETWORK_INTERFACE.md): IDs, commands and the event journal.
+- [NETWORK_INTERFACE.md](NETWORK_INTERFACE.md): who decides what, IDs, commands and the event journal.
 - [CONNECTED_PLAY.md](CONNECTED_PLAY.md): the connected game and its page functions.
-- [Site import](../v2/site-import/README.md): the one-time site handoff, extension and local viewer.
+- [Site import](../v2/site-import/INTEGRATION.md): the one-time site handoff, extension and local adapter. [Code map and tests](../v2/site-import/README.md).
 - [Network tools](../tools/network/README.md): the live network host, native scale runs and verification.
 
 **Contributors** (how the game and engine are built)
 
 - [ARCHITECTURE.md](ARCHITECTURE.md): owners, schedule, save boundary and [small verification loops](ARCHITECTURE.md#small-verification-loops).
 - [ENGINE.md](ENGINE.md): inside `kwt-engine`: the tick, visits, power, money, faults and known issues.
-- [MOBILE.md](MOBILE.md): touch input and browser tests.
+- [MOBILE.md](MOBILE.md): touch input, UI scale and the low graphics setting. Browser tests are in [tests/e2e](../tests/e2e/README.md).
 - [Locations](levels/README.md) and [map authoring](levels/AUTHORING.md).
 
 **Game rules** (current simulation and gameplay)

@@ -1,6 +1,6 @@
 # Launch the game from a location
 
-Use the [browser plugin spec](../../spec/BROWSER_PLUGIN.md) for a locations list in an existing SaaS, or the [CSMS recipe](../../spec/CSMS_INTEGRATION.md) to add a button directly. The [browser design](../../spec/BROWSER_VIEWER.md) covers ownership, units and refresh. For a trial with your own API, see the [read-only adapter](../../spec/VIEWER_LOCAL.md).
+The [integration guide](INTEGRATION.md) covers the snapshot, messages, maps, the browser extension and the local adapter for your own API. It ships in the offline kit as `docs/INTEGRATION.md`. This page maps the code and shows how to build and test it.
 
 | Code | Responsibility |
 | --- | --- |
@@ -12,26 +12,6 @@ Use the [browser plugin spec](../../spec/BROWSER_PLUGIN.md) for a locations list
 | [Game launcher](../../assets/js/launch.js) and [site projection](../../assets/js/site/) | Receive one snapshot, validate it and discard the transient handoff. Shipped as part of the normal game. |
 | [v2 opening](../live/preview/site.rs) and [sessions](../live/preview/site/sessions.rs) | Use the real grid, charger index and Bevy entities. Resume connected drivers once and let the game run. |
 | [Demand](../../crates/kwt-company/src/resources/demand.rs) and [road traffic](../../src/systems/ambient_traffic.rs) | Apply the selected arrival frequency to both customers and drive-bys. |
-
-## What to plan for
-
-- **It is a one-time copy.** Later changes in your system don't reach the game, and nothing the player does comes back. Mount the game again to refresh. It is never saved, so a reload starts from a new snapshot.
-- **Watch the units.** Connector ratings are in watts. Limits and readings are in kW. Session energy and battery size are in kWh. `location` is an OCPI 2.3.0 Location, and a bare Location also works.
-- **The game picks the map** unless you set `layout`. First Street, QuickCharge, Fleet Plaza and Canal Street are `adaptive` in the [layout catalog](../../assets/js/site/layouts.json) and grow to fit your charger count. Scooter Alley, Marina, Frostpeak and Dirtworks have fixed bays. Unfamiliar plug types are drawn as the closest model and reported as a warning.
-- **Add your own timeout.** If a browser policy blocks the iframe, `mountSite` reports nothing.
-- **Check data before sending it** with `validateSnapshot` from [index.mjs](index.mjs). It returns the chosen layout and warnings, or throws an error with a `code` and `field`.
-
-```mermaid
-sequenceDiagram
-    participant H as Your page
-    participant G as Game iframe
-    H->>G: Load game URL with #embed=your origin
-    G->>H: kwt:ready (request_id)
-    H->>G: kwt:open (site snapshot)
-    G->>H: kwt:accepted (layout, cabinets)
-    G->>H: kwt:started (positions, warnings)
-    Note over H,G: Or kwt:error (code, field). Nothing follows either one.
-```
 
 ## Run from the repository root
 

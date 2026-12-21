@@ -1,6 +1,6 @@
 # Kilowatt Tycoon 2
 
-**Start with an existing site.** After the [WASM setup](../README.md#wasm), run `npm --prefix v2 run viewer:mock` from the repository root and pick a [location](http://127.0.0.1:8794/). Each click starts a temporary company in the regular 3D game, with its own real-time clock and local F2 feed. [Connect a CSMS](../spec/CSMS_INTEGRATION.md) or see the [code map and tests](site-import/README.md).
+**Start with an existing site.** After the [WASM setup](../README.md#wasm), run `npm --prefix v2 run viewer:mock` from the repository root and pick a [location](http://127.0.0.1:8794/). Each click starts a temporary company in the regular 3D game, with its own real-time clock and local F2 feed. [Connect a CSMS](site-import/INTEGRATION.md) or see the [code map and tests](site-import/README.md).
 
 From the repository root, run `cargo v2` on desktop or [`trunk serve`](../README.md#wasm) for the browser. Both launch the main game with its existing `ChargeOpsPlugin`, [3D renderer](live/mod.rs), TMX maps and company ledger. The browser uses WebGL 2 forward rendering and FXAA. Plain `cargo run` also starts in 3D. Use `cargo run --locked -- --2d` or the browser's **Play in 2D** link for the classic game.
 
@@ -354,7 +354,7 @@ The utility view compares apparent grid import against the site's dispatch limit
 
 ## Verification and footage
 
-The [production browser checks](../spec/CONNECTED_PLAY.md#verification) run the release game with an offline install of the host. Use `python3 tools/network/check_game.py --browser chromium --smoke` for solo, controller and observer pricing after `make web`.
+The [production browser checks](../tools/network/README.md#verify-connected-play) run the release game with an offline install of the host. Use `python3 tools/network/check_game.py --browser chromium --smoke` for solo, controller and observer pricing after `make web`.
 
 [Frostpeak Resort](FROSTPEAK.md) includes an equipped preview and controls for [Mallard’s 30-second short](FROSTPEAK-SCRIPT.md). Use `cargo v2-dev --frostpeak=takeoff` to start at the duck call. Press Esc to play.
 

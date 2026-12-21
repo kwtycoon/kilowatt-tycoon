@@ -28,7 +28,7 @@ The [server](../examples/connected/serve.mjs) binds to loopback and admits local
 
 The page sends one poll at a time. It retries a lost command reply once with the same request numbers. If an observation times out after 30 seconds, the page also retries once with the same tab, tick and event cursor. This lets a slow first render finish without losing control. A refused observation or a failed retry disconnects the tab and starts a fresh session.
 
-The host retains 64 results per tab. It refuses expired or conflicting request IDs and expires inactive tabs after two minutes. A repeated request returns the saved result. A new request can repeat the same action. To demonstrate restart, the [offline tests](../tools/network/test-connected.mjs) checkpoint the company, grants and reply history together after the first scheduled step, replace the host, then retry the request. Persist this complete private record atomically before acknowledging durable writes. A host that also uses adapters must include their state and outstanding peer requests as described in [protocol integration](PROTOCOL_INTEGRATION.md).
+The host follows the [player session policy](PROTOCOL_INTEGRATION.md#player-sessions-without-node): a repeated request returns the saved result, and an expired or conflicting one is refused. A new request can repeat the same action. The [offline tests](../tools/network/test-connected.mjs) checkpoint the company, grants and reply history together after the first step, replace the host and retry. Persist that whole private record, plus any adapter state and outstanding peer requests, atomically before acknowledging durable writes.
 
 To use your own company, [attach the Node server](PROTOCOL_INTEGRATION.md#attach-the-game-to-an-existing-company) with `serve(directory, { host: new Host(company) })`. Your scheduler retains control of time and your application owns shutdown. You can also use `Host.join`, `Host.poll` and `Host.leave` with your own private transport.
 
@@ -156,7 +156,7 @@ fn poll(
 
 1. Construct `PlayerSessions::new(&company)` once. Compare the game’s `networkCompatibility()` JSON with `Company::compatibility()?`, then call `players.join(token, now_ms)?` for each authenticated connection. The host supplies a fresh opaque token and integer Unix milliseconds. Only admit users allowed to see and operate the entire company. The first tab controls it. Other tabs can request control.
 2. Poll with `{}` for the opening frame. On later polls send `{"tick":42,"cursor":8,"batch":null}` using the last delivered tick and event cursor. Replace `null` with the decoded `networkTakeIntents()` object when present. Send only the response to that connection. The [page](../examples/connected/connect.js) applies the optional snapshot, current grant and replies in order. At the same tick a valid cursor allows a response without a snapshot. An expired cursor or future tick triggers a full resync and refuses new writes from that view.
-3. Keep the simulation on one scheduler. Call `players.leave(token)` on disconnect. Use `players.expire(now_ms)` during idle periods. Poll and join also expire connections inactive for more than two minutes. The policy limits each company to 16 connections and each tab to 64 remembered submissions.
+3. Keep the simulation on one scheduler. Call `players.leave(token)` on disconnect and `players.expire(now_ms)` when idle. Poll and join also expire idle connections. The limits are in [player sessions](PROTOCOL_INTEGRATION.md#player-sessions-without-node).
 4. Persist `players.checkpoint(&company)?` in the same private transaction as the company, adapters and outstanding work. A company checkpoint alone omits connection tokens and retry records. Use `PlayerSessions::restore(&company, &saved)?` before the first retry. The policy checks the network ID, start epoch, tick, event cursor and grant consistency. Keep saved records from separate forks together with their own company even if those coordinates match.
 
 For restricted site access or a different ownership policy, implement your own handler. The game and the host use the same [player messages](../crates/kwt-company/src/player.rs). Serialize `kwt_company::player::Control` separately for each connection. Decode the string from `networkTakeIntents()` with `serde_json::from_str::<kwt_company::player::Batch>`. The decoder checks the complete envelope, up to 32 requests and strictly increasing positive request numbers.
@@ -214,11 +214,9 @@ Sustained critical heat can trip a station. An overload record with a nonempty `
 
 Each site publishes `weather` with the current condition, base temperature in Fahrenheit and two forecast periods. The [engine](../crates/kwt-engine/src/weather.rs) applies the location’s climate offset once. Continuous stations advance every eight hours from their initial local schedule. A clock adjustment changes local daylight without rerolling the forecast. Restoring the station preserves its forecast and random stream. Hover the temperature for the outlook and its effects.
 
-Both kinds of solar use local daylight multiplied by 100% in sun, 60% under clouds, 30% in rain, 90% in cold and 120% during a heatwave. These are the solo game’s balance settings. A 25 kW array at 16:00 produces 6.25 kW in sun or 3.75 kW under clouds. At night it produces zero. The meter accounts for local consumption, storage, curtailment and sales after this adjustment.
+Solar follows local daylight and the [weather multipliers](GAMEPLAY.md#weather-and-news) of the solo game. The meter accounts for local consumption, storage, curtailment and sales after that.
 
-Select an installed charger and use **Open breaker** in its inspector to cut power to that charger. Use **Manage → Power controls → Open main breaker** to cut power to all chargers at the current site. Only the player with control can operate the breakers. Observers see the results. The main leaves other sites running.
-
-Use **Close breaker** or **Close main breaker** to restore supply. Both handles must be closed for a charger to receive power. An open breaker interrupts the sale at the current meter reading. Closing it keeps any availability withdrawal or load limit in force. For a temporary pause that keeps the customer's session open, use the session pause control.
+**Open breaker** in a charger's inspector cuts that charger. **Manage → Power controls → Open main breaker** cuts every charger at the current site and leaves other sites running. Only the controller can operate them. A charger needs both handles closed. An open breaker ends the sale at the current meter reading. Closing it keeps any withdrawal or load limit. To pause and keep the session open, use the session pause control.
 
 Manage → Power controls can cap grid purchases for 15 minutes. The operator and utility each own one ceiling at the site meter. The host publishes both in `import_limits`, the lower active value in `import_limit_kw` and actual draw in `grid.current_kw`. Clearing a preset removes only the operator ceiling. Cabinet limits and the charging power target stay in force.
 
@@ -240,68 +238,4 @@ A host with additional sidewalk pedestrians may include an optional `people` obj
 
 ## Verification
 
-Build a matching pair from the checkout root with the [web prerequisites](../README.md#wasm). The [production runner](../tools/network/check_game.py) checks the entry point, binding and archive digests, then serves the game on loopback. It installs the private host offline. Set `CARGO_TARGET_DIR` to use a different build directory.
-
-```sh
-npm ci --prefix v2
-npm --prefix v2 exec -- playwright install chromium firefox
-make web
-sh tools/network/test-package.sh
-python3 tools/network/check_game.py --browser chromium --smoke
-# Run the installed HTTP host, connected game and HUD checks on one pair
-python3 tools/network/check_game.py --browser chromium --connected
-# Focus on recovery at the bridge and the breaker controls
-python3 tools/network/check_game.py --browser chromium --group network
-# Run the full suite with both the Wasm and native loopback hosts
-cargo build --locked -p kwt-company --example game_host
-python3 tools/network/check_game.py --native-host target/debug/examples/game_host
-```
-
-The `--connected` run reuses the verified web build. Each connected case loads the offline-installed host and opens the [embedding page](../examples/connected/connect.js) over loopback. The fixture controls the simulation clock and can delay replies, replay stale requests or restore the company. Players act through the regular HUD. Omit `--browser` to run Chromium and Firefox on the same pair. The branch matrix stays at six jobs.
-
-Use the [evidence index](HUD_EVIDENCE.md) to find a focused check. For example, `--group entry` covers startup and local camera controls. `--group catalog` exercises the building options and `--group upgrades` checks purchases. `--group readings` covers the energy bill and connector bench. For repairs, quotes and stale replies use `--group service`, `--group repairs` or `--group feedback`. Run the complete suite for the release audit. The separate `network` group includes the direct bridge test used to force exact frame timing.
-
-The [installed power test](../v2/tests/installed-power-3d.mjs) hands over control during a paused charge. It opens the charger breaker, drops the HTTP reply and restores the host before retrying. Both players must see one interrupted sale. Cycling the station main must preserve the open charger breaker and leave the other site online. The test compares the journal and account balances with the host report.
-
-The smoke run opens Manage in [solo](../v2/tests/solo-3d.mjs) and in [two tabs on the example page](../v2/tests/embedded-3d.mjs). It applies a price, refuses an observer edit, drops a reply, verifies one result on retry and hands off control. The full run adds [Explore](../v2/tests/explore-3d.mjs), [Frostpeak](../v2/tests/frostpeak-3d.mjs) and a [two-tab scenario](../v2/tests/network-3d.mjs) with explicit stepping and mid-charge recovery. The [charging test](../v2/tests/charging-3d.mjs) follows a decline and a different driver's admission, pause, restart, resume and stop. It checks the meter on both tabs and replays the old Stop after the next car arrives.
-
-With `--native-host FILE` the [loopback test](../v2/tests/embedded-3d.mjs) repeats the lost reply, observer refusal, handoff and release on a native Rust company. It also checks site IDs 23 and 41. Omit this option for the installed Wasm host only.
-
-The [pricing test](../v2/tests/pricing-3d.mjs) crosses 09:00 with a car charging. Both tabs reconcile energy, sale and cash while the operator, host and site import limits change. The [service test](../v2/tests/service-3d.mjs) checks soft and hard reboots, cooldowns, stale requests and an observer returning during on-site work. It also tests local Watch, handoff during a jam, conflicting responders and restore before a single release and invoice.
-
-The [two-tab harness](../v2/tests/company-page.mjs) loads the installed host in the test process to compare meters, fees and receipts against exact ticks. The example page runs its own clock. A controller can pause a single charging session in the inspector. A paused session retains its contact and its previous limits, including any zero limit. Resume clears only the pause. Stop closes the sale, even while paused. An observer can inspect the same visit and meter.
-
-Use `--browser firefox` to repeat one browser. On Linux without a display the runner starts Xvfb and uses Mesa. Install `xvfb`, `xauth` and `libgl1-mesa-dri` on Ubuntu. Use software rendering for functionality and measure frame budgets on hardware. The runner saves logs and HUD captures under `target/browser-tests/<browser>/` and retains traces and tab screenshots on failure. Firefox under Xvfb skips continuous trace screenshots, which can exceed a gigabyte in one scenario. Use a fresh output directory for each evidence run.
-
-### Review the same station across roles
-
-Run `python3 tools/network/check_game.py --group hud-review` for both browsers. The [comparison](../v2/tests/hud-review-3d.mjs) uses the same [First Street fixture](../v2/tests/first-street.mjs) as the handoff test. It visits both sizes with mouse and touch, no drivers and no player purchases after setup. Open `browser-tests/<browser>/hud/review/index.html` under the build directory. Click any preview to see the original. The [main branch jobs](../.github/workflows/ci.yml) retain these reports even when they pass.
-
-The first capture records the build digests, input state and images for review. Keep the full `browser-tests` directory from an approved run separately. To compare against it, set `KWT_HUD_BASELINES` to that directory on the next run. A comparison requires the same browser engine, scale and screen list. It saves the expected and actual images and a highlighted pixel difference before failing on any change. The report locates the smallest rectangle containing all changed pixels from the upper left. The reference and current run each have a link to their build and capture details. Use matching browser, graphics and font environments. Inspect differences in the moving scene and HUD before approving new captures. The runner never updates a reference.
-
-To review two saved artifacts without running the game again, extract each browser’s `hud/review` directory with its PNGs and `captures.json`. Pass the reference first, then the newer run and a new directory for the report. From the repository root with the [web dependencies](../v2/package.json) installed, run
-
-```sh
-node v2/tools/compare-hud.mjs reference/hud/review current/hud/review comparison
-```
-
-Open `comparison/index.html`. The [offline comparison](../v2/tools/compare-hud.mjs) applies the same checks and exits with an error for changed pixels. It refuses to reuse an existing output directory and leaves the two input folders intact.
-
-### Extended trial
-
-The [extended trial](../v2/tests/soak-3d.mjs) runs only when explicitly selected. For one two-hour run on a release pair, use `python3 tools/network/check_game.py --browser chromium --soak`. Add `5` after `--soak` for a five-minute dry run. Every five minutes it switches between two stations, dispatches one technician, reconciles four sales and restores the host. The full run expects 96 receipts, 192 kWh, $88.32 gross including connector release fees and 24 invoices of $201.04.
-
-The runner writes `browser-tests/chromium/soak.jsonl` under the build directory. It records the host digest, browser, frame intervals, Node memory, Linux browser memory when available, and the size of each checkpoint. Keep this file alongside the manifest and record the GPU and driver. A software renderer can verify the transactions but cannot establish a hardware frame budget.
-
-For shorter development checks, the [Wasm scripts](../tools/network/README.md#run-the-network-without-a-filesystem) build separate test guests. The network fixture below uses the Company guest and the default `dist/` from Trunk. Set `KWT_GAME_DIST` and `KWT_HOST_ARCHIVE` to test a staged game and an installed archive directly.
-
-```sh
-cargo test --locked -p kwt-server --lib
-cargo v2-check network::tests
-cargo v2-check live::schedule_test
-sh tools/network/test-wasm.sh
-sh tools/network/test-company.sh
-trunk build --locked
-npm --prefix v2 run test:network
-npm --prefix v2 run test:charging
-```
+The browser runner, test coverage, HUD review and extended trial are in [verify connected play](../tools/network/README.md#verify-connected-play).

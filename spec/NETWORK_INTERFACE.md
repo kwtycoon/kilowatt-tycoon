@@ -6,16 +6,22 @@ The host owns access checks, network-wide control grants, scheduling, persistenc
 
 ## Charging protocols
 
-Use the [Company package and runnable example](PROTOCOL_INTEGRATION.md) for connected integrations. The simulation exposes typed operations and measurements. The adapters implement the protocol lifecycles and keep their own checkpoints.
+The adapters ([kwt-ocpp](../crates/kwt-ocpp/src/lib.rs), [kwt-ocpi](../crates/kwt-ocpi/src/lib.rs), [kwt-openadr](../crates/kwt-openadr/src/lib.rs)) turn protocol messages into the typed operations below and keep their own checkpoints. Keep one set beside the authoritative Company, whatever the number of tabs. A connected browser only reads game snapshots and sends player actions. The solo game uses the same adapters against a local CSMS, eMSP and feed. [PROTOCOL_SUPPORT](PROTOCOL_SUPPORT.md) lists what each one supports, and [the Company guide](PROTOCOL_INTEGRATION.md) shows how to attach them.
 
-| Protocol | Adapter | Used by |
+## Who decides
+
+The host authorizes every player command and every [adapter request](PROTOCOL_INTEGRATION.md#authority-and-outcomes). The site simulation checks it again at the next completed tick. A browser can request an action but cannot report that a car has parked, seated a connector or left a bay.
+
+| Decision | Who writes it | Rule |
 | --- | --- | --- |
-| OCPP 1.6J | [kwt-ocpp](../crates/kwt-ocpp/src/lib.rs), one station per physical cabinet | the [solo game](../src/protocols/ocpp.rs) with a local CSMS and every connected host |
-| OCPP 2.0.1 | The same station lifecycle with the [2.0.1 catalogue](../crates/kwt-ocpp/src/v201.rs) | every connected host |
-| OCPI 2.3.0 | [kwt-ocpi](../crates/kwt-ocpi/src/lib.rs), one CPO per network | the [solo game](../src/protocols/ocpi.rs) with a local eMSP and every connected host |
-| OpenADR 3.1.0 | [kwt-openadr](../crates/kwt-openadr/src/lib.rs), one VEN per network | the [solo game](../src/openadr.rs) as a feed and every connected host that has a VTN |
+| Contact, faults and delivery | The site simulation | No power before the connector is seated and the visit is admitted. No command bypasses isolation, an open breaker or a technician hold. |
+| Admission on a `supervised` site | One authority: the CSMS over OCPP, the eMSP over OCPI, or the host's own `authorize` | Only a driver who is already plugged in can be admitted. A late or mismatched approval has no effect. See [choosing the admission authority](PROTOCOL_INTEGRATION.md#ocpi-230-per-network). |
+| Charger output | Player or host, a CSMS profile, OCPI profiles and driver preferences | Each source owns one named ceiling. The lowest active ceiling applies. Clearing one leaves the others. |
+| Site import | The utility over OpenADR (`import`) and the operator or player (`operator_import`) | The lower active ceiling applies at the site meter. |
+| Inventory and tariffs | Player or host | The OCPI adapter publishes them. A partner that receives a tariff cannot edit it. |
+| Repairs and dispatch | Player or host | The network assigns one technician across sites. The site performs the repair and releases the bay. |
 
-The game shares the Rust protocol types. A connected browser only consumes game snapshots and sends player actions. Keep one set of adapters alongside the authoritative Company regardless of the number of tabs. The [live network host](../examples/connected/online.mjs) connects them to real peers.
+The simulated driver token (`VID:<vehicle>`) is visible to observers and kept in exports. It identifies a car or a remote start and grants no console permission.
 
 ## Names and lifetimes
 
@@ -32,7 +38,7 @@ Supply a durable, unique `NetworkId` to `Network::with_id` or `Company::with_id`
 
 Use `network.locations()` for named locations, tariffs and live outlets, `network.equipment()` for typed inventory and `network.outlet(charger_id)` for current status, register, limits, reservations and physical contact. A `Contact` binds a site-local visit to its attempt, `connected_tick` and optional session. It remains available during physical release. Check `charging` to distinguish a live session from a closed one whose connector is still seated. The zero-based outlet index, game entity, vehicle name and display label are local implementation details.
 
-Sites using `supervised: true` can set `admission_timeout_ticks` to a positive integer. For example, `900` allows 30 seconds at 30 Hz. The server denies an unanswered contact at `connected_tick + admission_timeout_ticks` before exposing that tick to the host. The refusal closes the authorization once. The driver releases the cable normally. Omit this field when the host handles expiry.
+A `supervised` site can expire unanswered contacts with [`admission_timeout_ticks`](PROTOCOL_INTEGRATION.md#start-a-company).
 
 ## Submit commands between fixed steps
 
@@ -103,7 +109,7 @@ Every full or filtered frame carries the same [UTC clock](PROTOCOL_INTEGRATION.m
 
 Checkpoint the owner between completed ticks. Restore with the matching `Network::restore` or `Company::restore`. Persist the checkpoint and the host's corresponding consumer state together. The network-level `delivered_wh` field always sums the lifetime meter readings of every installation, including retired equipment and sites outside the current view. The checkpoint includes the namespace, installation and session counters, active attempts and permits, meter registers, holds, ordered history and cursor. Restore validates the saved layout revision, equipment, occupants and history before returning the replacement world. It emits no synthetic installation, admission or sale.
 
-Only network checkpoint format **8** is supported. It preserves breaker positions, pending restarts, tick zero in UTC, each site's offset, traffic profile, demand settings, session pause and independent power limits. A work order names the exact installed charger. Each station uses checkpoint **5** with its own forecast and operating policy. The game also requires Company checkpoint **3** with the response schedule for transformer fires. Restore a complete group with its [matching runtime](PROTOCOL_INTEGRATION.md#compatibility-and-upgrades).
+Only the current format, [`Network::CHECKPOINT_VERSION`](../crates/kwt-server/src/checkpoint.rs), restores. It keeps breaker positions, pending restarts, tick zero in UTC, each site's offset, traffic profile, demand settings, session pauses and separate power limits. A work order names the exact installed charger. Each station checkpoint ([`StationCheckpoint::VERSION`](../crates/kwt-engine/src/headless/station/checkpoint.rs)) keeps its own forecast and operating policy. The game also needs the Company checkpoint, which includes the response schedule for transformer fires. [Compatibility and upgrades](PROTOCOL_INTEGRATION.md#compatibility-and-upgrades) lists the current numbers. Restore a complete group with its matching runtime.
 
 Run these from the workspace root with the [matching Wasm tools](../tools/network/README.md#run-the-network-without-a-filesystem).
 

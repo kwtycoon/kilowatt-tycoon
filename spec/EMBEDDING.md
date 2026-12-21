@@ -6,43 +6,12 @@
 | --- | --- | --- |
 | One headless station | `kwt_engine::headless::Station` with the `northstar` feature | [Run a shift](../crates/kwt-engine/examples/station.rs) |
 | Multiple stations, commands and event history | `kwt_server::Network` | [Change a limit and restore](../crates/kwt-server/examples/multi_site.rs) |
+| Your own charging controller | `kwt_server::Network` with supervised sites | [First Rust controller](#first-rust-controller) |
 | Playable company in Rust | `kwt_company::Company` and `kwt_company::player::PlayerSessions` | [Native browser host](CONNECTED_PLAY.md#connect-to-a-native-rust-company) |
 | Playable company in Node | `Host.live` and `serve` from `@kwt/host/node` | [Attach an existing company](PROTOCOL_INTEGRATION.md#attach-the-game-to-an-existing-company) |
 | An existing backend with its own runtime | `serve` and `PlayerHost` from `@kwt/host/serve` | [Async transport](PROTOCOL_INTEGRATION.md#serve-the-page-with-a-different-backend) |
 | Worker or another Wasm runtime | `initSync` and `createCompany` from `@kwt/host` | [Initialize the guest](PROTOCOL_INTEGRATION.md#start-a-company) |
 | Charging management and roaming | `kwt_ocpp::Station` and `kwt_ocpi::Cpo` in Rust, `createStation` and `createCpo` in Wasm | [Rust](../examples/protocol_host.rs) · [Node](../examples/connected/protocol-host.mjs) · [Supported operations](PROTOCOL_SUPPORT.md) |
-
-## Start the regular browser game from Node
-
-After [web setup](../README.md#wasm), run `make web`. From the checkout root install the private archive in a separate application directory.
-
-```sh
-npm install --prefix ./target/embed --offline --ignore-scripts --no-audit --no-fund ./target/kwt-host.tar.gz
-```
-
-Save this as `target/embed/main.mjs` and run `node target/embed/main.mjs` from the checkout root.
-
-```js
-import { Host, Layout, serve, TrafficProfile } from '@kwt/host/node'
-
-const host = Host.live({
-  networkId: 'my-network',
-  sites: [
-    { site: 23, layout: Layout.Express, seed: 42, traffic_profile: TrafficProfile.Accelerated },
-    { site: 41, layout: Layout.Edison, seed: 37, traffic_profile: TrafficProfile.Accelerated },
-  ],
-})
-const server = await serve('./target/kwt-game-web', { host })
-const timer = setInterval(() => host.wake(Date.now()), 100)
-console.log('http://127.0.0.1:' + server.address().port + '/?network')
-process.once('SIGINT', () => server.close())
-server.once('close', () => {
-  clearInterval(timer)
-  host.company.free()
-})
-```
-
-Open the printed link twice. The first tab controls the company. The second can inspect any site and request control. If your application already advances the company, omit the timer. This loopback example admits local users and keeps state in memory. Supply authentication and durable storage for deployment.
 
 ## Named values and message contracts
 
@@ -154,6 +123,35 @@ try {
 
 To add the game to the same simulation, pass `new Host(group.company)` to `serve`. On successful attachment the group owns the company and adapters. Free the group once after shutting down clients and timers. If attachment throws, the caller still owns the company. For different OCPP versions on one network, use `createStation` for each cabinet and pass the stations and `createCpo(company)` to the group constructor. Reconcile the station list after installation changes.
 
+## First Rust controller
+
+The [controller example](../crates/kwt-server/examples/controller.rs) runs one visit at Quick Charge Express. Your code decides whether to admit the driver and how much power to allow. KWT moves the car, connects the cable and meters what the vehicle receives.
+
+```sh
+cargo run --locked -p kwt-server --example controller
+```
+
+```text
+visit-00000 plugged in at 0 kW. Authorizing this attempt.
+Delivering 138.0 kW. Requesting a 20 kW cap.
+Now delivering 20.0 kW. Meter advanced from 1.28 to 1.46 Wh.
+At 83.3 s the session ended with 350.00 Wh delivered.
+```
+
+Change `CAP_KW` to `40.0` and the same 350 Wh ends 51.9 s into the run, which includes the drive to the bay and plugging in. To start your own project, copy the example into `src/main.rs` and add [`kwt-server`](../tools/network/README.md#embed-the-simulation-in-rust) from the same revision. Maps are bundled.
+
+The example wraps one site in `kwt_server::Network` with `supervised: true` and `arrivals_until: 1`, so one vehicle arrives at tick zero and waits at zero power for your answer. After each `network.step()`, read `network.events_since(cursor)`, submit decisions with `network.apply` and move the cursor to `batch.through`. A command can add events at the same tick; the next batch includes them.
+
+| KWT reports | The controller |
+| --- | --- |
+| `AuthorizationRequested` | Returns `Operation::Authorize` with the same `attempt` and `visit`. |
+| `ChargingStarted` | Saves the session ID so later readings belong to this charge. |
+| `MeterUpdated` above 20 kW | Applies a named `Operation::Constraint` to the charger. |
+| The next `MeterUpdated` | Checks power is at most 20 kW and the register advanced. |
+| `ChargingStopped` | Reads the session's `energy_wh`. The cabinet's `meter_wh` carries over to the next driver. |
+
+A limit is a ceiling: KWT applies the lowest active ceiling together with vehicle and site limits. The constraint stays on the charger until its `until` tick, or until you send the same `source` with `kw: None`. The host API takes the same operation as JSON: `{ "kind": "constraint", "charger": { "location": 1, "serial": 1 }, "source": "controller", "kw": 20, "until": null }`. See [commands and events](NETWORK_INTERFACE.md) for targeting, outcomes and recovery.
+
 ## Embed directly in Rust
 
 Use `kwt-company` with its default features. This development revision is available from Git. Keep the libraries, host and game on the [same revision](PROTOCOL_INTEGRATION.md#compatibility-and-upgrades). Use a tested release tag when one is available.
@@ -203,17 +201,6 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ## Connect your own transport
 
-Check `networkCompatibility()` against `Company::compatibility()` or the corresponding fields in `release_manifest()` before granting access. The built-in policy assumes all connections can see all sites and are eligible for control. Use a [custom handler](CONNECTED_PLAY.md#handle-a-batch-in-rust) for narrower permissions.
-
-| Operation | Rust | Node |
-| --- | --- | --- |
-| Join a tab | `players.join(token, now_ms)?` | `host.join(now)` returns a token |
-| Get the first frame | `players.poll(&mut company, token, now_ms, PollRequest::default())?` | `host.poll(token, now, {})` |
-| Read updates and submit input | `players.poll(&mut company, token, now_ms, request)?` | `host.poll(token, now, { tick, cursor, batch })` |
-| Disconnect | `players.leave(token)` | `host.leave(token)` |
-| Save without adapters | Store `company.checkpoint()?` and `players.checkpoint(&company)?` together | `host.checkpoint()` |
-| Resume | `Company::restore` then `PlayerSessions::restore` | `Host.restore(record)` |
-
-Send the last displayed tick and event cursor plus the decoded result of `networkTakeIntents()`. Apply any `snapshot` and `resync` flag with `networkSnapshot`, the grant with `networkControl` and each private reply with `networkOutcome`. A pending command requires an observed physical result. Retry lost responses with the same connection, request numbers, revision and intents. The [page script](../examples/connected/connect.js) demonstrates this loop.
+Check `networkCompatibility()` against `Company::compatibility()` or `release_manifest()` before granting access. The built-in policy lets every connection see every site and request control; use a [custom handler](CONNECTED_PLAY.md#handle-a-batch-in-rust) for narrower permissions. In Rust, `players.join`, `players.poll` and `players.leave` are the loop shown above. To save without adapters, store `company.checkpoint()?` and `players.checkpoint(&company)?` together and resume with `Company::restore` then `PlayerSessions::restore`. In Node and other runtimes, follow [player sessions without Node](PROTOCOL_INTEGRATION.md#player-sessions-without-node) and the [page script](../examples/connected/connect.js).
 
 For OCPP and OCPI, attach adapters to **the same company**. Route only authenticated peer messages to them. Synchronize after stepping, keep each charger's OCPP socket open [only while it is reachable](PROTOCOL_INTEGRATION.md#lost-radio-links), check each requested action and store all records atomically. In Node use `group.checkpoint(host.playerState())` and [restore the group](PROTOCOL_INTEGRATION.md#save-and-resume). Keep the adapters, credentials, player tokens and saved group private. Only the public game files and page script belong on the browser origin.

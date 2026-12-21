@@ -28,13 +28,21 @@ The public integration API covers the [standalone Rust entry points](../tools/ne
 
 | Signal | What a host should check |
 | --- | --- |
-| `format` | Release manifest schema, currently 1. Reject unknown formats before interpreting the fields. |
-| `game`, `company` | Software versions. The installed example pairs them exactly before issuing a grant. Two older builds both reported `0.1.0` with different interfaces. Check the remaining fields too. |
-| `interface` | Game commands, outcomes and snapshots evolve together. Revision 10 adds the game action `set_strategy` for a direct selection. Its `control` and zero-based `step` select a position on the existing station control scale. The `strategy` action still adjusts by one increment. Revision 9 adds each charger's [link state](RF.md), its `offline` flag and the `charger_link_changed` event, and replaces the snapshot's radio readings. Revision 7 adds the main and individual breaker positions, effective isolation and restart state. It requires each site’s [weather and independent operator and utility limits](NETWORK_INTERFACE.md#consume-a-consistent-stream). It includes the delivered energy rate and the physical contact tick. It binds each request number to one intent and requires company and property data on every game snapshot. Reboot requires the cabinet’s current `fault_revision` because remote faults can lack a technician ticket. A full Company must declare the current revision. Increment this number on incompatible changes, including changed units or command semantics. Use a standalone Network for station simulations and a Company for the game. |
+| `format` | Release manifest schema, set in [`release_manifest()`](../examples/wasm_company/protocols.rs). Reject unknown formats before interpreting the fields. |
+| `game`, `company` | Software versions. The installed example pairs them exactly before issuing a grant. Equal versions don't imply equal interfaces, so check the remaining fields too. |
+| `interface` | Game commands, outcomes and snapshots change together under one number, [`Company::INTERFACE_VERSION`](../crates/kwt-company/src/company.rs). This build is Company interface 11. Raise it on any incompatible change, including changed units or command semantics. Use a standalone Network for station simulations and a Company for the game. |
 | `tick_hz`, `layout_revisions` | Compare the client's clock rate and embedded map bytes to the host. A revision names one layout. The installation counter identifies purchases and sales inside a running site. |
 | `protocols` | Negotiate the [wire version](PROTOCOL_SUPPORT.md) with each peer independently. A wire version does not identify the adapter's saved state. |
-| `checkpoints` | Current writers emit Company 3, player sessions 1, network 8, station 5, OCPP 3, OCPI 5 and OpenADR 1. Company checkpoints require the fire response schedule even if it is empty. Read each format only through its matching restore API. |
+| `checkpoints` | This build writes Company checkpoint 4, player sessions checkpoint 1, network checkpoint 9 and station checkpoint 6. The adapters' formats are each crate's `CHECKPOINT_VERSION` ([OCPP](../crates/kwt-ocpp/src/checkpoint.rs), [OCPI](../crates/kwt-ocpi/src/lib.rs), [OpenADR](../crates/kwt-openadr/src/ven.rs)). [`release_manifest()`](../examples/wasm_company/protocols.rs) reports all seven from the loaded Wasm. Read each format only through its matching restore API. |
 | `packages`, `browser`, `bindings` | Compare each archive and entry point against the sizes and SHA-256 digests in the trusted release manifest. Keep the original artifacts for deterministic replay. |
+
+The current interface has these rules:
+
+- Each request number binds to one intent. Every game snapshot carries company and property data.
+- Reboot names the cabinet's current `fault_revision`, because a remote fault can lack a technician ticket.
+- Each site carries its [weather and separate operator and utility limits](NETWORK_INTERFACE.md#consume-a-consistent-stream), breaker positions, isolation, restart state, each charger's [link state](RF.md) and `offline` flag, the delivered energy rate and the physical contact tick.
+- `set_strategy` selects a position on a station control scale by `control` and zero-based `step`. `strategy` still moves one increment.
+- Revision 11 added the `service_rack` game action, each property's `rack_offers` and `automatic` on `fault_cleared`.
 
 Before joining, compare `JSON.parse(game.networkCompatibility())` from the loaded browser with `JSON.parse(release_manifest())` from the loaded host. The example checks `game`, `interface`, `tick_hz` and all four `layout_revisions`. A mismatch returns HTTP 409 with the incompatible field before allocating a player or granting control. A compatible client still needs authorization on each write.
 
@@ -129,6 +137,8 @@ For supervised admission, set `admission_timeout_ticks` to a positive number of 
 
 Use `supervised: true` when the central system must approve contact before the vehicle gets power. Set `station.external_admission(true)` before arrival for remote-only admission through another channel. Use `supervised: false` to report locally admitted sessions.
 
+A site gets only scripted faults by default. Wear, cooldowns, detection and downtime still advance. Set `random_faults: true` for spontaneous faults, jams and [radio and internet outages](RF.md#outages), drawn from separate streams seeded by the site's `seed`.
+
 ## Follow UTC or replay the same run
 
 `createCompany({ networkId, sites, nowMs })` anchors tick zero at the beginning of the supplied UTC second. Pass integer Unix milliseconds or omit `nowMs` to use `Date.now()`. For a repeatable run, use `createCompany({ networkId, sites, epoch: '2027-03-14T06:59:59Z' })`. Both use a whole-second origin so local midnight, tariff periods and external schedules can all fall on exact ticks. The low-level `GameCompany` constructors accept serialized sites when the caller already holds JSON. Omit `start` when using `utc_offset_seconds`.
@@ -174,7 +184,7 @@ The [runner](../tools/network/workerd/test.py) installs the archive offline and 
 
 ## Configure demand
 
-New sites default to `traffic_profile: 'realistic'`. Every car is a real model from one [vehicle table](../crates/kwt-engine/src/driver/model.rs), with its published battery, connector, AC rating and fast-charging speed. It arrives partly charged and its driver wants 80%, so the energy follows from the battery. That averages about 35 kWh on DC and 17 kWh on AC. The car charges as fast as its battery and the cabinet allow, for at most 10–45 minutes on DC or 1–8 hours on AC. They pay and leave at the target or when the time is up. If a limit holds the charger below half its usual pace for two minutes, and they would end up with less than 75% of the energy they could expect, they stop early and pay for what they received. A `custom` profile instead sets the energy and the pace, so each charge takes the sampled minutes. A cap extends it, and so does a battery that cannot hold that pace. No request exceeds 90% of the car's battery.
+New sites default to `traffic_profile: 'realistic'`: real car models with a target charge and a time budget, as described in [driver plans](ENGINE.md#driver-plans-and-car-voltage). That averages about 35 kWh on DC and 17 kWh on AC, within 10–45 minutes on DC or 1–8 hours on AC. A `custom` profile instead sets the energy and the pace, so each charge takes the sampled minutes. A cap extends it, and so does a battery that cannot hold that pace. No request exceeds 90% of the car's battery.
 
 Each local second has a seeded chance of an arrival. Defaults average 40 arrivals per day on Express and Edison, 12 on First Street and 96 on Eight Bay. These are illustrative rates with morning and evening peaks and overnight lulls. Long gaps are expected. For immediate test visits use `traffic_profile: 'accelerated'`. Those buy only a few kWh or less, so a battery barely moves. Set `arrivals_until` only to stop new traffic at an exclusive elapsed **tick**, for example `1` for a single Express arrival. Omitting it permits ongoing demand.
 
@@ -197,9 +207,9 @@ After installing the host, run the [Node example](../examples/connected/scenario
 node node_modules/@kwt/host/examples/scenario.mjs > outcomes.json
 ```
 
-The example calls `configure_scenario` once before tick one with [fixed inputs](../crates/kwt-server/src/scenario.rs). An arrival can name its `model`, and cannot ask for more energy than that battery holds. Two Express sites share a technician. A cable fails at site 2. At site 1 an unapproved connection loses its cabinet to a fault. The driver moves to a second unit, where the host grants the new attempt. The early and late policies differ only in when the host requests the site 2 repair. Pending dispatch does not imply a completed repair.
+The example calls `configure_scenario` once before tick one with [fixed inputs](../crates/kwt-server/src/scenario.rs). An arrival can name its `model`, but cannot ask for more energy than that battery holds. Two Express sites share a technician. A cable fails at site 2. At site 1 a cabinet faults during an unapproved connection, and the driver moves to a second unit. The early and late policies differ only in when the host requests the site 2 repair.
 
-The program compares every event, decision and cumulative [business report](../crates/kwt-server/src/business.rs) between the original and an identical replay from tick 150. It then runs the late policy from the same checkpoint. JSON includes the inputs, units, ordered event digests, decisions and both reports. Compare chargers by location and serial. Time runs at 30 ticks per second and availability is a fraction. A retried driver can finish successfully. Count served and abandoned visits separately from attempts. Energy includes all delivered Wh, including energy delivered before a failed attempt. Operating profit includes accrued expenses.
+The program replays from tick 150 and checks that every event, decision and [business report](../crates/kwt-server/src/business.rs) matches, then runs the late policy from the same checkpoint. The JSON holds the inputs, units, event digests, decisions and both reports. Compare chargers by location and serial. Count served and abandoned visits apart from attempts. Energy includes Wh delivered before a failed attempt. Operating profit includes accrued expenses.
 
 ## Connect game clients
 
@@ -215,8 +225,8 @@ The [support matrix](PROTOCOL_SUPPORT.md) lists each negotiated action, caller, 
 
 One endpoint corresponds to one physical cabinet. Its two possible leads share one EVSE and one meter. Negotiate either `ocpp1.6` or `ocpp2.0.1` on the host's socket and construct the station for that version. Use a separate connection for each station.
 
-1. Open the socket while `station.reachable()` is true and call `station.connected()`. Forward every string from `station.take_outbound()` without wrapping it in another JSON encoder.
-2. Pass each incoming string to `station.receive(raw)` on its original station. Drain the output after receives, commands and simulation updates. Once `station.reachable()` is false, close the socket. Use `station.disconnected()` whenever the connection closes.
+1. Open and close the socket as [power and the socket](#power-and-the-socket) describes. Forward every string from `station.take_outbound()` without wrapping it in another JSON encoder.
+2. Pass each incoming string to `station.receive(raw)` on its original station. Drain the output after receives, commands and simulation updates.
 3. Drain `station.take_host_requests()`. Device tasks such as retrieving diagnostics, applying firmware, signing certificates and vendor transfers have no physical implementation inside the guest. The host responds with `station.host_reply(id, JSON.stringify(payload))` or `station.host_unavailable(id)`. Report progress with `station.send(action, jsonPayload)`, and drain `take_host_results()`.
 4. To reserve a bay, associate a known driver visit with its token via `bind_token(token, visit)` before accepting the reservation. Remove old associations with `unbind_token(token)`.
 
@@ -225,16 +235,17 @@ One endpoint corresponds to one physical cabinet. Its two possible leads share o
 - **Attach the adapters before the first vehicle arrives,** or restore them from a checkpoint.
 - **An unanswered call blocks the station's next one.** The adapter has no reply timeout. Add your own.
 
-The two versions share a transaction lifecycle and map the same real session onto their respective [1.6J messages](https://ocpp-spec.org/schemas/v1.6/) and [2.0.1 messages](https://ocpp-spec.org/schemas/v2.0.1/). A 1.6 start requires the actual CSMS-assigned transaction number. A 2.0.1 transaction retains its station-issued ID and sequence. After a [lost radio link](#lost-radio-links), a power cut or a reset the station repeats an unanswered call itself. After any other lost connection it doesn't. Inspect `in_flight()` and reconcile it with the peer.
+The two versions share a transaction lifecycle and map the same real session onto their respective [1.6J messages](https://ocpp-spec.org/schemas/v1.6/) and [2.0.1 messages](https://ocpp-spec.org/schemas/v2.0.1/). A 1.6 start requires the actual CSMS-assigned transaction number. A 2.0.1 transaction retains its station-issued ID and sequence. After a lost radio link, a power cut or a reset the station repeats an unanswered call itself, with the same ID. After any other lost connection it doesn't. Inspect `in_flight()` and reconcile it with the peer.
 
 ### Power and the socket
 
-KWT owns the power. Never track it in the host. Open a breaker with [`setBreaker`](EMBEDDING.md#control-charger-power) and let the OCPP station follow on its next `sync`.
+KWT owns the power. Never track it in the host. Open a breaker with [`setBreaker`](EMBEDDING.md#control-charger-power) and let the OCPP station follow on its next `sync`. A breaker operation from the host or a connected game changes the same physical installation.
 
-- Open a socket only while `station.reachable()` is true, and close it once it is false.
-- Use `station.offline_reason()` for the close reason and the log. It returns an `OfflineReason` (`PowerOff`, `Restarting`, `LinkLost` or `Retired`) and is undefined while the station is reachable.
-- Call `station.disconnected()` when a real socket closes. Never call it to stand in for a power cut. That leaves the charger powered and registered.
-- Never discard queued messages. The station keeps the stored starts, stops and readings and sends them after the new boot.
+Synchronize each station after commands and every simulation tick, even with the socket closed. `station.reachable()` covers power, radio and retirement, so one rule is enough. After every `sync`, in this order:
+
+1. Send what `take_outbound()` returns.
+2. If `reachable()` is false, call `station.disconnected()` and close the socket. If you use `ProtocolRoutes`, close the grant too. `station.offline_reason()` names the reason for the close and the log: an `OfflineReason` of `PowerOff`, `Restarting`, `LinkLost` or `Retired`. It is undefined while the station is reachable.
+3. If it is true and there is no socket, open one with a fresh grant and call `station.connected()`. After a site outage every charger returns at once, so spread the connections with a short random wait.
 
 ```js
 import { OfflineReason } from '@kwt/host/node'
@@ -249,7 +260,7 @@ if (socket && !station.reachable()) {
 }
 ```
 
-`socket.onclose` calls `station.disconnected()`, and `openSocket` calls `station.connected()` once it is open.
+`socket.onclose` calls `station.disconnected()`, and `openSocket` calls `station.connected()` once it is open. Call `disconnected()` only when a real socket closes. Calling it to stand in for a power cut leaves the charger powered and registered. Never discard queued messages. The station stores starts, stops and readings with the time they happened and sends them when it is back. It reads its transactions from the event journal, which a charging car fills in about two minutes.
 
 | Action | Kind | Charger | On return |
 | --- | --- | --- | --- |
@@ -257,25 +268,15 @@ if (socket && !station.reachable()) {
 | Breaker | Physical | Silent at once. A car stops with `PowerLoss`. | One new `BootNotification`, 2.0.1 reason `PowerUp`, then the stored stop. |
 | Lost link | Radio or internet | Powered, a car keeps charging. | Reconnect without a boot. The stored messages go out. |
 
-[Lost radio links](#lost-radio-links) gives the order of steps after each `sync`, and [power loss and resets](#power-loss-and-resets) covers resets.
-
-### Lost radio links
-
-A charger can [lose its radio link](RF.md#what-ocpp-sees) while it keeps its power and a car keeps charging. `station.reachable()` covers both power and radio, so one rule is enough. After every `sync`, in this order:
-
-1. Send what `take_outbound()` returns.
-2. If `reachable()` is false, call `station.disconnected()` and close the socket. If you use `ProtocolRoutes`, close the grant too.
-3. If it is true and there is no socket, open a new one with a fresh grant. After a site outage every charger returns at once, so spread the connections with a short random wait.
-
-Keep synchronizing every tick while the socket is closed. The station reads its transactions from the event journal, which a charging car fills in about two minutes.
-
-The station does the rest. It stores starts, stops and readings with the time they happened, repeats an unanswered call with the same ID, and then reports its current status. It doesn't send a new `BootNotification`. Answers owed on the old connection are dropped, because the CSMS no longer waits for them. Until the link returns, `receive()` returns an error, even if the host keeps the old socket open.
-
 `reachable()` also turns false once a sold charger has sent its last message. If it was offline when you sold it, its stored messages are lost and the CSMS may keep a transaction open.
 
-### Power loss and resets
+#### Lost radio links
 
-A [breaker operation](EMBEDDING.md#control-charger-power) in the host or a connected game changes the same physical installation. Synchronize the adapter after commands and every simulation tick, even with the socket closed. The [same rule](#lost-radio-links) applies. During a controlled reset `reachable()` stays true until the reply has left and any open call is answered, but it always turns false before the charger is back. The stop of a `Soft` or `Immediate` reset goes out first too, unless older messages are still waiting. Otherwise it follows the new boot. On physical loss the station goes silent immediately. When it is reachable again, reconnect and forward the new boot exchange. `station.powered()` tells a power cut from a lost link, and `station.offline_reason()` names why the station is unreachable. An ordinary transport reconnect preserves registration. [Power and the socket](#power-and-the-socket) sums up the host's part.
+A charger can [lose its radio link](RF.md#what-ocpp-sees) while it keeps its power and a car keeps charging. When the link returns, the station repeats an unanswered call with the same ID and then reports its current status. It doesn't send a new `BootNotification`. Answers owed on the old connection are dropped, because the CSMS no longer waits for them. Until the link returns, `receive()` returns an error, even if the host keeps the old socket open.
+
+#### Power loss and resets
+
+On physical loss the station goes silent immediately and boots again when power returns. `station.powered()` tells a power cut from a lost link. An ordinary transport reconnect preserves registration. During a controlled reset `reachable()` stays true until the reply has left and any open call is answered, but it always turns false before the charger is back. The stop of a `Soft` or `Immediate` reset goes out first too, unless older messages are still waiting. Otherwise it follows the new boot.
 
 | Request | Effect during a visit | Registration |
 | --- | --- | --- |
@@ -379,7 +380,7 @@ The group retains adapter-local request IDs, command bodies and completed outcom
 
 | Interruption | Recovery |
 | --- | --- |
-| Charger out of power or radio range | `reachable()` is false. Close the socket, call `disconnected()` and keep synchronizing. Open a fresh connection when it is true again. There is nothing to reconcile, because the station repeats an unanswered call itself. |
+| Charger out of power or radio range | Follow [power and the socket](#power-and-the-socket). There is nothing to reconcile. |
 | Socket lost during admission or settlement | Call `disconnected()` on the restored socket's station. Reopen it on a fresh authenticated connection. Inspect `in_flight()` and reconcile that ID. A queued start with no physical session is dropped on refusal. A start already handed off still needs its original answer, even after departure. |
 | Host received a command | Use the original adapter and request number. Return a saved outcome before advancing. Without a durable decision, reconcile uncertain execution before attempting the command. Expired OCPI requests cannot be executed through the group. |
 | Callback or CDR acknowledgment missing | Inspect `cpo.in_flight()`. Acknowledge confirmed deliveries. Use `retry` with the original ID only if the peer confirms the delivery was missing. |
@@ -420,13 +421,13 @@ Use `ocpiChargingPreferences` for a [driver preference](https://github.com/ocpi/
 
 Use `ocpiChargingProfile` to read, set or clear a [charging profile](https://github.com/ocpi/ocpi/blob/2.3.0/release/core/mod_charging_profiles.asciidoc). Relative periods start at physical charging start. The host sends the asynchronous result by POST and subsequent changes to the effective schedule by PUT to the sender's `chargingprofiles/<session-id>`. A successful set subscribes until the sale ends, including after clear. The separate `session:ocpi` and `session:ocpi-preferences` limits compose with device and operator limits by minimum. The engine removes both at settlement. Sync every tick for exact boundaries. Recover the matching group after a journal gap.
 
-The host can register adapters before the first tick. Hardware controls require installation on the first step. `equipment()` returns a cabinet ID, pad, rating, EVSE and `[connectorId, standard]` pairs. Key durable mappings by network and installation. Upgrades retain those IDs. A replacement gets a new serial, even at the same tile. A retired station reports `is_retired()` and the OCPI location keeps the removed EVSE. Close its connection once it is [no longer reachable](#lost-radio-links) and create a new station for the new ID.
+The host can register adapters before the first tick. Hardware controls require installation on the first step. `equipment()` returns a cabinet ID, pad, rating, EVSE and `[connectorId, standard]` pairs. Key durable mappings by network and installation. Upgrades retain those IDs. A replacement gets a new serial, even at the same tile. A retired station reports `is_retired()` and the OCPI location keeps the removed EVSE. Close its connection once it is [no longer reachable](#power-and-the-socket) and create a new station for the new ID.
 
 ## Test against independent peers
 
 For [OCPI 2.3.0 eMSP testing](../tools/network/interop/README.md#emsp-regressions), run `make web-host` and then `sh tools/network/interop/run.sh --emsp-only`. This exercises the installed host over HTTPS with one provider and no CSMS. It leaves any paired release report untouched.
 
-After `make web`, run `sh tools/network/interop/run.sh` from the checkout. The [setup and trace](../tools/network/interop/README.md) describe the test dependencies, limits and results. Add `--browser chromium` or `--browser firefox` to open two regular game tabs through the same host. It uses one installed company for five real WebSocket connections to EVerest and simultaneous HTTPS exchanges with the ocpi-kit eMSP. The peers run on loopback with temporary test credentials. This optional test downloads the upstream software separately. Neither peer ships with the game or host.
+After `make web`, run `sh tools/network/interop/run.sh` from the checkout for the full test: one installed company with five WebSocket connections to EVerest and HTTPS exchanges with the ocpi-kit eMSP, on loopback. Add `--browser chromium` or `--browser firefox` to watch it in two game tabs. The test downloads both peers. Neither ships with the game or host. The [interop guide](../tools/network/interop/README.md) has the dependencies, limits and results.
 
 ## Reconcile a charge
 
