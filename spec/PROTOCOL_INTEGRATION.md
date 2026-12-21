@@ -220,6 +220,11 @@ One endpoint corresponds to one physical cabinet. Its two possible leads share o
 3. Drain `station.take_host_requests()`. Device tasks such as retrieving diagnostics, applying firmware, signing certificates and vendor transfers have no physical implementation inside the guest. The host responds with `station.host_reply(id, JSON.stringify(payload))` or `station.host_unavailable(id)`. Report progress with `station.send(action, jsonPayload)`, and drain `take_host_results()`.
 4. To reserve a bay, associate a known driver visit with its token via `bind_token(token, visit)` before accepting the reservation. Remove old associations with `unbind_token(token)`.
 
+- **A remote start can't create a car.** It admits a driver who is already plugged in and waiting on a `supervised: true` site.
+- **Driver tokens are generated** as `VID:<vehicle>`. Have the CSMS accept them, or choose the token with `bind_token`.
+- **Attach the adapters before the first vehicle arrives,** or restore them from a checkpoint.
+- **An unanswered call blocks the station's next one.** The adapter has no reply timeout. Add your own.
+
 The two versions share a transaction lifecycle and map the same real session onto their respective [1.6J messages](https://ocpp-spec.org/schemas/v1.6/) and [2.0.1 messages](https://ocpp-spec.org/schemas/v2.0.1/). A 1.6 start requires the actual CSMS-assigned transaction number. A 2.0.1 transaction retains its station-issued ID and sequence. After a [lost radio link](#lost-radio-links), a power cut or a reset the station repeats an unanswered call itself. After any other lost connection it doesn't. Inspect `in_flight()` and reconcile it with the peer.
 
 ### Power and the socket

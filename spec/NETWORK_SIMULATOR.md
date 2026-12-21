@@ -4,19 +4,19 @@
 
 An operator starts a network, signs in from a browser and visits any site. Another operator sees the same drivers, meter readings and faults. Closing both tabs leaves the chargers connected. A backend limit changes actual energy delivery and a partner can retrieve the resulting inventory and availability.
 
-Both the game and [`kwt-server`](../crates/kwt-server/Cargo.toml) use [`kwt-engine`](SIMULATION_ENGINE.md#crate-boundaries). The server runs the full Bevy simulation headlessly, including vehicle movement, queues and the time spent handling a connector. First [prove Quick Charge Express](#one-site-proof) at real speed. Then [benchmark ten copies](#ten-site-benchmark) on the same machine. Use the measurements to decide how many sites one runner can host.
+Both the game and [`kwt-server`](../crates/kwt-server/Cargo.toml) use [`kwt-engine`](ENGINE.md#crate-boundaries). The server runs the full Bevy simulation headlessly, including vehicle movement, queues and the time spent handling a connector. First [prove Quick Charge Express](#one-site-proof) at real speed. Then [benchmark ten copies](#ten-site-benchmark) on the same machine. Use the measurements to decide how many sites one runner can host.
 
 ## What runs today
 
 * The [live network host](../tools/network/README.md#run-a-live-network-on-your-own-servers) runs a network in real time with a CSMS, a roaming partner, a utility and the 3D game. It replaced an earlier Python pilot with its own protocol code and web console.
-* The [native scale runner](../tools/network/README.md#hundreds-of-native-sites) exercises hundreds of sites and thousands of chargers with the same network coordinator. Each site runs at full speed even when the host requests only aggregate totals or views one site. [Measurements](NETWORK_BENCHMARK.md) cover the one-site proof, the ten-world baseline and these larger networks.
+* The [native scale runner](../tools/network/README.md#hundreds-of-native-sites) exercises hundreds of sites and thousands of chargers with the same network coordinator. Each site runs at full speed even when the host requests only aggregate totals or views one site. [Measurements](../tools/network/README.md#hundreds-of-native-sites) cover the one-site proof, the ten-world baseline and these larger networks.
 * The [network interface](NETWORK_INTERFACE.md) defines durable equipment, attempt and session IDs, command outcomes, event replay and checkpoint compatibility for the game and host integrations.
 * [Connected play](CONNECTED_PLAY.md) in the normal 3D game accepts a continuous stream of network observations and returns commands and control requests. The embedding page provides transport and login. The [two-tab test](../v2/tests/network-3d.mjs) exercises a network-wide handoff, independent cameras and site selection, interpolation and resync.
 * Independent CSMS testing, partner interoperability, long-running recovery, cloud hosting and synchronization over a deployed connection remain separate gates. Current measurements apply to this machine and workload only.
 
 ## Runner dependencies
 
-The [engine roadmap](SIMULATION_ENGINE.md#incremental-extraction) has separate checks for the game and server.
+The [engine roadmap](ENGINE.md#regression-checks) has separate checks for the game and server.
 
 | Stage | Where the runner lives | What it proves |
 | --- | --- | --- |
@@ -25,11 +25,11 @@ The [engine roadmap](SIMULATION_ENGINE.md#incremental-extraction) has separate c
 | E6 · Ten sites | Repeat the verified one-site workload in ten Bevy worlds in one native process. | The benchmark measures the cost of the same behavior at both scales. |
 | Independent server | Test `kwt-server` independently with `cargo test --locked -p kwt-server`. | Its dependency tree excludes `kilowatt_tycoon`. Repeat the same proof and benchmark on the new host. |
 
-Each [server station](../crates/kwt-server/src/lib.rs) wraps one [engine station](SIMULATION_ENGINE.md#run-a-standalone-station). The server supplies network inputs and observes completed intervals. The game keeps its own launch path, campaign state, saves and [Dirtworks example](../examples/dirtworks.rs).
+Each [server station](../crates/kwt-server/src/lib.rs) wraps one [engine station](ENGINE.md#run-a-standalone-station). The server supplies network inputs and observes completed intervals. The game keeps its own launch path, campaign state, saves and [Dirtworks example](../examples/dirtworks.rs).
 
 ## One-site proof
 
-Use the [Quick Charge Express map](../assets/maps/02_quick_charge_express.tmx) with the two pads from [`quick_charge_express_clears`](../src/systems/northstar_movement/queue_test.rs). Start with an explicit script, controlled weather and randomness, no browser, no CSMS and no remote dependencies. Run the [shared Bevy schedule](SIMULATION_ENGINE.md#headless-movement-and-handling) in wall-clock time at a proposed fixed 30 Hz. Every step advances the whole simulation by 1/30 second.
+Use the [Quick Charge Express map](../assets/maps/02_quick_charge_express.tmx) with the two pads from [`quick_charge_express_clears`](../src/systems/northstar_movement/queue_test.rs). Start with an explicit script, controlled weather and randomness, no browser, no CSMS and no remote dependencies. Run the [shared Bevy schedule](ENGINE.md#headless-movement-and-handling) in wall-clock time at a proposed fixed 30 Hz. Every step advances the whole simulation by 1/30 second.
 
 1. **Create congestion.** Send a burst of compatible vehicles through the entrance. Use short, positive energy requests and enough patient drivers to fill both bays and force a wait. Repeat the burst to sustain activity. Fix the arrival times, IDs, vehicle mix and requests once this exercises the queue reliably.
 2. **Trace a complete visit.** Record tick, visit ID, position, movement phase, bay and connector phase. Follow a queued vehicle from entry through waiting, promotion, driving to the bay, parking, walking, insertion, first energy, final meter, removal, stowing, return to the vehicle and exit. Measure time spent in each phase.
@@ -57,7 +57,7 @@ Run one site and then ten independent copies of that same Quick Charge Express w
 
 Use `network scale 250 270` as a repeatable 2,000-charger workload. Each site owns eight cabinets on the existing First Street map. Preserve the full movement, handling, dispatch, metering and departure schedule. Require all chargers to supply power concurrently, one payment and exit per visit and no accumulating simulation lag. Run the [control and subscription check](../tools/network/test_scale.py) separately. The historical one- and ten-site proofs remain the trace comparison for changes to the game.
 
-Keep a single coordinator while the [measured workload](NETWORK_BENCHMARK.md#native-networks) fits. Scale the detail feed with the number of viewed sites. A subscriber change only affects serialization. On a larger host, measure the tick budget again with protocol traffic, durability and subscribers enabled before introducing parallel workers. Preserve the input cutoff and deterministic posting order across workers.
+Keep a single coordinator while the [measured workload](../tools/network/README.md#hundreds-of-native-sites) fits. Scale the detail feed with the number of viewed sites. A subscriber change only affects serialization. On a larger host, measure the tick budget again with protocol traffic, durability and subscribers enabled before introducing parallel workers. Preserve the input cutoff and deterministic posting order across workers.
 
 ## Two-site integration test
 
@@ -82,7 +82,7 @@ A disposable local experiment using v2 dispatch, an adapted profile evaluator an
 
 ## How it fits together
 
-Each site world owns [local simulation](SIMULATION_ENGINE.md#network-and-site-ownership). The network coordinates commitments shared across properties. These are simulation responsibilities inside `kwt-engine` as they move out of v2. The native host supplies the clock readings, storage and [adapters](CONTROL_AUTHORITIES.md#responsibilities-by-crate).
+Each site world owns [local simulation](ENGINE.md#network-and-site-ownership). The network coordinates commitments shared across properties. These are simulation responsibilities inside `kwt-engine` as they move out of v2. The native host supplies the clock readings, storage and [adapters](CONTROL_AUTHORITIES.md#responsibilities-by-crate).
 
 ```text
 Native host
@@ -107,7 +107,7 @@ Keep socket I/O and subscribers outside the loop. An in-process pilot can stall 
 
 The v2 fixtures can keep their existing [`GameState`](../crates/kwt-company/src/resources/game_state.rs). An independent host reads settlement and cost results from the engine. Compare revenue and expense **changes** through E7. Never add together the fixtures' opening cash. E8 introduces shared workflows one at a time.
 
-- **Company accounts.** Use one opening balance. Switch each covered result to a single [company consumer](SIMULATION_ENGINE.md#visits-and-settlement). Keep site reporting separate. Deduplicate payments by network, site and settlement ID, utility postings by site, period and charge type, and service costs by request or attempt as appropriate. The campaign keeps its [day-end posting rules](../src/states/day_end/report.rs).
+- **Company accounts.** Use one opening balance. Switch each covered result to a single [company consumer](ENGINE.md#visits-and-settlement). Keep site reporting separate. Deduplicate payments by network, site and settlement ID, utility postings by site, period and charge type, and service costs by request or attempt as appropriate. The campaign keeps its [day-end posting rules](../src/states/day_end/report.rs).
 - **Fleet.** Today [`fleet_spawn_system`](../src/systems/fleet.rs) matches the viewed site's archetype. In the runner keep one [contract manager](../src/resources/fleet.rs). Bind a contract to one eligible property before adding a pool. Assign a due vehicle once with a booking ID, earliest service time and agreed price. The site handles queueing and charging. A payment and a contractual outcome are independent. Record each outcome once and each earned retainer once per contract period.
 
 ## Configuration and identity
@@ -165,7 +165,7 @@ For edits, validate the expected revision and preview the inventory diff. Apply 
 
 The [network clock](../crates/kwt-server/src/clock.rs) derives UTC from a whole-second epoch and the total completed ticks at 30 Hz. [Live pacing](PROTOCOL_INTEGRATION.md#follow-utc-or-replay-the-same-run) uses host-supplied Unix milliseconds. Work and queue deadlines use elapsed ticks. Real time advances one simulated second per wall second. Solo campaign and Dirtworks keep their own time controls.
 
-[Period closure](SIMULATION_ENGINE.md#continuous-time) must leave a vehicle connected. For example, deliver 2 kWh before local midnight and 3 kWh afterwards. Attribute 2 and 3 kWh to the correct utility periods, preserve both price portions and settle one 5 kWh visit. No meter reset may erase unsettled energy. Repeat over a daylight-saving change. When Edison closes a period, Santa Clarita continues untouched. Company reports, technician shifts and fleet contracts share UTC. Local tariff and utility days can close independently.
+[Period closure](ENGINE.md#continuous-time) must leave a vehicle connected. For example, deliver 2 kWh before local midnight and 3 kWh afterwards. Attribute 2 and 3 kWh to the correct utility periods, preserve both price portions and settle one 5 kWh visit. No meter reset may erase unsettled energy. Repeat over a daylight-saving change. When Edison closes a period, Santa Clarita continues untouched. Company reports, technician shifts and fleet contracts share UTC. Local tariff and utility days can close independently.
 
 ### Traffic and transport
 
@@ -177,7 +177,7 @@ In the connected part of E7, have the host read sockets concurrently. Keep deadl
 
 ## Recovery
 
-At a completed tick, [`Network::checkpoint`](../crates/kwt-server/src/checkpoint.rs) captures the company and every [engine station](SIMULATION_ENGINE.md#run-a-standalone-station). The [private pipe](../crates/kwt-server/src/pump.rs) accepts `"checkpoint": true` on an advance request and returns an opaque string alongside the normal state. Checkpoints include sites outside the current watch list. Start a fresh process with `{"restore":"<checkpoint>"}` to receive the normal metadata and the full `restored` state. The next batch must start at that tick.
+At a completed tick, [`Network::checkpoint`](../crates/kwt-server/src/checkpoint.rs) captures the company and every [engine station](ENGINE.md#run-a-standalone-station). The [private pipe](../crates/kwt-server/src/pump.rs) accepts `"checkpoint": true` on an advance request and returns an opaque string alongside the normal state. Checkpoints include sites outside the current watch list. Start a fresh process with `{"restore":"<checkpoint>"}` to receive the normal metadata and the full `restored` state. The next batch must start at that tick.
 
 The [live network host](../examples/connected/online.mjs) saves the company, its adapters and its players in one file, and repeats an unanswered call under its original ID. A [campaign save](../src/save/snapshot.rs) restores a playable morning and remains separate from live network recovery.
 
@@ -197,7 +197,7 @@ At E8 start with one worker and two sites. Prove local scheduling before connect
 1. **Order.** Publish a stable incident ID for a serviceable fault. An authenticated partner submits the network, site, installation, incident and priority. Scope its order ID by tenant, network and sender. Associate it with the existing repair request. Return the existing result for duplicates and flag conflicting orders.
 2. **Dispatch.** Accept a separate authorized dispatch against the order revision with an optional worker and arrival window. Approval may leave the order waiting for a slot.
 3. **Schedule.** Reserve travel and estimated work together. Check shift, current location and onward commitments. Use the [v2 travel model](../src/systems/technician.rs), including zero transfer on the same property. Store instants in UTC and display local windows.
-4. **Visit.** Confirm the incident before departure. The network advances travel. On arrival the site simulates the walk to the equipment, [checks readiness](SIMULATION_ENGINE.md#technician-visits) and performs the repair. A replaced cabinet or resolved fault invalidates the job. Blocked access can delay later visits. A booking alone leaves charger availability unchanged.
+4. **Visit.** Confirm the incident before departure. The network advances travel. On arrival the site simulates the walk to the equipment, [checks readiness](ENGINE.md#technician-visits) and performs the repair. A replaced cabinet or resolved fault invalidates the job. Blocked access can delay later visits. A booking alone leaves charger availability unchanged.
 5. **Result.** Give each attempt a separate service visit ID. Report resolution or `NeedsRetry`. Release the technician when the site confirms departure. A retry requires a new approved attempt on the same request so the parts charge cannot recur.
 
 Prioritize trapped drivers, then priority and age. Offer the earliest feasible slot, or leave work pending. Change or cancel future bookings against their revision. After departure, wait for safe release before reassignment. Defer a second technician until [personal equipment locks](../src/systems/garage/settlement/isolation.rs) identify the worker across restart and handover.
@@ -251,7 +251,7 @@ Compare with a Rust/WASM site in a Durable Object only after measuring the depen
 
 ## Delivery gates
 
-The [engine roadmap](SIMULATION_ENGINE.md#incremental-extraction) owns the sequence. Complete the [one-site proof](#one-site-proof) before the [ten-site benchmark](#ten-site-benchmark). Run the [two-site integration test](#two-site-integration-test) at each applicable step. These additional checks cover later workflows and deployment choices.
+The [engine roadmap](ENGINE.md#regression-checks) owns the sequence. Complete the [one-site proof](#one-site-proof) before the [ten-site benchmark](#ten-site-benchmark). Run the [two-site integration test](#two-site-integration-test) at each applicable step. These additional checks cover later workflows and deployment choices.
 
 | Increment | Exit condition |
 | --- | --- |

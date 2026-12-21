@@ -75,7 +75,7 @@ flowchart TD
 
 | Artifact | Contents | Consumer |
 | --- | --- | --- |
-| `kwt-engine` | Shared simulation and installation rules. Native and Wasm can use the same [bundled layouts](SIMULATION_ENGINE.md#network-and-site-ownership). Set `KWT_MAPS` on a native server to select an external directory. | Game and network library |
+| `kwt-engine` | Shared simulation and installation rules. Native and Wasm can use the same [bundled layouts](ENGINE.md#network-and-site-ownership). Set `KWT_MAPS` on a native server to select an external directory. | Game and network library |
 | `kwt-server` | Rust library with `Network`, commands and observations. The native CLI remains available. | Host links the library into its own build. The game reuses the command and observation types. |
 | `target/kwt-game-web.tar.gz` | Normal Trunk release with HTML, JS, game Wasm, both art qualities when available, audio and startup packs | Static web root for solo and connected games |
 | `target/kwt-host.tar.gz` | Private company and adapter bindings, declarations, manifest and runnable examples | Install under Node or load the Wasm in a private host |

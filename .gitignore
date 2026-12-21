@@ -35,8 +35,7 @@ assets/asset_preview.html
 # OCPP data stream output
 ocpp_datastream/
 
-# AI playground
-spec/levels/reimagined/
+# Local secrets
 .env
 
 # Raw ElevenLabs takes and work-in-progress mixes

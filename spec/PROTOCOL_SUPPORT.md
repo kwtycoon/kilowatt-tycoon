@@ -140,6 +140,21 @@ See [charge reconciliation](PROTOCOL_INTEGRATION.md#reconcile-a-charge) for pric
 
 All other OCPI modules and endpoint roles are unsupported. This covers one CPO network with synthetic locations, tokens and transactions. Reconcile the [projected records](../crates/kwt-ocpi/src/projection.rs) against the company's ledger before relying on tariff or tax totals. Test a real partner independently before asserting compatibility.
 
+## Measurement notes
+
+- **Limits are measured at the car.** Grid draw includes conversion losses, so three DC chargers limited to 50 kW each draw about 163 kW from the grid.
+- **Over-allocation cuts the latest cars.** If the CSMS allows more than the site can supply, the engine serves cars in the order they started charging. A CSMS that shares power properly never reaches that point.
+- **Current limits use a fixed nominal voltage.** OCPP limits in amps, composite schedules and the OCPI connector's `max_voltage` and `max_amperage` use 1000 V for any charger with an MCS connector, 500 V for other DC chargers and 240 V for AC, single-phase. The car's pack voltage is not used. See `nominal_voltage` in [identity.rs](../crates/kwt-server/src/identity.rs).
+
+## Attack signatures
+
+The solo game's hackers ([GAMEPLAY.md](GAMEPLAY.md#hackers)) leave labelled traces in its protocol logs, so detection methods can be tested against known attacks. A cable cut is an ordinary charger fault, with no label.
+
+- **OCPP.** Every charger at the site sends `DataTransfer` with `vendorId` `KilowattTycoon`. `messageId` is `CYBER_OVERLOAD` with data `CyberAttack: TransformerOverload`, or `CYBER_PRICE_SLASH` with `CyberAttack: PriceManipulation`. When the Agentic SOC ends an attack, `messageId` is `CYBER_MITIGATED` with `CyberAttack: <name> mitigated by Agentic SOC`. See `ocpp_attack_system` in [ocpp.rs](../src/protocols/ocpp.rs).
+- **OCPI.** The log viewer shows a row of type `Incident`, which is not an OCPI message. Its action is `CyberAttack`, `PhysicalDamage` for a cable cut, or `CyberAttackMitigated`. The body names `attack_type` (`TransformerOverload`, `PriceManipulation` or `CableCut`), the site and, when mitigated, `"mitigation": "AgenticSOC"`. See [ocpi.rs](../src/protocols/ocpi.rs).
+- **OpenADR.** The VTN logs an alert: `AlertGridEmergency` for an overload and `AlertOther` for a price slash, with reason `TransformerOverload` or `PriceManipulation`. A mitigation is a second `AlertOther` named `CyberAttack: Mitigated by Agentic SOC`. See [openadr.rs](../src/openadr.rs).
+- **Unlabelled effects.** An overload raises every charger's power at once and can end in a transformer fire and faulted chargers. A price slash makes the session price, CDR cost per kWh and OpenADR price fall to $0.01/kWh.
+
 ## Check for drift
 
 Run `cargo test --locked -p kwt-ocpp --test roundtrip` and `cargo test --locked -p kwt-ocpi --test integration`. The checks compare the tables with both action catalogues and live discovery. The [release schema check](../tools/network/verify-release.sh) separately validates each request and response using the pinned Python package. A new action, direction or role needs a documented row and test. Keep deployment credentials, partner traces and private device implementations outside the repository.

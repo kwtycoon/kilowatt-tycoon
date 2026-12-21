@@ -89,7 +89,7 @@ The **Menu** pauses the game. Drag or zoom the selected operator just as in the 
 | [Frostpeak Resort](FROSTPEAK.md) | 10 | Six car bays and four dedicated snowmobile lanes | Laurentian ski lodge, chairlift, ski slopes and a banked forest circuit |
 | [Canal Street](../assets/maps/08_canal_street.tmx) | 4 | Parallel curbside parking on a 100 kVA connection | Ottawa canal, bridges and cafés |
 
-Fleet offers appear at qualifying locations at 80 reputation or higher. Review the scheduled vehicles, fixed price, retainer and penalties, then accept or decline for the day. See [fleet contract rules](../spec/FLEET.md).
+Fleet offers appear at qualifying locations at 80 reputation or higher. Review the scheduled vehicles, fixed price, retainer and penalties, then accept or decline for the day. See [fleet contract rules](../spec/GAMEPLAY.md#fleet-contracts).
 
 ### Moving and assigning a hero
 

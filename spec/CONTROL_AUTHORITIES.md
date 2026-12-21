@@ -2,7 +2,7 @@
 
 **Design · v2 design baseline `a265a27` · [run a live network](../tools/network/README.md#run-a-live-network-on-your-own-servers)**
 
-The game is the first consumer of [`kwt-engine`](SIMULATION_ENGINE.md#crate-boundaries). The same Bevy simulation decides where vehicles are, which bays they occupy and whether contact is ready. Keep decisions local for the [one-site proof](NETWORK_SIMULATOR.md#one-site-proof) and [ten-site benchmark](NETWORK_SIMULATOR.md#ten-site-benchmark). At E7 test limits and admission in memory before connecting a CSMS.
+The game is the first consumer of [`kwt-engine`](ENGINE.md#crate-boundaries). The same Bevy simulation decides where vehicles are, which bays they occupy and whether contact is ready. Keep decisions local for the [one-site proof](NETWORK_SIMULATOR.md#one-site-proof) and [ten-site benchmark](NETWORK_SIMULATOR.md#ten-site-benchmark). At E7 test limits and admission in memory before connecting a CSMS.
 
 ## Current hosts
 
@@ -29,14 +29,14 @@ The simulated driver token is visible to observers and retained in exports. It i
 | Owner | First responsibility | Later responsibility |
 | --- | --- | --- |
 | `kilowatt_tycoon` | Preserve v2 input, schedule and local decisions. Call each extracted rule once. | Render the shared simulation, handle local player input and retain synthetic feeds without requiring an endpoint. |
-| `kwt-engine` | Run the [shared site rules and Bevy movement](SIMULATION_ENGINE.md#crate-boundaries), including contact, admission, energy and repair time. | Expose the same physical state and measured outcomes to an independent host. |
-| `kwt-server` and its Python adapter | Drive the same schedule without a window at the [proposed fixed step](SIMULATION_ENGINE.md#continuous-time). | Own credentials, OCPP and OCPI messages, backend IDs, retries and deadlines. Route commands and publish snapshots. |
+| `kwt-engine` | Run the [shared site rules and Bevy movement](ENGINE.md#crate-boundaries), including contact, admission, energy and repair time. | Expose the same physical state and measured outcomes to an independent host. |
+| `kwt-server` and its Python adapter | Drive the same schedule without a window at the [proposed fixed step](ENGINE.md#continuous-time). | Own credentials, OCPP and OCPI messages, backend IDs, retries and deadlines. Route commands and publish snapshots. |
 
 Keep each boundary as small as its caller needs. E2 requires a function call. At E7 an in-memory test can supply a limit or admission result without a protocol stack. Keep wire types, polling and network I/O outside the simulation. Every adapter must use the energy measured by the engine.
 
 ## Decision scope
 
-Decide who supplies each input and which part of the [simulation](SIMULATION_ENGINE.md#network-and-site-ownership) validates and applies it. The table describes the eventual choices. Implement each independently.
+Decide who supplies each input and which part of the [simulation](ENGINE.md#network-and-site-ownership) validates and applies it. The table describes the eventual choices. Implement each independently.
 
 | Capability | Configurable decision source | Network responsibility | Site responsibility |
 | --- | --- | --- | --- |
@@ -93,7 +93,7 @@ At E7 consolidate the three start paths **before accepting external authorizatio
 | Queue promotion | A driver at a waiting tile must travel to the bay and finish fitting. A seated driver can start after dispatch. | Repeated updates issue one pending request. Denial starts normal unplugging and departure. |
 | Recovery | A driver can resume after repair or move to a compatible replacement with prior energy intact. | A late approval for the old installation cannot start the replacement. |
 
-First route all three through one immediate local decision. Run the [regression checks](SIMULATION_ENGINE.md#regression-checks) before adding a pending state. In connected mode reserve the bay and hold the plug while waiting. Keep `is_charging` false and withhold requested power until admission. Pending time has a deadline separate from the existing zero-power patience timer.
+First route all three through one immediate local decision. Run the [regression checks](ENGINE.md#regression-checks) before adding a pending state. In connected mode reserve the bay and hold the plug while waiting. Keep `is_charging` false and withhold requested power until admission. Pending time has a deadline separate from the existing zero-power patience timer.
 
 Recheck installation, lead, physical contact, outstanding attempt and authority at application time. A still-valid open transaction on the same outlet may resume once. A closed transaction or changed outlet requires a new attempt and a fresh meter baseline. A remote start must find a compatible connected vehicle and follow these same checks.
 
@@ -106,7 +106,7 @@ Today [`power_dispatch_system`](../src/systems/power_dispatch.rs) derives `Charg
 3. [Charging](../src/systems/driver.rs) meters actual delivery. [Utility billing](../src/systems/utility_billing.rs) consumes the interval. A profile cannot write a meter or overwrite the vehicle's request.
 4. After those tests pass, translate the first station-wide profile from watts in the native adapter. Validate scope, validity and units there. A [two-lead cabinet](../src/protocols/ocpp.rs) has one shared outlet. Reject ambiguous targeting. A limit for its idle lead cannot throttle the active lead.
 
-First compare the no-limit case against the [v2 traces](../tests/gameplay/energy_trace_test.rs). Then test zero, clearing, expiry, taper, density above 100%, isolation, shared capacity and repeated charger names at different sites. The [final-interval calculation](SIMULATION_ENGINE.md#first-extraction) still limits energy after the cap and battery acceptance.
+First compare the no-limit case against the [v2 traces](../tests/gameplay/energy_trace_test.rs). Then test zero, clearing, expiry, taper, density above 100%, isolation, shared capacity and repeated charger names at different sites. The [final-interval calculation](ENGINE.md#a-drivers-visit) still limits energy after the cap and battery acceptance.
 
 ## Live session lifecycle
 
@@ -146,7 +146,7 @@ In E8 keep [local dispatch](../src/systems/technician/dispatch.rs) as the campai
 - **Intake.** The site reports an incident. A partner can request work against it. Filing an order neither creates a fault nor authorizes travel.
 - **Approval.** Choose local rules or one external dispatcher per site. Prevent automatic maintenance, closing assistance and queue recovery from bypassing an appointment. Preserve local safety actions for trapped drivers.
 - **Scheduling.** Start with one simulated technician. An authorized scheduler may propose a window. The network validates every reservation. During an outage honor confirmed bookings and leave undecided work pending. Audit any takeover and reject late commands from the former owner.
-- **Execution.** The [site](SIMULATION_ENGINE.md#technician-visits) verifies arrival, access, work and release. Closing a ticket cannot repair equipment. If local work resolves the fault, withdraw the order and notify the partner.
+- **Execution.** The [site](ENGINE.md#technician-visits) verifies arrival, access, work and release. Closing a ticket cannot repair equipment. If local work resolves the fault, withdraw the order and notify the partner.
 
 Test two sites with different approvers competing for the same worker. Confirm one reservation. Replaying a release from the first job cannot free the worker during the second.
 

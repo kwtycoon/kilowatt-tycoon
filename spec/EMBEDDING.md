@@ -108,6 +108,17 @@ const options = Object.values(CampaignLocation).map(id => ({
 | `QuickChargeExpress` | `Express`, `Edison` |
 | `CentralFleetPlaza`, `ScooterAlley`, `BreakwaterMarina`, `DirtworksDepot`, `FrostpeakResort`, `CanalStreet` | Campaign only. Each has an empty `layouts` list. |
 
+The presets install this equipment ([`Layout::load`](../crates/kwt-engine/src/headless/layout.rs)):
+
+| `Layout` | Chargers | Grid limit |
+| --- | --- | --- |
+| `Express` | 2 × 150 kW DC | 500 kVA |
+| `Edison` | 2 × 150 kW DC, one with mixed connectors and one NACS | 180 kVA |
+| `FirstStreet` | 3 × Level 2 AC, one NACS | 60 kVA |
+| `EightBay` | 8 × 50 kW DC | 500 kVA |
+
+A site is configured, not imported. There is no field for a site name, charger list or current sessions, and sites can't be added after the Company is created. A player in control can build, sell and upgrade equipment within the existing parking bays.
+
 For example, `{ site: 23, layout: Layout.Edison }` and `{ site: 41, layout: Layout.Express }` run two instances of QuickCharge Express with different equipment. In Rust, use `kwt_server::{CampaignLocation, Layout}` or the same exports through `kwt_company::server`. Iterate `CampaignLocation::ALL`, use `location.name()` and `location.layouts()` to populate a picker, and call `Layout::Edison.location()` to look up its property.
 
 ## Attach charging protocols in Node

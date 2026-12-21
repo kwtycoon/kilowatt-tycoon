@@ -60,7 +60,7 @@ marina the planner checks the slips first. A trial ranges from one to six
 vehicles. Choose **Take booking** before opening. Arrivals start at midnight.
 [Drivers](../src/returns/dispatch.rs) enter, park, plug in and pay the posted
 retail price. Only fully charged visits completed by the cutoff count.
-[Commercial fleet contracts](FLEET.md) keep their own payments and statistics.
+[Commercial fleet contracts](GAMEPLAY.md#fleet-contracts) keep their own payments and statistics.
 
 A successful trial earns a visible stop in 3D. Up to two regulars return on
 later mornings when the station can serve them. **Skip** waives this visit

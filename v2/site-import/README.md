@@ -13,6 +13,26 @@ Use the [browser plugin spec](../../spec/BROWSER_PLUGIN.md) for a locations list
 | [v2 opening](../live/preview/site.rs) and [sessions](../live/preview/site/sessions.rs) | Use the real grid, charger index and Bevy entities. Resume connected drivers once and let the game run. |
 | [Demand](../../crates/kwt-company/src/resources/demand.rs) and [road traffic](../../src/systems/ambient_traffic.rs) | Apply the selected arrival frequency to both customers and drive-bys. |
 
+## What to plan for
+
+- **It is a one-time copy.** Later changes in your system don't reach the game, and nothing the player does comes back. Mount the game again to refresh. It is never saved, so a reload starts from a new snapshot.
+- **Watch the units.** Connector ratings are in watts. Limits and readings are in kW. Session energy and battery size are in kWh. `location` is an OCPI 2.3.0 Location, and a bare Location also works.
+- **The game picks the map** unless you set `layout`. First Street, QuickCharge, Fleet Plaza and Canal Street are `adaptive` in the [layout catalog](../../assets/js/site/layouts.json) and grow to fit your charger count. Scooter Alley, Marina, Frostpeak and Dirtworks have fixed bays. Unfamiliar plug types are drawn as the closest model and reported as a warning.
+- **Add your own timeout.** If a browser policy blocks the iframe, `mountSite` reports nothing.
+- **Check data before sending it** with `validateSnapshot` from [index.mjs](index.mjs). It returns the chosen layout and warnings, or throws an error with a `code` and `field`.
+
+```mermaid
+sequenceDiagram
+    participant H as Your page
+    participant G as Game iframe
+    H->>G: Load game URL with #embed=your origin
+    G->>H: kwt:ready (request_id)
+    H->>G: kwt:open (site snapshot)
+    G->>H: kwt:accepted (layout, cabinets)
+    G->>H: kwt:started (positions, warnings)
+    Note over H,G: Or kwt:error (code, field). Nothing follows either one.
+```
+
 ## Run from the repository root
 
 ```sh
@@ -46,6 +66,6 @@ npm --prefix v2 run test:viewer
 npm --prefix v2 run test:extension
 ```
 
-The browser tests use the mock and a WebGL-capable Chromium. Set `KWT_MOCK_URL` if the list runs on another port. They exercise full-game controls, real-time charging, traffic changes, refresh, switching, replacing a severed lead at Riverside and opening the main breaker at the depot.
+CI doesn't run `test:viewer` or `test:extension`. Run them yourself after changing the handoff. The browser tests use the mock and a WebGL-capable Chromium. Set `KWT_MOCK_URL` if the list runs on another port. They exercise full-game controls, real-time charging, traffic changes, refresh, switching, replacing a severed lead at Riverside and opening the main breaker at the depot.
 
 The offline test uses Chrome for Testing with extensions enabled. It launches an isolated temporary profile, loads the unpacked extension, turns networking off and tests both the mock list and a content script on a loopback portal. It checks the 3D and classic views, all seven fault types and failed launches. Set `KWT_EXTENSION_DIR` to the extracted ZIP's `extension/` folder to run against the bundled SDK, schemas and fixtures.

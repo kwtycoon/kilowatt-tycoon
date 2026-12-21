@@ -26,7 +26,7 @@ In **Kilowatt Tycoon** you set prices, buy equipment and decide which problems d
 | [<img src="v2/live/locations/fleet.jpg" align="left" width="192" alt="Electric fleet depot">](assets/maps/03_central_fleet_plaza.tmx) **Central Fleet Plaza**<br>24 bays · Keep the fleet on schedule. | [<img src="v2/live/locations/dirtworks.jpg" align="left" width="192" alt="Haul truck in the quarry">](v2/DIRTWORKS.md) **Dirtworks Depot**<br>6 bays · Charge the haul trucks. |
 | [<img src="v2/live/locations/curbside.jpg" align="left" width="192" alt="Ottawa street beside the canal">](assets/maps/08_canal_street.tmx) **Canal Street**<br>4 bays · Share 100 kVA across both curbs. | [<img src="v2/live/locations/frostpeak.jpg" align="left" width="192" alt="Snow-covered ski lodge">](v2/FROSTPEAK.md) **Frostpeak Resort**<br>10 bays · Serve cars and snowmobiles. |
 
-These are [campaign properties](spec/levels/levels.md). **Explore sites** lets you try a location without spending company cash. The [practice layouts](spec/charging-sites/README.md) can start smaller.
+These are [campaign properties](spec/levels/README.md). **Explore sites** lets you try a location without spending company cash. The [practice layouts](spec/levels/README.md#explore-sites) can start smaller.
 
 ### Returning to your company
 
@@ -118,7 +118,7 @@ For your own Node application, [attach the game to an existing company](spec/PRO
 
 ## Work on the game
 
-**Working on v2?** Use the [v2 release tracker](spec/V2_RELEASE_PLAN.md) to claim a task, check dependencies and record test results. The [architecture review](spec/ARCHITECTURE_REVIEW.md) explains the current priorities. Follow the [contract workflow](tools/network/README.md#changing-the-embedding-contract) for API changes and the [release checklist](spec/V2_RELEASE_PLAN.md#m6-release-and-distribution) for packaging and sign-off.
+**Working on v2?** Use the [v2 release tracker](spec/V2_RELEASE_PLAN.md) to claim a task, check dependencies and record test results. Follow the [contract workflow](tools/network/README.md#changing-the-embedding-contract) for API changes and the [release checklist](spec/V2_RELEASE_PLAN.md#m6-release-and-distribution) for packaging and sign-off.
 
 | From the repository root | Command |
 | --- | --- |
@@ -142,7 +142,7 @@ For your own Node application, [attach the game to an existing company](spec/PRO
 The [Cargo shortcuts](.cargo/config.toml) cover local iteration. `npm run game:bundle --prefix v2` uses the same packaging script as `make web-game`. The host packaging script checks its dependency tree and uses the wasm-bindgen CLI version recorded in Cargo.lock.
 
 - **Test a change.** Filter by name with `cargo sim-test weather::` or `cargo v2-check camera_controller`. Include station and network integration tests with `cargo sim-test --tests`. See [which target to run](spec/ARCHITECTURE.md#small-verification-loops) and the [agent guidance](AGENTS.md).
-- **Edit a level.** Open [the Tiled project](assets/kw.tiled-project) in [Tiled](https://www.mapeditor.org/) and choose a [campaign map](assets/maps). See [power and billing](spec/SPEC_GRID_POWER.md), [station operations](spec/SPEC_OPERATIONS.md) and [driver behaviour](spec/SPEC_SYSTEMS.md).
+- **Edit a level.** Open [the Tiled project](assets/kw.tiled-project) in [Tiled](https://www.mapeditor.org/) and choose a [campaign map](assets/maps). See [breaker panels](spec/BREAKER_PANELS.md), [charger faults](spec/CHARGER_FAULTS.md), [driver behaviour](spec/GAMEPLAY.md) and [map authoring](spec/levels/AUTHORING.md).
 - **Contribute.** Read [CONTRIBUTING.md](CONTRIBUTING.md), the [connected controls inventory](spec/controls/README.md) and the [web performance notes](v2/PERFORMANCE.md).
 
 ## License

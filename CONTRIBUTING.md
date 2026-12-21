@@ -6,7 +6,7 @@ Everyone is welcome! This is a fun project, so no pressure—just enjoy building
 
 For v2 work, start with the [v2 release tracker](spec/V2_RELEASE_PLAN.md). Contributors and agents share the same checklist. Claim a task before editing, include its ID in your pull request and [record the evidence or handoff](spec/V2_RELEASE_PLAN.md#how-to-collaborate) before you stop.
 
-Follow the [setup guide](README.md#quick-start) and choose a [short test loop](spec/ARCHITECTURE.md#small-verification-loops). The [architecture guide](spec/ARCHITECTURE.md) maps the simulation, company, UI and renderer to their owners. For an integration, start with the [embedding examples](spec/EMBEDDING.md).
+Follow the [setup guide](README.md#quick-start) and choose a [short test loop](spec/ARCHITECTURE.md#small-verification-loops). The [architecture guide](spec/ARCHITECTURE.md) maps the simulation, company, UI and renderer to their owners. For an integration, start with the [embedding examples](spec/EMBEDDING.md). The [spec index](spec/README.md) lists every guide by reader.
 
 ## Licensing contributions
 
