@@ -104,7 +104,7 @@ in-progress station. Neither practice nor a scored attempt changes the company.
 
 ## Game updates
 
-Solo companies use `KWT4`. The campaign stores the [engine weather](../crates/kwt-engine/src/weather.rs)
+Solo companies use `KWT5`. The campaign stores the [engine weather](../crates/kwt-engine/src/weather.rs)
 directly in `environment.weather`, including the temperature and two forecast
 periods. During development, only the current format is supported.
 Continue checks the calendar, ledger, sites, installed equipment and active

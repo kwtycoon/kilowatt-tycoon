@@ -1065,13 +1065,13 @@ fn corrupt_head_recovers_older_company_without_paying_or_overwriting_during_setu
     assert_eq!(std::fs::read(&backup).unwrap(), good);
     assert_eq!(std::fs::read(&head).unwrap(), [255, 0, 127]);
     // Both broken. Creating a station must not silently replace the player's only copies.
-    std::fs::write(&backup, b"KWT4:truncated").unwrap();
+    std::fs::write(&backup, b"KWT5:truncated").unwrap();
     let mut replacement = boot(&folder, Launch::New);
     let w = replacement.world_mut();
     assert!(w.resource::<CompanySaves>().needs_confirmation_save());
     add_sites(w, &[SiteArchetype::ScooterHub]);
     assert!(!checkpoint(w, false, false));
-    assert_eq!(std::fs::read(&backup).unwrap(), b"KWT4:truncated");
+    assert_eq!(std::fs::read(&backup).unwrap(), b"KWT5:truncated");
     assert!(checkpoint(w, false, true));
     let fresh = boot(&folder, Launch::Continue);
     assert_eq!(

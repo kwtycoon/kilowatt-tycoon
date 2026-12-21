@@ -29,7 +29,7 @@ fn current_writer_round_trips_a_browser_repair_without_silent_schema_changes() {
     slot.write(&dev, &company, false).unwrap();
     assert!(
         raw(&mut slot) == original,
-        "KWT4 changed. Check the writer and fixture together."
+        "KWT5 changed. Check the writer and fixture together."
     );
 }
 
@@ -118,7 +118,7 @@ fn continue_keeps_its_backup_and_records_the_first_change() {
         std::fs::read_to_string(&a).unwrap(),
         FIRST_STREET.trim_end()
     );
-    assert!(std::fs::read_to_string(&b).unwrap().starts_with("KWT4:4:"));
+    assert!(std::fs::read_to_string(&b).unwrap().starts_with("KWT5:4:"));
     drop(app);
 
     let mut app = boot_in_view(&folder, Launch::Continue, true);
@@ -321,7 +321,7 @@ fn technician_booked_before_opening_keeps_the_rate_and_bills_parts_once() {
 
 #[test]
 fn earlier_company_formats_require_confirmation_to_replace() {
-    for version in [1, 2, 3] {
+    for version in [1, 2, 3, 4] {
         let folder = TestFolder::new();
         let mut app = boot(&folder, Launch::New);
         let w = app.world_mut();
@@ -342,7 +342,7 @@ fn earlier_company_formats_require_confirmation_to_replace() {
         assert!(!checkpoint(w, false, false));
         assert_eq!(std::fs::read(&file).unwrap(), old);
         assert!(checkpoint(w, false, true));
-        assert!(std::fs::read_to_string(file).unwrap().starts_with("KWT4:"));
+        assert!(std::fs::read_to_string(file).unwrap().starts_with("KWT5:"));
         let mut reopened = reopen(&folder);
         assert_eq!(
             reopened.world_mut().resource::<GameState>().cash,

@@ -49,7 +49,7 @@ test("early operator and name reach the first checkpoint", async ({ page }) => {
   await waitForElement(page, "TutorialSkipButton");
   const record = await page.evaluate(() => localStorage.getItem("kwtycoon.company.a") ??
     localStorage.getItem("kwtycoon.company.b"));
-  expect(record).toMatch(/^KWT4:/);
+  expect(record).toMatch(/^KWT5:/);
   const company = JSON.parse(inflateSync(Buffer.from(record!.split(":")[3], "base64")).toString());
   expect(company.profile).toMatchObject({ name: "Main: Éclair", character: "Mallard" });
   expect(company.environment.weather).toEqual({
@@ -68,7 +68,7 @@ test("early Continue restores the checked save without a second press", async ({
 });
 
 test("earlier formats are never offered as Continue during download", async ({ page }) => {
-  const older = saved.replace(/^KWT4:/, "KWT3:");
+  const older = saved.replace(/^KWT5:/, "KWT4:");
   await holdEngine(page, async () => {
     await expect(page.getByRole("button", { name: "Continue company" })).toHaveCount(0);
   }, older);
