@@ -151,7 +151,7 @@ Resolve a site template or explicit layout into [`SiteGrid`](../crates/kwt-engin
 | OCPI inventory | Persist the partner, country code, party ID, Location ID, EVSE UID and Connector ID. Keep any public EVSE ID separately. Model each independently usable outlet and its actual leads. |
 | Customer visit | Give the driver a stable visit ID before admission. Keep it when a fault forces a move between bays. |
 | Outlet transaction | Give each transaction its own ID, installation, lead, opening register and driver energy baseline. Bind the CSMS ID and any OCPI Session and CDR IDs to the appropriate transaction. Scope partner IDs by issuer. |
-| Settlement | Link the final billable outcome to its visit and contributing transactions. Retain measured Wh on unbilled departures. Protocol records cannot create an extra sale. |
+| Settlement | Link the final billable outcome to its visit and contributing transactions. Bill delivered Wh once when a driver leaves early. Empty visits are free. Protocol records cannot create an extra sale. |
 
 For installed hosts, follow the [network and partner mapping](PROTOCOL_INTEGRATION.md#sharing-a-backend-across-companies). Use the assigned code for both the CSMS endpoint and the CPO inventory. The game’s local feed has a separate display namespace.
 

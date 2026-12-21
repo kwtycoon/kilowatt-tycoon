@@ -136,7 +136,7 @@ List reads support offset, limit, inclusive date_from and exclusive date_to. Inv
 | chargingprofiles | RECEIVER | In GET, out POST result | Simulated | Active session and 1–86400 seconds, report composite W schedule | UNKNOWN_SESSION, TOO_OFTEN, or invalid duration or URL | Profile |
 | chargingprofiles | RECEIVER | Out PUT | Simulated | After successful SET, publish the effective one-hour schedule on change, including after CLEAR | Stop updates at session end. GET alone does not subscribe | Profile |
 
-See [charge reconciliation](PROTOCOL_INTEGRATION.md#reconcile-a-charge) for price changes, CDR tariff snapshots, receipt rounding, unpaid visits and separate local idle charges.
+See [charge reconciliation](PROTOCOL_INTEGRATION.md#reconcile-a-charge) for price changes, CDR tariff snapshots, receipt rounding, partial charges, zero-energy visits and separate local idle charges.
 
 All other OCPI modules and endpoint roles are unsupported. This covers one CPO network with synthetic locations, tokens and transactions. Reconcile the [projected records](../crates/kwt-ocpi/src/projection.rs) against the company's ledger before relying on tariff or tax totals. Test a real partner independently before asserting compatibility.
 
