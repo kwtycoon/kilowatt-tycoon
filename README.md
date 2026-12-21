@@ -55,7 +55,7 @@ In solo play, the game runs the simulation locally. In connected play, an embedd
 
 [![Example deployment. Browser tabs, a CSMS and a roaming partner exchange requests and confirmed state through a private host. The company owns one network with a station simulation per site.](artwork/connected-play.svg)](artwork/connected-play.svg)
 
-The diagram shows one way to deploy the host with a Cloudflare Worker and one Durable Object per network. The repository supplies the game, simulation and adapters. You choose the hosting platform and provide transport, authentication, scheduling and storage.
+Run the simulation and protocol adapters in your own application using native Rust or WebAssembly. Your host provides transport, authentication, scheduling and storage.
 
 - [**kwt-company**](crates/kwt-company/src/company.rs) owns construction, prices, upgrades, finances and a hero at each site. It wraps [**kwt-server**](crates/kwt-server), which advances the network at 30 ticks per second and orders commands and events.
 - [**kwt-engine**](crates/kwt-engine) runs one simulation world per site. It moves vehicles, handles connectors and repairs, distributes power and records meter readings. A headless run can use the network directly.

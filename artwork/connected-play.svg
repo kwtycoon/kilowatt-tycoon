@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="960" height="784" viewBox="0 0 960 784" role="img" aria-labelledby="title desc">
   <title id="title">Kilowatt Tycoon connected play</title>
-  <desc id="desc">One example deployment. A private Worker routes requests from game tabs, a CSMS and a roaming partner. One Durable Object runs the company, network, station worlds and protocol adapters. The host checks permissions and stores a coordinated checkpoint. Blue arrows point down for requests and orange arrows point up for confirmed state.</desc>
+  <desc id="desc">A private host routes requests from game tabs, a CSMS and a roaming partner to one shared simulation per network. The host checks permissions and saves the company, protocol adapters and pending work at the same tick. Blue arrows point down for requests and orange arrows point up for confirmed state.</desc>
   <style>
     text { font: 17px Arial, Helvetica, sans-serif; fill: #43536a }
     .name { font-size: 20px; font-weight: bold; fill: #12273f }
@@ -81,11 +81,11 @@
   <!-- A host supplies transport, permissions, scheduling and durable storage. -->
   <rect x="16" y="215" width="928" height="553" rx="16" class="box"/>
   <path d="M16 231a16 16 0 0 1 16-16h896a16 16 0 0 1 16 16v35H16z" fill="#132942"/>
-  <text x="53" y="248" class="name" style="fill:#fff">Private Cloudflare Worker</text>
+  <text x="53" y="248" class="name" style="fill:#fff">Private host</text>
   <text x="905" y="247" text-anchor="end" style="fill:#dfedff">Authentication · Routing · Connections · Credentials</text>
   <g text-anchor="middle">
-    <text x="480" y="295" class="name">One Durable Object per network</text>
-    <text x="480" y="318">Rust in WebAssembly · Host clock and storage</text>
+    <text x="480" y="295" class="name">One shared simulation per network</text>
+    <text x="480" y="318">Native Rust or WebAssembly · Host clock and storage</text>
     <use xlink:href="#exchange" x="170" y="326"/>
     <use xlink:href="#exchange" x="480" y="326"/>
     <use xlink:href="#exchange" x="790" y="326"/>
