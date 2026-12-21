@@ -118,7 +118,7 @@ For your own Node application, [attach the game to an existing company](spec/PRO
 
 ## Work on the game
 
-**Working on v2?** Use the [v2 release tracker](spec/V2_RELEASE_PLAN.md) to claim a task, check dependencies and record test results. Follow the [contract workflow](tools/network/README.md#changing-the-embedding-contract) for API changes and the [release checklist](spec/V2_RELEASE_PLAN.md#m6-release-and-distribution) for packaging and sign-off.
+**Working on v2?** Use the [v2 release tracker](spec/V2_RELEASE_PLAN.md) to claim a task, check dependencies and record test results. Follow the [contract workflow](tools/network/README.md#changing-the-embedding-contract) for API changes. The [release guide](spec/RELEASING.md) covers versions, verification, deployment and rollback.
 
 | From the repository root | Command |
 | --- | --- |

@@ -4,7 +4,7 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 ## Current priorities
 
-**39 of 52 tasks done · 13 open · Hold the release.** Updated 2026-12-21 at 04:25 UTC.
+**39 of 52 tasks done · 13 open · Hold the release.** Updated 2026-12-21 at 04:46 UTC.
 
 **Verified branch build.** All 16 [CI jobs for `dea344c`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50723197489) passed. The game built in 9m 50s. The longest of the six browser jobs took 14m 16s. The [game and embedded host](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50723197489/artifacts/17405876797) passed 81 package checks and all three [catalog scenarios](../v2/tests/catalog-3d.mjs), including an outage, booster purchase and reload in two tabs. The deployed site passed the 3D and classic landing checks at phone and tablet widths.
 
@@ -18,7 +18,7 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | --- | --- |
 | Game and devices · 3 | [Finish 3D](#3d-002-verify-rendering-and-interaction) by checking the tablet grid, equipment, inputs and HUD against approved references. Measure [performance](#perf-001-resolve-startup-latency-and-meet-frame-budgets) on real devices and complete the [beta matrix](#qa-003-complete-the-platform-matrix). |
 | Setup and embedding · 2 | Have a new contributor follow the [setup guide](#doc-001-verify-the-clean-checkout) on a clean machine. Test the [external Rust examples](#srv-002-exercise-external-rust-consumers) against the candidate tag. |
-| Verification and guides · 4 | Run [`make verify-release`](#ci-004-provide-one-local-release-check) from a clean clone. Run the [production browser checks](#ci-002-run-production-regression-tests-on-merge) on one matched pair. Set up [long regression runs](#ci-003-schedule-long-regression-checks) and finish the [release guides](#doc-002-maintain-contributor-and-release-guides). |
+| Verification and guides · 4 | Compare [browser captures](#ci-002-run-production-regression-tests-on-merge) with approved references, finish the [long regression runs](#ci-003-schedule-long-regression-checks), review the [clean release check](#ci-004-provide-one-local-release-check) and have a contributor follow the [release guide](RELEASING.md). |
 | Release · 4 | [Package the candidate](#rel-002-build-the-release-candidate), [rehearse rollback](#rel-003-rehearse-upgrade-and-rollback), [decide whether to ship](#rel-004-decide-whether-to-ship) and [publish and verify](#rel-005-publish-and-verify-v200). |
 
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
@@ -733,7 +733,8 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
   - Evidence — The [production runner](../tools/network/check_game.py) runs Explore, Frostpeak, the solo HUD and both two-tab routes on pushes to `main`. Chromium and Firefox passed all six Explore and Frostpeak checks locally. Chromium passed the full in-process scenario with the installed host. Firefox exposed an overlapping Playwright route during a poll. The [loopback page](../v2/tests/embedded-3d.mjs) passed after moving the lost-response fixture to one router. Failures leave screenshots, traces and the browser log under `target/browser-tests/`.
   - Evidence — Firefox 151 (Mesa on Linux) passed all nine cases in the production suite on `3b3bca7`, including the installed example with a lost reply and the two-tab network handoff. The expanded suite also runs pricing, charging and repair paths.
   - Evidence — The installed interface 5 pair from `e2330b2` passed all twelve production cases in both Chromium and Firefox on Linux with Mesa. The [runner](../tools/network/check_game.py) now adds a native Rust backend on pushes. The [offline host suite](../tools/network/test-package.sh) passed all 29 package regressions and its separate asynchronous server test.
-  - Handoff — Run the full installed control audit in both browsers against one release pair. Verify its checksums and compare HUD captures with the approved references.
+  - Evidence — 2026-12-21 · [CI-004](#ci-004-provide-one-local-release-check) verified one matched pair from `f358145` in Chromium and Firefox. Both passed 41 of 41 production cases including the solo, controller and observer routes. Each browser saved 116 HUD images. These captures still need visual review.
+  - Handoff — Compare the [HUD captures](evidence/hud-review.md) with approved references by mode and viewport. Keep missing or changed references visible in the results.
 
 ### CI-003 Schedule long regression checks
 
@@ -746,20 +747,24 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 ### CI-004 Provide one local release check
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-19 · Needs CI-001, CI-002, CI-003
+- [ ] **Review** · Unassigned · Needs CI-001, CI-002, CI-003
   - [x] Add [`make verify-release`](../tools/network/verify-release.sh) using the same commands as CI. Fail on errors and identify checks requiring another OS, real hardware or a manual run.
   - [x] Report the [independent peer results](#protocol-interoperability-gate) separately. Flag missing evidence or a host digest mismatch even when all local fixtures pass.
-  - [ ] Demonstrate a clean run from a fresh clone and a failing run for a broken fixture. Confirm the command leaves tracked files unchanged.
+  - [x] Demonstrate a clean run from a fresh clone and a failing run for a broken fixture. Confirm the command leaves tracked files unchanged.
   - Evidence — `bca1b02` · [Independent checks](../tools/network/interop/README.md#verify-a-release-pair) recorded both EVerest versions with ocpi-kit and four receipts per run in Chromium. Offline verification rejected missing results, a different host digest, a mismatched source and a changed charge. A disposable checkout with an invalid `Expres` layout failed the installed TypeScript test and retained exactly the same tracked diff.
   - Evidence — 2026-12-20 · On the `b0180bd` package the old [First Street check](../tools/network/interop/README.md#first-street-power-checks) expected both AC vehicles to draw the full 11.5 kW. The corrected check confirmed 10.9 and 11 kW in both live peer runs, a restored 11,500 W profile and four matching receipts per run. The [offline tests](../tools/network/test-evidence.mjs) reject a false power, profile or energy reading even when the price matches.
   - Evidence — 2026-12-21 · Linux, clean clone of `f358145` · `make web` produced a local game (`c83818fa178fa5a5…`) and host (`b69dc6031d6a5f2a…`). [Package verification](../tools/network/interop/README.md#verify-a-release-pair) checked 933 game files, 35 host files and 74 installed tests. Both OCPP versions passed EVerest with four receipts each. The peer reported its known `ClearedChargingLimit` limitation. All 17 OCPI tests passed. Both workerd runs recovered exactly. The installed browser suite passed all 41 tests in each of Chromium and Firefox on Linux Mesa. In a second clone, `make verify-release` rejected the invalid layout `Expres` and preserved the injected diff byte for byte.
-  - Handoff — Run `make verify-release` on the [latest contract](EMBEDDING.md) and fresh peer evidence. Check the full clean run, fixture failures and both browsers before closing. Keep the platform matrix, extended run and candidate decision separate.
+  - Evidence — 2026-12-21 · The same [clean run](../tools/network/verify-release.sh) finished with 100 passing phone and tablet cases across five emulated profiles and 275 skipped combinations. It rechecked peer evidence and both archive digests, and `git status --porcelain` remained empty.
+  - Handoff — Review after CI-002 and CI-003. Run [the full check](RELEASING.md#verify-the-build) again with the candidate and its own peer report. These results apply to `f358145` only.
 
 ### DOC-002 Maintain contributor and release guides
 
-- [ ] **Open** · Unassigned · Needs DOC-001, SDK-003, CI-004
-  - [ ] Link setup, [architecture](ARCHITECTURE.md), embedding, verification and release instructions from the [README](../README.md) and [contributor guide](../CONTRIBUTING.md). Update moved source links and document module owners and supported interfaces.
-  - [ ] Document version bumps, compatibility, artifact checks, deployment and rollback. Require behavior changes to update relevant tests and guides. Have another contributor follow the instructions and record any corrections.
+- [ ] **In progress** · Codex · `v2` · 2026-12-21 · Needs DOC-001, SDK-003, CI-004
+  - [x] Link setup, [architecture](ARCHITECTURE.md), embedding, verification and release instructions from the [README](../README.md) and [contributor guide](../CONTRIBUTING.md). Update moved source links and document module owners and supported interfaces.
+  - [x] Document version bumps, compatibility, artifact checks, deployment and rollback. Require behavior changes to update relevant tests and guides.
+  - [ ] Have another contributor follow the instructions and record any corrections.
+  - Evidence — 2026-12-21 · Verified the [release guide](RELEASING.md) with a disposable version change on `f2a8fad`. Rust 1.100 refreshed the eight workspace versions in Cargo.lock without changing a dependency. The installed `dea344c` pair passed the checksum and archive checks. Staging the game locally reproduced the live version and launcher bytes on both preview domains.
+  - Handoff — Have another contributor check [setup](#doc-001-verify-the-clean-checkout), then follow the guide through verification in a fresh checkout. Record the revision, platform and corrections. Leave the deployment decision to [REL-004](#rel-004-decide-whether-to-ship).
 
 ## M6 Release and distribution
 
