@@ -1,6 +1,5 @@
 use bevy::prelude::*;
 
-use crate::components::charger::FaultType;
 use crate::events::AchievementUnlockedEvent;
 use crate::resources::achievements::{AchievementContext, AchievementKind};
 
@@ -256,9 +255,9 @@ pub fn prepare_day_end_report(
     // when the repair is completed.
     let (pending_cable_thefts, pending_cable_cost) = chargers
         .iter()
-        .filter(|c| c.current_fault == Some(FaultType::CableTheft))
-        .fold((0, 0.), |(count, cost), c| {
-            (count + 1, cost + FaultType::CableTheft.parts_price(c))
+        .filter_map(|c| Some((c, c.current_fault.filter(|f| f.is_theft())?)))
+        .fold((0, 0.), |(count, cost), (c, fault)| {
+            (count + 1, cost + fault.parts_price(c))
         });
 
     let destroyed_transformers = transformers.iter().filter(|t| t.destroyed).count() as i32;
@@ -529,6 +528,7 @@ pub fn prepare_day_end_report(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::components::charger::FaultType;
     use crate::resources::{
         ActiveFleetContract, FleetContractManager, GameState, MultiSiteManager, SiteId, SiteState,
         builtin_fleet_contracts,

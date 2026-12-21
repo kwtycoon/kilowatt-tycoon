@@ -259,6 +259,7 @@ fn station_notice(event: &Transition, site: &Site) -> Option<(ToastNotification,
         MeterUpdated(_)
         | ChargerLinkChanged { .. }
         | FaultRaised { .. }
+        | FaultSkipped { .. }
         | FaultCleared {
             reported: false, ..
         }

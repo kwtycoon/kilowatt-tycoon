@@ -1385,11 +1385,20 @@ fn player_commands_cannot_issue_server_or_scenario_operations() {
             tick: 2 * HZ,
             location: SiteId(1),
             visit: "guest".into(),
-            energy_kwh: 0.5,
-            patience: kwt_server::PatienceLevel::High,
-            vehicle: kwt_server::VehicleType::Sedan,
+            energy_kwh: Some(0.5),
+            patience: Some(kwt_server::PatienceLevel::High),
+            vehicle: Some(kwt_server::VehicleType::Sedan),
             model: None,
             inlet: None,
+            connector: None,
+        },
+    };
+    let charger = host.network.sites[&1].observations().outlets[0].charger_id;
+    let fault = Command::Fault {
+        fault: kwt_server::ScheduledFault {
+            tick: HZ,
+            charger,
+            fault: kwt_server::FaultType::PaymentError,
         },
     };
     for command in [
@@ -1399,6 +1408,7 @@ fn player_commands_cannot_issue_server_or_scenario_operations() {
             input: Input::Fault { outlet: 0 },
         },
         arrive.clone(),
+        fault.clone(),
     ] {
         assert!(
             host.apply_json(&serde_json::to_string(&command).unwrap())
@@ -1424,11 +1434,16 @@ fn player_commands_cannot_issue_server_or_scenario_operations() {
         );
     }
     assert!(!host.network.draining);
-    // The trusted host path admits the same driver.
+    // The trusted host path admits the same driver and fault.
     assert_eq!(host.execute(&arrive).status, CommandStatus::Applied);
+    assert_eq!(host.execute(&fault).status, CommandStatus::Applied);
     for _ in 0..3 * HZ {
         host.step();
     }
+    assert_eq!(
+        host.network.outlet(charger).unwrap().active_fault,
+        Some(kwt_server::FaultType::PaymentError)
+    );
     assert!(
         host.network.sites[&1]
             .observations()

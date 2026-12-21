@@ -270,12 +270,9 @@ fn play(
             } else if let Some((actor, unit)) = *motor
                 && followed == Some(actor)
             {
-                let parted = units.get(unit).is_ok_and(|c| {
-                    matches!(
-                        c.current_fault,
-                        Some(FaultType::CableDamage | FaultType::CableTheft)
-                    )
-                });
+                let parted = units
+                    .get(unit)
+                    .is_ok_and(|c| c.current_fault.is_some_and(FaultType::replaces_lead));
                 play_cue(if parted { Cue::Sever } else { Cue::Coast }, false);
             }
             *motor = powered;

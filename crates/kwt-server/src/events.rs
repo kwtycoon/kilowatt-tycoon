@@ -111,6 +111,12 @@ pub enum Transition {
         reported: bool,
         automatic: bool,
     },
+    /// A queued fault fell due but did not happen.
+    FaultSkipped {
+        charger: ChargerId,
+        fault: FaultType,
+        reason: FaultSkip,
+    },
     LimitChanged {
         charger: ChargerId,
         kw: Option<f32>,
@@ -167,6 +173,7 @@ impl Transition {
             | FaultRaised { charger, .. }
             | FaultDetected { charger, .. }
             | FaultCleared { charger, .. }
+            | FaultSkipped { charger, .. }
             | LimitChanged { charger, .. }
             | AvailabilityChanged { charger, .. }
             | ChargerPowerChanged { charger, .. }

@@ -3,7 +3,7 @@
 use kwt_company::resources::StrategyControl;
 use kwt_company::server::{
     Arrival, CommandStatus, Config, FaultType, HZ, Layout, LocationId, NetworkId, PatienceLevel,
-    Scenario, ScheduledFault, TechnicianPlan,
+    Scenario, ScheduledFault, TechnicianPlan, VehicleType,
 };
 use kwt_company::{Action, Company, GameCommand};
 
@@ -33,11 +33,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             tick: 2,
             location: LocationId(1),
             visit: "night-shift".into(),
-            energy_kwh: 0.35,
-            patience: PatienceLevel::High,
-            vehicle: Default::default(),
+            energy_kwh: Some(0.35),
+            patience: Some(PatienceLevel::High),
+            vehicle: Some(VehicleType::Sedan),
             model: None,
             inlet: None,
+            connector: None,
         }]
         .into(),
         faults: [ScheduledFault {

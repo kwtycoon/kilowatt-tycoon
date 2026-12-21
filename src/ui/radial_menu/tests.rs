@@ -1,5 +1,6 @@
 //! Button interactions belong to the inspector the player was looking at.
 use super::*;
+use crate::components::FaultType;
 use crate::ui::input::Interaction;
 
 fn menu() -> (App, Entity) {

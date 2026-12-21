@@ -140,6 +140,7 @@ cp "$checks/test-connected.mjs" "$checks/test-routing.mjs" "$checks/protocol-fix
     "$checks/test-recovery.mjs" "$checks/test-billing.mjs" "$checks/test-online.mjs" \
     "$checks/test-dispatch.mjs" .
 node node_modules/@kwt/host/examples/protocol-host.mjs
+node node_modules/@kwt/host/examples/dispatch.mjs
 node node_modules/@kwt/host/examples/scenario.mjs > scenario.json
 node --input-type=module <<'JS'
 import assert from 'node:assert/strict'

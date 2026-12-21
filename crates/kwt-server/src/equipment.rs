@@ -1,7 +1,7 @@
 //! Apply equipment operations to the live station, using the same engine
 //! checks and handoff mechanics as the game.
 use super::*;
-use kwt_engine::{control::OutletControl, faults::RemoteResult};
+use kwt_engine::{control::OutletControl, faults::RemoteResult, headless::FaultRolls};
 
 impl Network {
     /// Commit hardware changes from game rules that run at this same tick,
@@ -201,11 +201,7 @@ impl Station {
             .world()
             .get::<Charger>(entity)
             .ok_or("installation missing")?;
-        let mode = match unit.reboot_action() {
-            kwt_engine::charger::RemoteAction::HardReboot => ResetMode::Immediate,
-            _ => ResetMode::Soft,
-        };
-        self.power_cycle(i, mode)
+        self.power_cycle(i, unit.reboot_action().into())
     }
 
     /// Start the engine's restart. Whether it clears a software fault is
@@ -215,30 +211,33 @@ impl Station {
         entity: Entity,
         mode: ResetMode,
     ) -> Result<(), &'static str> {
-        let roll = self.restart_roll();
-        let mut unit = self
-            .world_mut()
-            .get_mut::<Charger>(entity)
-            .ok_or("installation missing")?;
-        if unit.reserved_for_service() || unit.isolated {
-            return Err("charger busy");
-        }
-        if unit.current_fault.is_some_and(|f| f.requires_technician()) {
-            return Err("technician required");
-        }
-        let action = mode.action();
-        let charging = unit.is_charging;
-        match unit.begin_restart(action, action.restart_seconds(), roll) {
-            RemoteResult::Restarting => {
-                // As with an open breaker, the next step closes the meter of
-                // the interrupted charge and reports it.
-                unit.is_charging = charging;
-                Ok(())
-            }
-            RemoteResult::Offline => Err("charger offline"),
-            RemoteResult::CoolingDown => Err("reset on cooldown"),
-            _ => Err("reset unavailable"),
-        }
+        self.world_mut()
+            .resource_scope(|world, mut rolls: Mut<FaultRolls>| {
+                let mut unit = world
+                    .get_mut::<Charger>(entity)
+                    .ok_or("installation missing")?;
+                if unit.reserved_for_service() || unit.isolated {
+                    return Err("charger busy");
+                }
+                if unit.current_fault.is_some_and(|f| f.requires_technician()) {
+                    return Err("technician required");
+                }
+                let action = mode.action();
+                let charging = unit.is_charging;
+                match unit
+                    .begin_restart_with(action, action.restart_seconds(), || rolls.restart_roll())
+                {
+                    RemoteResult::Restarting => {
+                        // As with an open breaker, the next step closes the meter of
+                        // the interrupted charge and reports it.
+                        unit.is_charging = charging;
+                        Ok(())
+                    }
+                    RemoteResult::Offline => Err("charger offline"),
+                    RemoteResult::CoolingDown => Err("reset on cooldown"),
+                    _ => Err("reset unavailable"),
+                }
+            })
     }
 
     /// Withdraw a seated, unpowered lead via the passenger's normal return

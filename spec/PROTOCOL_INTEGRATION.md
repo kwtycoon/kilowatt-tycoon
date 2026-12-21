@@ -17,12 +17,13 @@ Run `make web` at the repository root after the [web prerequisites](../README.md
 | `examples/native.mjs` | Run the game against a native Rust process. Pass the unpacked game directory and the `game_host` executable. |
 | `examples/scenario.mjs` | Replay a checkpoint and compare two repair schedules with the same traffic. Outputs JSON. |
 | `examples/protocol-host.mjs` | Restart a company with OCPP and OCPI state and handle an outstanding boot reply. Uses local fixtures for both OCPP versions. |
+| `examples/dispatch.mjs` | Read the vehicle catalog, send a driver by connector, start the charge over OCPP, inject a payment fault and restart the charger. Uses local fixtures. |
 
 The browser and the authority can run on different machines. The private host owns all connections, credentials, grants, routing, persistence and scheduling. Run `node node_modules/@kwt/host/examples/protocol-host.mjs` in a consumer project after installing the archive. For a local game, run `node node_modules/@kwt/host/examples/serve.mjs ./game` with the extracted game in `./game`. The demo lets any local user join. Use your own authentication, site permissions and storage before deploying.
 
 ## Compatibility and upgrades
 
-The game, five Rust libraries and private Wasm package share the [workspace version](../Cargo.toml). `2.0.0-alpha.0` identifies development work before the first alpha gate. It does not indicate a published release. Pin the same Git tag in each Rust consumer and keep the two web archives and their `kwt-web-release.json` together.
+The game, six Rust libraries and private Wasm package share the [workspace version](../Cargo.toml). `2.0.0-alpha.0` identifies development work before the first alpha gate. It does not indicate a published release. Pin the same Git tag in each Rust consumer and keep the two web archives and their `kwt-web-release.json` together.
 
 The public integration API covers the [standalone Rust entry points](../tools/network/README.md#embed-the-simulation-in-rust), exported host bindings and declarations, [browser callbacks](CONNECTED_PLAY.md#page-integration), and documented command, outcome and snapshot fields. We apply semantic versioning to that surface. A breaking change needs a major release, a backward-compatible addition a minor release, and a compatible fix a patch release. A prerelease can change between builds. Treat the exact pair and checksums as authoritative during development. Rendering internals, raw ECS entities, test bridges and private save encodings are implementation details.
 
@@ -215,33 +216,106 @@ The example calls `configure_scenario` once before tick one with [fixed inputs](
 
 The program replays from tick 150 and checks that every event, decision and [business report](../crates/kwt-server/src/business.rs) matches, then runs the late policy from the same checkpoint. The JSON holds the inputs, units, event digests, decisions and both reports. Compare chargers by location and serial. Count served and abandoned visits apart from attempts. Energy includes Wh delivered before a failed attempt. Operating profit includes accrued expenses.
 
-## Add a driver or send a technician
+## Add drivers, faults and the technician
 
-A trusted host can add one driver to a company that is already running. KWT still drives, parks, plugs in and charges the car. Never pass player or page input to these calls.
+A trusted host can add a driver, inject a fault or send a technician while the company is running. Keep these operations private. The [runnable example](../examples/connected/dispatch.mjs) uses the SDK to dispatch a car and fail its payment reader. It starts the charge and resets the charger over OCPP, checking for one receipt and a return to service in both 1.6 and 2.0.1. Run `node node_modules/@kwt/host/examples/dispatch.mjs` after installation.
+
+### The vehicle catalog
+
+`readVehicleCatalog()` lists every model KWT simulates. It needs no company. Each `VehicleSpec` gives the class, model, battery, 400 V or 800 V pack, AC and DC power (0 when not supported), the inlet it is sold with and the `connectors` that fit, adapters included. `inlets` gives the connectors for each other inlet the class can have. `targets` gives a realistic stop for each kind of charger: arrival charge range, target charge and kWh. All of it comes from the engine's own models and plug-in rule. Read it rather than copy it.
 
 ```js
-import {
-  ArrivalRefusal, CommandStatus, PatienceLevel, VehicleType, dispatchDriver, dispatchTechnician, readClock,
-} from '@kwt/host'
+import { ConnectorStandard, readVehicleCatalog } from '@kwt/host'
 
-const outcome = dispatchDriver(company, {
-  tick: readClock(company).tick + 30, location: 1, visit: 'trip-42', energy_kwh: 20,
-  patience: PatienceLevel.High, vehicle: VehicleType.Sedan, inlet: null,
-})
-if (outcome.status === CommandStatus.Rejected && outcome.reason === ArrivalRefusal.DuplicateVisit) { /* ... */ }
+const models = readVehicleCatalog().filter(spec => spec.connectors.includes(ConnectorStandard.J1772))
 ```
 
-The arrival has the same fields as a scenario arrival. `tick` must be later than the current tick. The car drives in during the step that ends at `tick`, so the snapshot at `tick` is the first to show it. If the lot is full it waits in the queue. Normal traffic and random faults keep running. On a supervised site, wait for the `vehicle_connected` transition with this `visit`, then start it with the `start` operation and that `attempt` and `visit`. Meter updates and the stop follow as for any other car.
-
-Sending the same arrival again is applied once. A different arrival with a visit that is already queued, or already on site, is refused. Each refusal reason is an `ArrivalRefusal` constant: `draining`, `past_tick`, `unknown_location`, `invalid_visit` (empty, over 64 bytes, control characters or a `fleet-` prefix), `duplicate_visit`, `invalid_energy`, `unknown_model` or `above_battery`. A queued arrival is part of the run's scenario. It is deterministic and survives a checkpoint. If you also use `configure_scenario`, call it first, because it only works before any input is queued.
-
-To send the network technician to an open incident, read the incident number from a snapshot's `sites[].incidents`, indexed by outlet, and book it:
+### Add a driver
 
 ```js
+import { ArrivalRefusal, CommandStatus, ConnectorStandard, dispatchDriver, readClock, TICK_HZ } from '@kwt/host'
+
+const outcome = dispatchDriver(company, {
+  tick: readClock(company).tick + TICK_HZ, location: 1, visit: crypto.randomUUID(), connector: ConnectorStandard.J1772,
+})
+if (outcome.status === CommandStatus.Applied) console.log(outcome.arrival.arrival.model, outcome.arrival.site_compatible)
+if (outcome.reason === ArrivalRefusal.IncompatibleConnector) { /* ... */ }
+```
+
+Only `tick`, `location` and `visit` are required. Any field you give wins. KWT fills in the rest the way normal traffic does:
+
+- `connector`: a car that takes this lead. It also sets the kind of charger the energy is drawn for.
+- `vehicle` and `model`: a class, then a model in it. Cars that fit a charger at the site come first.
+- `energy_kwh`: a realistic request for that car and kind of charger. `patience`: the normal traffic draw.
+
+The same request on the same site seed always sends the same car. An applied outcome's `arrival` holds the `DispatchedArrival`: every field filled in, and `site_compatible`. A car that fits no charger at the site is still sent. It drives in, finds nothing to plug into and leaves unserved, which counts as missed demand.
+
+`tick` must be later than the current tick. The car drives in during the step that ends at `tick`. If the lot is full it waits in the queue. Normal traffic and random faults keep running. On a `supervised: true` site the car waits plugged in. Start it with an OCPP remote start, an OCPI `START_SESSION` or the `start` operation.
+
+### Inject a fault
+
+```js
+import { CommandStatus, FaultRefusal, FaultType, injectFault, readClock, readEquipment, TICK_HZ } from '@kwt/host'
+
+const charger = readEquipment(company)[0].id
+const outcome = injectFault(company, {
+  tick: readClock(company).tick + TICK_HZ, charger, fault: FaultType.PaymentError,
+})
+if (outcome.status === CommandStatus.Rejected) {
+  if (outcome.reason === FaultRefusal.UnknownCharger) console.log('Refresh the equipment list.')
+  else console.log(outcome.reason)
+}
+```
+
+The fault happens in the step that ends at `tick`, as a normal fault of its type. Most faults stop and bill an active charge. A `PaymentError` lets the car finish, because the card reader is not in the power path. OCPP 1.6 and 2.0.1 report the fault at once, and site monitoring, if any, raises the incident. A `StuckConnector` jams the latch of a charge in progress and is raised when the driver tries to unplug. Unlike a random fault, an injected fault skips the charger's own self-test, so it stays until something clears it.
+
+A soft or hard restart can clear a communication or payment fault. Firmware requires a hard restart (`Hard` in OCPP 1.6, `Immediate` in 2.0.1). Watch the active fault after the timer ends. With random faults enabled even a suitable restart can fail. Ground faults, broken or stolen cables and trapped connectors need on-site work. A refused restart leaves the charger in its current state and sends no new `BootNotification`.
+
+### Read the fault catalog and live faults
+
+`readFaultCatalog()` gives one `FaultEntry` per `FaultType`, read from KWT's fault table. It needs no company. Each entry says whether the fault `stops_charging`, whether it `accepts_tokens`, its `recovery` (`FaultRecovery`: `restart`, `hard_restart`, `release` or `repair`), the on-site `repair_seconds`, the `part` and `warranty` clause, and the OCPP 1.6 and 2.0.1 codes the station sends. The OCPI EVSE is `OUTOFORDER` while a fault that `stops_charging` is active.
+
+`readFaults(company)` lists each charger with a fault now as an `ActiveFault`: `charger`, `fault`, `revision`, `reported`, the open `incident` for `dispatchTechnician`, and `restarting`. It does not advance the company.
+
+```js
+import { dispatchTechnician, FaultRecovery, readFaultCatalog, readFaults, restartCharger } from '@kwt/host'
+
+const catalog = readFaultCatalog()
+for (const { charger, fault, incident, restarting } of readFaults(company)) {
+  if (restarting) continue
+  const { recovery } = catalog.find(entry => entry.kind === fault)
+  if ([FaultRecovery.Restart, FaultRecovery.HardRestart].includes(recovery)) {
+    console.log(restartCharger(company, charger))
+  } else if (incident !== null) {
+    console.log(dispatchTechnician(company, { charger, incident }))
+  }
+}
+```
+
+`restartCharger(company, charger)` is the player's restart: soft, or hard for a firmware fault. Pass a `ResetMode` to power cycle the controller in that mode instead.
+
+When a queued fault cannot happen at its tick, a `fault_skipped` transition gives a `FaultSkip`: `already_faulted`, `charger_removed` (a replacement at the same pad is never hit) or `not_charging` (a stuck connector needs a charge in progress).
+
+### Send the technician
+
+Use the current incident from `readFaults(company)` or the outlet's entry in `sites[].incidents`. Check the outcome before scheduling another action.
+
+```js
+import { dispatchTechnician } from '@kwt/host'
+
 const outcome = dispatchTechnician(company, { charger, incident, priority: 1 })
 ```
 
-The visit is booked for the next day from now. The outcome is `pending`, and repeating it is refused while that order is open. KWT plans the travel, walks the technician to the cabinet and repairs it, and the order and repair cost show in the snapshot's `calendar` and the business report. A technician visit needs an open incident. There is no visit without one. In Rust, use `Command::Arrive` and `Company::dispatch_repair`.
+The visit is booked within the next day. The outcome is `pending`, and repeating it is refused while that order is open. KWT plans the travel, walks the technician to the cabinet and repairs it. The order and repair cost show in the snapshot's `calendar` and the business report. There is no visit without an open incident.
+
+### Refusals, repeats and checkpoints
+
+| Call | Refusal reasons |
+| --- | --- |
+| `dispatchDriver` | `ArrivalRefusal`: `draining`, `past_tick`, `unknown_location`, `invalid_visit` (empty, over 64 bytes, control characters or a `fleet-` prefix), `duplicate_visit`, `invalid_energy`, `unknown_model`, `above_battery`, `incompatible_connector` (the named model cannot take the connector), `unsupported_connector` (no model of the class can) |
+| `injectFault` | `FaultRefusal`: `draining`, `past_tick`, `unknown_charger` (not installed now), `duplicate` (another fault for that charger at that tick) |
+
+Sending the same arrival or fault again is applied once. A retry may leave out fields KWT chose. A different arrival for a visit that is queued or on site is refused. Queued arrivals and faults are part of the run's scenario. They are deterministic and survive a checkpoint. If you also use `configure_scenario`, call it first, because it only works before any input is queued. In Rust, use `Command::Arrive`, `Command::Fault`, `Company::dispatch_repair`, `kwt_server::vehicle_catalog()`, `kwt_ocpp::faults::catalog()` and `Network::faults()`.
 
 ## Connect game clients
 
@@ -319,7 +393,7 @@ On physical loss the station goes silent immediately and boots again when power 
 | OCPP 2.0.1 `OnIdle` | Reply `Scheduled` while occupied and wait for physical release. | Power cycle once idle. |
 | OCPP 2.0.1 reset with `evseId: 1` | Apply the requested timing to just the EVSE. | Keep the controller registered and the link open. |
 
-Every reset is a real restart. The charger is down for one game minute after a soft reset (`Soft`, `OnIdle`) and three after a hard one (`Hard`, `Immediate`). `ResetMode::ticks()` gives the length and `RESTART_TICKS` the longest. The game's own Reboot is the same restart: soft, or hard for a firmware fault. While it restarts the charger takes no car, its outlet is `isolated` with `restart` set, OCPI shows it `INOPERATIVE`, and it doesn't report `ChargerReset`. It ends with `charger_power_changed` and a new boot. About one restart in twenty leaves a software fault in place, drawn from the seeded fault stream. Scripted faults always clear. A manual breaker takes precedence and ends the restart. A call that is still unanswered by then follows the new boot with the same ID. One interrupted visit produces a single settlement at the last physical meter reading.
+Every reset is a real restart. The charger is down for one game minute after a soft reset (`Soft`, `OnIdle`) and three after a hard one (`Hard`, `Immediate`). `ResetMode::ticks()` gives the length and `RESTART_TICKS` the longest. The game's own Reboot is the same restart: soft, or hard for a firmware fault. While it restarts the charger takes no car, its outlet is `isolated` with `restart` set, OCPI shows it `INOPERATIVE`, and it doesn't report `ChargerReset`. It ends with `charger_power_changed` and a new boot. About one restart in twenty leaves a software fault in place, drawn from the seeded fault stream. On a site with `random_faults` off every restart works. A manual breaker takes precedence and ends the restart. A call that is still unanswered by then follows the new boot with the same ID. One interrupted visit produces a single settlement at the last physical meter reading.
 
 For dynamic load management, both versions accept integer `stackLevel` values from 0 through `OCPP_MAX_STACK_LEVEL` (200). The separate `OCPP_MAX_PROFILES` limit is 64 installed profiles. Read `ChargeProfileMaxStackLevel` via 1.6J GetConfiguration or `SmartChargingCtrlr.ProfileStackLevel` via 2.0.1 GetVariables. A higher active stack takes priority within its scope and purpose. Clearing or expiring that profile reveals the next applicable one. Operator and utility ceilings remain in force.
 

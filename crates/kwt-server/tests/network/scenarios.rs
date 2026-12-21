@@ -15,11 +15,12 @@ fn driver(site: u32, tick: u64) -> Arrival {
         location: LocationId(site),
         tick,
         visit: "guest".into(),
-        energy_kwh: 0.5,
-        patience: PatienceLevel::Low,
-        vehicle: VehicleType::Sedan,
+        energy_kwh: Some(0.5),
+        patience: Some(PatienceLevel::Low),
+        vehicle: Some(VehicleType::Sedan),
         model: None,
         inlet: Some(ConnectorStandard::Ccs1),
+        connector: None,
     }
 }
 fn advance(n: &mut Network, tick: u64) {
@@ -167,7 +168,7 @@ fn queued_inputs_active_worker_and_lifetime_meter_survive_restart() {
 fn mid_charge_fault_counts_the_attempt_and_preserves_the_physical_meter() {
     let mut n = company();
     let mut guest = driver(1, 2);
-    guest.energy_kwh = 3.;
+    guest.energy_kwh = Some(3.);
     n.configure_scenario(Scenario {
         arrivals: [guest].into(),
         faults: [ScheduledFault {
@@ -223,7 +224,7 @@ fn an_arrival_is_a_known_model_with_room_for_its_energy() {
         n.configure_scenario(Scenario {
             arrivals: [Arrival {
                 model: model.map(Into::into),
-                energy_kwh,
+                energy_kwh: Some(energy_kwh),
                 ..driver(1, 2)
             }]
             .into(),
@@ -339,12 +340,12 @@ mod runtime_arrival {
         };
         refused(&mut n, fleet, ArrivalRefusal::InvalidVisit);
         let empty = Arrival {
-            energy_kwh: 0.,
+            energy_kwh: Some(0.),
             ..driver(1, now + 5)
         };
         refused(&mut n, empty, ArrivalRefusal::InvalidEnergy);
         let big = Arrival {
-            energy_kwh: 90.,
+            energy_kwh: Some(90.),
             ..driver(1, now + 5)
         };
         refused(&mut n, big, ArrivalRefusal::AboveBattery);
@@ -358,7 +359,7 @@ mod runtime_arrival {
         assert_eq!(arrive(&mut n, guest.clone()).status, CommandStatus::Applied);
         assert_eq!(arrive(&mut n, guest.clone()).status, CommandStatus::Applied);
         let changed = Arrival {
-            energy_kwh: 0.6,
+            energy_kwh: Some(0.6),
             ..guest.clone()
         };
         refused(&mut n, changed, ArrivalRefusal::DuplicateVisit);
@@ -473,5 +474,513 @@ mod runtime_arrival {
         );
         let s = &n.business_report().locations[0];
         assert_eq!((s.arrivals, s.served), (1, 1));
+    }
+
+    fn by_connector(tick: u64, visit: &str, connector: ConnectorStandard) -> Arrival {
+        Arrival {
+            tick,
+            location: LocationId(1),
+            visit: visit.into(),
+            energy_kwh: None,
+            patience: None,
+            vehicle: None,
+            model: None,
+            inlet: None,
+            connector: Some(connector),
+        }
+    }
+
+    fn dispatched(n: &mut Network, arrival: Arrival) -> DispatchedArrival {
+        let outcome = arrive(n, arrival);
+        assert_eq!(outcome.status, CommandStatus::Applied, "{outcome:?}");
+        outcome
+            .arrival
+            .expect("an applied arrival reports its driver")
+    }
+
+    #[test]
+    fn a_connector_dispatch_draws_a_compatible_car_the_same_way_each_time() {
+        let catalog = vehicle_catalog();
+        let mut n = quiet(Config::accelerated(1, Layout::Express));
+        let mut same = quiet(Config::accelerated(1, Layout::Express));
+        advance(&mut n, HZ);
+        advance(&mut same, HZ);
+        let mut models = std::collections::BTreeSet::new();
+        for (i, lead) in ConnectorStandard::ALL.into_iter().enumerate() {
+            for k in 0..8 {
+                let request = by_connector(10 * HZ + i as u64, &format!("{lead:?}-{k}"), lead);
+                let got = dispatched(&mut n, request.clone());
+                assert_eq!(got, dispatched(&mut same, request.clone()));
+                // A retry reports the same driver.
+                assert_eq!(got, dispatched(&mut n, request));
+                let a = &got.arrival;
+                let spec = catalog
+                    .iter()
+                    .find(|s| Some(s.vehicle) == a.vehicle && Some(&s.model) == a.model.as_ref())
+                    .unwrap();
+                assert_eq!(a.inlet, Some(spec.inlet));
+                assert!(spec.connectors.contains(&lead), "{spec:?}");
+                assert_eq!(a.connector, Some(lead));
+                let kwh = a.energy_kwh.unwrap();
+                assert!(
+                    spec.targets
+                        .iter()
+                        .any(|t| (t.min_kwh..=t.max_kwh).contains(&kwh))
+                );
+                assert!(a.patience.is_some());
+                if lead != ConnectorStandard::Mcs {
+                    assert!(
+                        spec.vehicle == VehicleType::Sedan
+                            || spec.vehicle == VehicleType::Crossover
+                            || spec.vehicle == VehicleType::Suv
+                    );
+                }
+                models.insert(spec.model.clone());
+            }
+        }
+        assert!(models.len() > 4, "{models:?}");
+        // Another seed draws other cars.
+        let mut other = quiet(Config {
+            seed: 7,
+            ..Config::accelerated(1, Layout::Express)
+        });
+        advance(&mut other, HZ);
+        let draws = |n: &mut Network| {
+            (0..8)
+                .map(|k| {
+                    let request =
+                        by_connector(20 * HZ, &format!("again-{k}"), ConnectorStandard::Ccs1);
+                    dispatched(n, request).arrival
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_ne!(draws(&mut n), draws(&mut other));
+    }
+
+    #[test]
+    fn explicit_fields_win_and_a_contradiction_is_refused() {
+        let mut n = quiet(Config::accelerated(1, Layout::Express));
+        advance(&mut n, HZ);
+        let now = n.tick;
+        let mut request = by_connector(now + 5, "tesla", ConnectorStandard::Nacs);
+        request.model = Some("Tesla Model 3".into());
+        request.energy_kwh = Some(12.5);
+        let got = dispatched(&mut n, request.clone()).arrival;
+        assert_eq!(got.vehicle, Some(VehicleType::Sedan));
+        assert_eq!(got.inlet, Some(ConnectorStandard::Nacs));
+        assert_eq!(got.energy_kwh, Some(12.5));
+        // The same visit with a different explicit field is another driver.
+        let changed = Arrival {
+            energy_kwh: Some(13.),
+            ..request
+        };
+        refused(&mut n, changed, ArrivalRefusal::DuplicateVisit);
+
+        // A Tesla sold with NACS takes no CCS1 lead, even with an adapter.
+        let mut ccs = by_connector(now + 5, "ccs", ConnectorStandard::Ccs1);
+        ccs.model = Some("Tesla Model 3".into());
+        refused(&mut n, ccs.clone(), ArrivalRefusal::IncompatibleConnector);
+        // A CCS1 inlet fitted to the same car does.
+        ccs.inlet = Some(ConnectorStandard::Ccs1);
+        assert_eq!(
+            dispatched(&mut n, ccs).arrival.inlet,
+            Some(ConnectorStandard::Ccs1)
+        );
+        // No scooter takes a fast charging lead.
+        let mut scooter = by_connector(now + 5, "scooter", ConnectorStandard::Ccs1);
+        scooter.vehicle = Some(VehicleType::Scooter);
+        refused(&mut n, scooter, ArrivalRefusal::UnsupportedConnector);
+        for reason in [
+            ArrivalRefusal::IncompatibleConnector,
+            ArrivalRefusal::UnsupportedConnector,
+        ] {
+            assert_eq!(
+                serde_json::to_value(reason).unwrap(),
+                serde_json::json!(reason.as_str())
+            );
+        }
+    }
+
+    #[test]
+    fn a_car_no_charger_takes_drives_in_and_leaves_unserved() {
+        let mut n = quiet(Config::accelerated(1, Layout::Express));
+        advance(&mut n, HZ);
+        let mut semi = by_connector(n.tick + 2, "semi", ConnectorStandard::Mcs);
+        semi.model = Some("Tesla Semi".into());
+        let got = dispatched(&mut n, semi);
+        assert!(!got.site_compatible);
+        assert_eq!(got.arrival.vehicle, Some(VehicleType::Semi));
+        assert_eq!(got.arrival.inlet, Some(ConnectorStandard::Mcs));
+        let missed = |n: &Network| n.sites[&1].site().connector_demand.missed[3];
+        assert_eq!(missed(&n), 0);
+        advance(&mut n, 200 * HZ);
+        assert_eq!(missed(&n), 1);
+        assert!(!n.sites[&1].observations().active.contains_key("semi"));
+        assert_eq!(n.business_report().locations[0].served, 0);
+
+        // The site's own chargers take whatever comes without a connector.
+        let open = Arrival {
+            connector: None,
+            ..by_connector(n.tick + 2, "open", ConnectorStandard::J1772)
+        };
+        assert!(dispatched(&mut n, open).site_compatible);
+    }
+}
+
+mod runtime_fault {
+    use super::*;
+    use FaultType::*;
+
+    const ALL: [FaultType; 7] = [
+        CommunicationError,
+        StuckConnector,
+        CableDamage,
+        PaymentError,
+        GroundFault,
+        FirmwareFault,
+        CableTheft,
+    ];
+    /// The guest is charging at the first charger by then.
+    const DUE: u64 = 30 * HZ;
+
+    fn second() -> ChargerId {
+        ChargerId {
+            location: LocationId(1),
+            serial: 2,
+        }
+    }
+
+    fn at(tick: u64, fault: FaultType) -> ScheduledFault {
+        ScheduledFault {
+            tick,
+            charger: id(1),
+            fault,
+        }
+    }
+
+    fn inject(n: &mut Network, fault: ScheduledFault) -> CommandOutcome {
+        let command = Command::Fault { fault };
+        // The same decimal-safe decode path a host uses.
+        let json = serde_json::to_string(&command).unwrap();
+        n.execute(&Command::from_json(&json).unwrap())
+    }
+
+    fn refused(n: &mut Network, fault: ScheduledFault, reason: FaultRefusal) {
+        let outcome = inject(n, fault);
+        assert_eq!(outcome.status, CommandStatus::Rejected);
+        assert_eq!(outcome.reason.as_deref(), Some(reason.as_str()));
+    }
+
+    fn operate(n: &mut Network, operation: Operation) -> CommandOutcome {
+        n.execute(&Command::Operate {
+            network_id: n.id().clone(),
+            operation,
+        })
+    }
+
+    fn quiet(config: Config) -> Network {
+        let mut n = Network::new(vec![Config {
+            arrivals_until: 0,
+            ..config
+        }])
+        .unwrap();
+        n.step();
+        n
+    }
+
+    fn step_until(n: &mut Network, limit: u64, done: impl Fn(&Network) -> bool) {
+        while !done(n) {
+            assert!(n.tick < limit, "timed out at {}", n.tick);
+            n.step();
+        }
+    }
+
+    fn skipped(n: &Network) -> Vec<(u64, FaultType, FaultSkip)> {
+        n.events_since(0)
+            .unwrap()
+            .events
+            .into_iter()
+            .filter_map(|e| match e.event {
+                Transition::FaultSkipped { fault, reason, .. } => Some((e.tick, fault, reason)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// One guest who is charging at the first charger when the fault is due.
+    fn charging_guest(faults: Vec<ScheduledFault>) -> Network {
+        let mut n = Network::new(vec![Config::new(1, Layout::Express)]).unwrap();
+        n.configure_scenario(Scenario {
+            arrivals: [Arrival {
+                energy_kwh: Some(3.),
+                ..driver(1, 2)
+            }]
+            .into(),
+            faults: faults.into(),
+            technician: Some(TechnicianPlan {
+                available_from: 0,
+                available_until: 1000 * HZ,
+                travel_ticks: 30,
+                repair_ticks: 3 * HZ as u32,
+            }),
+        })
+        .unwrap();
+        n.step();
+        let reserve = Operation::Reserve {
+            charger: id(1),
+            reservation: Reservation {
+                id: "test".into(),
+                visit: "guest".into(),
+                until: 50 * HZ,
+            },
+        };
+        assert_eq!(operate(&mut n, reserve).status, CommandStatus::Applied);
+        n
+    }
+
+    /// Wait for the fault, then clear it the normal way: a remote restart
+    /// for software, the technician for hardware.
+    fn recover(n: &mut Network, fault: FaultType) {
+        let raised = |n: &Network| n.outlet(id(1)).unwrap().active_fault == Some(fault);
+        step_until(n, DUE + 300 * HZ, raised);
+        let reset = operate(n, Operation::Reset { charger: id(1) });
+        if fault.requires_technician() {
+            assert_eq!(reset.reason.as_deref(), Some("technician required"));
+            step_until(n, DUE + 400 * HZ, |n| n.sites[&1].incident(0).is_some());
+            let incident = n.sites[&1].incident(0).unwrap();
+            assert_eq!(
+                n.dispatch_repair(id(1), incident, 1).unwrap(),
+                CommandStatus::Pending
+            );
+        } else {
+            assert_eq!(reset.status, CommandStatus::Applied, "{reset:?}");
+        }
+        step_until(n, DUE + 800 * HZ, |n| {
+            let o = n.outlet(id(1)).unwrap();
+            o.active_fault.is_none() && !o.isolated
+        });
+    }
+
+    #[test]
+    fn every_runtime_fault_matches_the_same_configured_fault_and_recovers() {
+        for fault in ALL {
+            let run = |runtime: bool| {
+                let planned = at(DUE, fault);
+                let mut n = charging_guest(if runtime { vec![] } else { vec![planned] });
+                advance(&mut n, HZ);
+                if runtime {
+                    assert_eq!(inject(&mut n, planned).status, CommandStatus::Applied);
+                }
+                // The queued fault survives a checkpoint before it is due.
+                let mut n = restore(&mut n);
+                recover(&mut n, fault);
+                advance(&mut n, DUE + 900 * HZ);
+                (n.events_since(0).unwrap().events, n.business_report())
+            };
+            let (configured, report) = run(false);
+            let (runtime, same) = run(true);
+            assert_eq!(configured, runtime, "{fault:?}");
+            assert_eq!(report, same, "{fault:?}");
+            let cleared = runtime.iter().any(
+                |e| matches!(e.event, Transition::FaultCleared { fault: f, .. } if f == fault),
+            );
+            assert!(cleared, "{fault:?} never cleared");
+            let c = &report.locations[0].chargers[0];
+            // A jam is raised only when the finished car tries to leave.
+            if fault.stops_charging() && fault != StuckConnector {
+                assert_eq!(c.failed_attempts, 1, "{fault:?}");
+            }
+            if fault.requires_technician() {
+                assert!(report.repair_cost_cents > 0, "{fault:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn refusals_name_the_reason_and_a_repeat_applies_once() {
+        for reason in [FaultRefusal::PastTick, FaultRefusal::UnknownCharger] {
+            assert_eq!(
+                serde_json::to_value(reason).unwrap(),
+                serde_json::json!(reason.as_str())
+            );
+        }
+        let mut n = quiet(Config::accelerated(1, Layout::Express));
+        let now = n.tick;
+        refused(&mut n, at(now, GroundFault), FaultRefusal::PastTick);
+        for charger in [
+            ChargerId {
+                location: LocationId(9),
+                serial: 1,
+            },
+            ChargerId {
+                location: LocationId(1),
+                serial: 0,
+            },
+            ChargerId {
+                location: LocationId(1),
+                serial: 7,
+            },
+        ] {
+            let fault = ScheduledFault {
+                charger,
+                ..at(now + 5, GroundFault)
+            };
+            refused(&mut n, fault, FaultRefusal::UnknownCharger);
+        }
+        let ground = at(now + 5, GroundFault);
+        assert_eq!(inject(&mut n, ground).status, CommandStatus::Applied);
+        assert_eq!(inject(&mut n, ground).status, CommandStatus::Applied);
+        refused(&mut n, at(now + 5, PaymentError), FaultRefusal::Duplicate);
+        // A queued fault is a scenario, so configure it first.
+        assert!(n.configure_scenario(Scenario::default()).is_err());
+        advance(&mut n, now + 5);
+        assert_eq!(n.outlet(id(1)).unwrap().active_fault, Some(GroundFault));
+        assert!(skipped(&n).is_empty());
+
+        n.apply(&Command::Drain).unwrap();
+        let late = at(n.tick + 5, PaymentError);
+        refused(&mut n, late, FaultRefusal::Draining);
+    }
+
+    #[test]
+    fn a_fault_that_cannot_happen_is_reported() {
+        let mut n = quiet(Config::accelerated(1, Layout::Express));
+        let now = n.tick;
+        for fault in [
+            at(now + 2, GroundFault),
+            at(now + 4, PaymentError),
+            ScheduledFault {
+                charger: second(),
+                ..at(now + 4, StuckConnector)
+            },
+        ] {
+            assert_eq!(inject(&mut n, fault).status, CommandStatus::Applied);
+        }
+        advance(&mut n, now + 4);
+        assert_eq!(n.outlet(id(1)).unwrap().active_fault, Some(GroundFault));
+        assert_eq!(
+            skipped(&n),
+            [
+                (now + 4, PaymentError, FaultSkip::AlreadyFaulted),
+                (now + 4, StuckConnector, FaultSkip::NotCharging),
+            ]
+        );
+        let charger = second();
+        assert_eq!(n.outlet(charger).unwrap().active_fault, None);
+        let skip = n
+            .events_since(0)
+            .unwrap()
+            .events
+            .into_iter()
+            .find_map(|e| match e.event {
+                Transition::FaultSkipped {
+                    fault: StuckConnector,
+                    ..
+                } => Some(e.event),
+                _ => None,
+            });
+        assert_eq!(
+            serde_json::to_value(skip.unwrap()).unwrap(),
+            serde_json::json!({"fault_skipped": {
+                "charger": charger, "fault": "stuck_connector", "reason": "not_charging",
+            }})
+        );
+    }
+
+    #[test]
+    fn a_replacement_at_the_same_pad_is_never_faulted() {
+        let mut n = quiet(Config::accelerated(1, Layout::Express));
+        let first = n.equipment().next().unwrap();
+        let due = at(n.tick + 5, CableDamage);
+        assert_eq!(due.charger, first.id);
+        assert_eq!(inject(&mut n, due).status, CommandStatus::Applied);
+        let mut grid = n.sites[&1].site().grid.clone();
+        grid.remove_equipment(first.pad.0, first.pad.1).unwrap();
+        n.refit(1, grid).unwrap();
+        let mut grid = n.sites[&1].site().grid.clone();
+        grid.install_at_pad(first.pad, kwt_engine::grid::ChargerPadType::DCFC50)
+            .unwrap();
+        n.refit(1, grid).unwrap();
+        let mut n = restore(&mut n);
+        advance(&mut n, due.tick);
+        assert_eq!(
+            skipped(&n),
+            [(due.tick, CableDamage, FaultSkip::ChargerRemoved)]
+        );
+        assert!(
+            n.equipment()
+                .all(|unit| n.outlet(unit.id).unwrap().active_fault.is_none())
+        );
+    }
+
+    #[test]
+    fn runs_with_random_faults_and_normal_traffic() {
+        let mut n = Network::new(vec![Config {
+            random_faults: true,
+            ..Config::accelerated(1, Layout::Express)
+        }])
+        .unwrap();
+        advance(&mut n, HZ);
+        let fault = at(n.tick + 2, FirmwareFault);
+        assert_eq!(inject(&mut n, fault).status, CommandStatus::Applied);
+        let mut copy = restore(&mut n);
+        let end = n.tick + 10 * HZ;
+        advance(&mut n, end);
+        advance(&mut copy, end);
+        assert_eq!(n.business_report(), copy.business_report());
+        assert_eq!(n.events_since(0).unwrap(), copy.events_since(0).unwrap());
+        let raised = n.events_since(0).unwrap().events.into_iter().any(|e| {
+            e.tick == fault.tick
+                && e.event
+                    == Transition::FaultRaised {
+                        charger: id(1),
+                        fault: FirmwareFault,
+                    }
+        });
+        assert!(raised || !skipped(&n).is_empty());
+    }
+
+    /// A remote restart clears a software fault 19 times in 20. The roll
+    /// comes from the site's seeded fault stream.
+    #[test]
+    fn a_remote_restart_can_fail_on_the_seeded_roll() {
+        let restart = |seed: u64| {
+            let mut n = quiet(Config {
+                seed,
+                random_faults: true,
+                ..Config::accelerated(1, Layout::Express)
+            });
+            let fault = at(n.tick + 1, PaymentError);
+            assert_eq!(inject(&mut n, fault).status, CommandStatus::Applied);
+            n.step();
+            if n.outlet(id(1)).unwrap().active_fault != Some(PaymentError) {
+                return None;
+            }
+            let reset = operate(&mut n, Operation::Reset { charger: id(1) });
+            assert_eq!(reset.status, CommandStatus::Applied);
+            let station = &n.sites[&1];
+            let unit = station
+                .world()
+                .get::<kwt_engine::charger::Charger>(station.entity(0).unwrap())
+                .unwrap();
+            Some((unit.restart.as_ref().unwrap().clears, n))
+        };
+        let rolls: Vec<_> = (1..=100)
+            .filter_map(|seed| restart(seed).map(|(clears, _)| (seed, clears)))
+            .collect();
+        let failed = rolls
+            .iter()
+            .find(|(_, clears)| !clears)
+            .map(|(seed, _)| *seed);
+        let failed = failed.expect("no restart failed in 100 seeds");
+        assert!(rolls.iter().filter(|(_, clears)| *clears).count() > 80);
+        // The same seed fails the same way, and the fault stays.
+        let (clears, mut n) = restart(failed).unwrap();
+        assert!(!clears);
+        let end = n.tick + ResetMode::Soft.ticks() + 1;
+        advance(&mut n, end);
+        let o = n.outlet(id(1)).unwrap();
+        assert!(!o.isolated);
+        assert_eq!(o.active_fault, Some(PaymentError));
     }
 }

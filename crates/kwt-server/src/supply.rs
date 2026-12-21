@@ -2,8 +2,7 @@
 //! session pauses and power ceilings have independent owners and lifetimes.
 use super::*;
 use kwt_engine::{
-    charger::RemoteAction, control::OutletControl, faults::RestartOutcome, headless::FaultRolls,
-    rf::LinkState,
+    charger::RemoteAction, control::OutletControl, faults::RestartOutcome, rf::LinkState,
 };
 
 /// The longest a charger stays down for a reset: a hard restart of three
@@ -19,6 +18,16 @@ pub enum ResetMode {
     OnIdle,
     EvseImmediate,
     EvseOnIdle,
+}
+
+/// The whole-station reset behind an engine restart: hard is immediate.
+impl From<RemoteAction> for ResetMode {
+    fn from(action: RemoteAction) -> Self {
+        match action {
+            RemoteAction::HardReboot => Self::Immediate,
+            _ => Self::Soft,
+        }
+    }
 }
 
 impl ResetMode {
@@ -297,11 +306,7 @@ impl Station {
                     else {
                         continue;
                     };
-                    let mode = match action {
-                        RemoteAction::HardReboot => ResetMode::Immediate,
-                        _ => ResetMode::Soft,
-                    };
-                    if self.start_cycle(i, id, mode).is_ok() {
+                    if self.start_cycle(i, id, action.into()).is_ok() {
                         self.world_mut()
                             .get_mut::<Charger>(id)
                             .unwrap()
@@ -335,11 +340,5 @@ impl Station {
         if let Some(RestartOutcome::Cleared(_)) = unit.advance_restart(seconds) {
             unit.finish_reboot(now, recovery);
         }
-    }
-
-    /// A roll for a restart, from the seeded fault stream. Remote commands
-    /// must not perturb the traffic.
-    pub(super) fn restart_roll(&mut self) -> f32 {
-        self.world_mut().resource_mut::<FaultRolls>().restart_roll()
     }
 }

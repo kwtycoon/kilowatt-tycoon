@@ -168,10 +168,10 @@ impl Row {
                 unit.fault_is_detected = true;
                 unit.fault_discovered = true;
                 unit.fault_detected_at = Some(time);
-                if matches!(fault, FaultType::CableDamage | FaultType::CableTheft) {
+                if fault.replaces_lead() {
                     unit.connectors.damaged_head = Some(head);
                 }
-                if fault != FaultType::StuckConnector {
+                if !fault.is_rescue() {
                     return None;
                 }
                 Some(0.)
@@ -209,7 +209,7 @@ impl Row {
         // The existing 3D handling system recognizes an already charging
         // driver and takes ownership of the mated lead on its first frame.
         unit.mate_connector(head, site.service_strategy.maintenance_investment);
-        if unit.current_fault == Some(FaultType::StuckConnector) {
+        if unit.current_fault.is_some_and(FaultType::is_rescue) {
             // A stuck visit has already closed its meter. The standard
             // rescue and disconnection systems own it from here on.
             unit.connectors.jammed = true;

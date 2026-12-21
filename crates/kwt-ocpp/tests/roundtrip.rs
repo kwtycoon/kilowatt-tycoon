@@ -1861,22 +1861,35 @@ fn every_fault_has_its_own_code_and_a_valid_notify_event() {
     use kwt_ocpp::v16::{ChargePointErrorCode::*, chargex_code, fault_to_ocpp_error as code};
     use kwt_server::FaultType::*;
     let expected = [
-        (CommunicationError, EVCommunicationError, None),
-        (PaymentError, ReaderFailure, None),
-        (FirmwareFault, InternalError, None),
-        (GroundFault, GroundFailure, Some("CX002")),
-        (CableDamage, OtherError, Some("CX001")),
-        (StuckConnector, ConnectorLockFailure, None),
-        (CableTheft, OtherError, Some("CX026")),
+        (
+            CommunicationError,
+            EVCommunicationError,
+            None,
+            "EVCommunicationError",
+        ),
+        (PaymentError, ReaderFailure, None, "ReaderFailure"),
+        (FirmwareFault, InternalError, None, "InternalError"),
+        (GroundFault, GroundFailure, Some("CX002"), "GroundFailure"),
+        (CableDamage, OtherError, Some("CX001"), "CX001"),
+        (
+            StuckConnector,
+            ConnectorLockFailure,
+            None,
+            "ConnectorLockFailure",
+        ),
+        (CableTheft, OtherError, Some("CX026"), "CX026"),
     ];
-    for (fault, error, chargex) in expected {
+    assert_eq!(expected.len(), kwt_server::FaultType::ALL.len());
+    for (fault, error, chargex, tech) in expected {
         assert_eq!((code(fault), chargex_code(fault)), (error, chargex));
+        assert_eq!(kwt_ocpp::faults::tech_code(fault), tech);
         for cleared in [false, true] {
             let event = kwt_ocpp::v201::fault_event(fault, 4, cleared, NOW.into());
             record(Version::V201, "NotifyEvent", &event, false);
             let data = &event["eventData"][0];
             assert_eq!(data["cleared"], cleared);
             assert_eq!(data["trigger"], "Alerting");
+            assert_eq!(data["techCode"], tech);
             assert_eq!(data["techInfo"], fault.display_name());
         }
     }
@@ -2000,4 +2013,140 @@ fn a_fault_that_comes_and_goes_offline_is_never_notified() {
         (&data["techCode"], &data["variable"]["name"]),
         (&json!("GroundFailure"), &json!("Tripped"))
     );
+}
+
+impl Rig {
+    /// Connect to a network that has already been set up.
+    fn attach(version: Version, network: Network) -> Self {
+        let mut station = Station::new(
+            &network,
+            network.equipment().next().unwrap().id,
+            version,
+            NOW.parse().unwrap(),
+        )
+        .unwrap();
+        station.connected();
+        Self {
+            network,
+            station,
+            version,
+            messages: Vec::new(),
+            replies: BTreeMap::new(),
+            calls: BTreeMap::new(),
+        }
+    }
+}
+
+#[test]
+fn a_runtime_fault_reports_and_recovers_like_a_configured_one() {
+    use kwt_server::{
+        Arrival, ChargerId, CommandStatus, FaultType::*, LocationId, Scenario, ScheduledFault,
+        TechnicianPlan,
+    };
+    let charger = ChargerId {
+        location: LocationId(1),
+        serial: 1,
+    };
+    let guest = Arrival {
+        tick: 2,
+        location: LocationId(1),
+        visit: "guest".into(),
+        energy_kwh: Some(3.),
+        patience: Some(kwt_server::PatienceLevel::High),
+        vehicle: Some(kwt_server::VehicleType::Sedan),
+        model: None,
+        inlet: Some(kwt_server::ConnectorStandard::Ccs1),
+        connector: None,
+    };
+    let run = |version, fault, runtime: bool| {
+        // The guest is charging at the first charger when the fault is due.
+        let due = ScheduledFault {
+            tick: 30 * HZ,
+            charger,
+            fault,
+        };
+        let mut network = Network::new(vec![Config {
+            supervised: true,
+            ..Config::accelerated(1, Layout::Express)
+        }])
+        .unwrap();
+        network
+            .configure_scenario(Scenario {
+                arrivals: [guest.clone()].into(),
+                faults: if runtime { [].into() } else { [due].into() },
+                technician: Some(TechnicianPlan {
+                    available_from: 0,
+                    available_until: 1000 * HZ,
+                    travel_ticks: 30,
+                    repair_ticks: 3 * HZ as u32,
+                }),
+            })
+            .unwrap();
+        network.step();
+        let mut rig = Rig::attach(version, network);
+        rig.operate(Operation::Reserve {
+            charger,
+            reservation: kwt_server::Reservation {
+                id: "test".into(),
+                visit: "guest".into(),
+                until: 50 * HZ,
+            },
+        });
+        rig.flush();
+        if runtime {
+            let fault = Command::Fault { fault: due };
+            assert_eq!(rig.network.execute(&fault).status, CommandStatus::Applied);
+        }
+        // A jam is raised only when the car has finished and tries to leave.
+        while rig.outlet().active_fault != Some(fault) {
+            assert!(rig.network.tick < 400 * HZ, "{fault:?} never raised");
+            rig.step();
+        }
+        assert!(rig.network.tick >= due.tick);
+        if fault.requires_technician() {
+            for _ in 0..100 * HZ {
+                if rig.network.sites[&1].incident(0).is_some() {
+                    break;
+                }
+                rig.step();
+            }
+            let incident = rig.network.sites[&1].incident(0).unwrap();
+            rig.network.dispatch_repair(charger, incident, 1).unwrap();
+        } else {
+            rig.operate(Operation::Reset { charger });
+        }
+        // A firmware fault takes the three minute hard restart.
+        let end = rig.network.tick + 400 * HZ;
+        while rig.outlet().active_fault.is_some() || rig.outlet().isolated {
+            assert!(rig.network.tick < end, "{fault:?} never cleared");
+            rig.step();
+        }
+        rig.messages
+    };
+    for version in BOTH {
+        for fault in [
+            CommunicationError,
+            StuckConnector,
+            CableDamage,
+            PaymentError,
+            GroundFault,
+            FirmwareFault,
+            CableTheft,
+        ] {
+            let configured = run(version, fault, false);
+            assert_eq!(
+                configured,
+                run(version, fault, true),
+                "{version:?} {fault:?}"
+            );
+            let reported = configured.iter().any(|(action, p)| {
+                if version == Version::V201 {
+                    action == "NotifyEvent" && p["eventData"][0]["cleared"] == false
+                } else {
+                    action == "StatusNotification" && p["errorCode"] != "NoError"
+                }
+            });
+            assert!(reported, "{version:?} {fault:?} was never reported");
+        }
+    }
 }

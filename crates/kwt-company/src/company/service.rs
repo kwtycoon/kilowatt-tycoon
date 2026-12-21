@@ -69,7 +69,7 @@ impl Company {
         let mut estimate = RepairBill::default();
         labour_bill(
             &mut estimate,
-            fault == kwt_engine::charger::FaultType::CableTheft,
+            fault.is_theft(),
             (work + trip) / 3600. * quote.rate.hourly(),
             quote.warranty,
         );

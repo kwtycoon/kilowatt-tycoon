@@ -243,12 +243,15 @@ pub enum CommandStatus {
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct CommandOutcome {
     pub tick: u64,
     pub event_cursor: u64,
     pub status: CommandStatus,
     pub reason: Option<String>,
+    /// For an applied `arrive` command, the driver KWT will send.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub arrival: Option<DispatchedArrival>,
 }
 
 impl Command {
@@ -264,7 +267,20 @@ impl Network {
     /// correlates the immediate outcome with its own external request.
     pub fn execute(&mut self, command: &Command) -> CommandOutcome {
         let result = self.apply_checked(command);
-        self.outcome(result)
+        self.command_outcome(command, result)
+    }
+
+    /// The outcome of `command`, with the resolved driver for an arrival.
+    pub fn command_outcome(
+        &self,
+        command: &Command,
+        result: Result<CommandStatus, &'static str>,
+    ) -> CommandOutcome {
+        let mut outcome = self.outcome(result);
+        if let (Command::Arrive { arrival }, Ok(_)) = (command, result) {
+            outcome.arrival = self.dispatched_arrival(arrival.location, &arrival.visit);
+        }
+        outcome
     }
 
     /// Used by game rules that also apply company-level checks.
@@ -274,6 +290,7 @@ impl Network {
             event_cursor: self.event_cursor(),
             status: result.unwrap_or(CommandStatus::Rejected),
             reason: result.err().map(str::to_owned),
+            arrival: None,
         }
     }
 

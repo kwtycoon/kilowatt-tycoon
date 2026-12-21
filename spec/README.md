@@ -29,7 +29,7 @@ Each layer contains the one below it. Own one layer and advance only that one.
 | [`kwt-server`](../crates/kwt-server/src/lib.rs) · `Network` | Many sites on one clock, permanent IDs, checked commands, an event journal and checkpoints | Nobody will open the simulation in the game |
 | [`kwt-company`](../crates/kwt-company/src/lib.rs) · `Company` | Money, construction, upgrades, pricing, a hero per site and player commands | Anyone might attach the game. The game rejects Network-only data |
 
-[`kwt-ocpp`](../crates/kwt-ocpp/src/lib.rs) (OCPP 1.6J and 2.0.1), [`kwt-ocpi`](../crates/kwt-ocpi/src/lib.rs) (OCPI 2.3.0) and [`kwt-openadr`](../crates/kwt-openadr/src/lib.rs) (OpenADR 3.1) depend only on `kwt-server` and work with a Network or a Company. They build and read messages but never open a connection. Your host carries them. `kwt-openadr` is Rust only and not yet in `@kwt/host`.
+[`kwt-ocpp`](../crates/kwt-ocpp/src/lib.rs) (OCPP 1.6J and 2.0.1), [`kwt-ocpi`](../crates/kwt-ocpi/src/lib.rs) (OCPI 2.3.0) and [`kwt-openadr`](../crates/kwt-openadr/src/lib.rs) (OpenADR 3.1) depend only on `kwt-server` and work with a Network or a Company. They build and read messages but never open a connection. Your host carries them. The [SDK](../tools/network/sdk/sdk.d.mts) exposes all three adapters through `createStation`, `createCpo` and `createVen`.
 
 The solo game uses the same engine rules and company types inside its own Bevy world. It has no Company or Network at runtime. Its chargers run the same OCPP and OCPI adapters, and the game plays the other side. The traffic is for viewing in the **F2** panel. Native builds also write OCPP to `ocpp_datastream/`, and `OCPP_ENDPOINT=ws://…` (or `?ocpp_endpoint=ws://…` in the browser) streams a copy to your listener. Anything the listener sends back is ignored, so a CSMS cannot control a solo game.
 
@@ -61,8 +61,7 @@ There is no migration. To change the Company interface, follow [changing the emb
 ## Not there yet
 
 - **A real site in a running Company.** The handoff copies a real site into a temporary solo game. A Company site is one of the [layout presets](EMBEDDING.md#campaign-locations-and-installed-layouts), which a player can then rebuild. The [OCPI adapter](../v2/site-import/adapters/pilot.mjs) copies a site of the live network host into a solo game once per launch. Not planned.
-- **A ready-made CSMS or eMSP connection for a Company.** The [interop tests](../tools/network/interop/README.md) hold working examples. Not planned.
-- **Deferred** in the [release plan](V2_RELEASE_PLAN.md#deferred-work): OpenADR in `@kwt/host` (PROTO-007), OCPP 2.1 (PROTO-006), more layouts in connected play (NET-008), remote and hosted multiplayer (NET-009), npm and crates.io packages (SDK-004).
+- **Deferred** in the [release plan](V2_RELEASE_PLAN.md#deferred-work): qualifying OpenADR against an independent VTN (PROTO-007), OCPP 2.1 (PROTO-006), more layouts in connected play (NET-008), remote and hosted multiplayer (NET-009), npm and crates.io packages (SDK-004).
 
 ## Guides by reader
 
@@ -86,6 +85,7 @@ There is no migration. To change the Company interface, follow [changing the emb
 **Game rules** (current simulation and gameplay)
 
 - [GAMEPLAY.md](GAMEPLAY.md): drivers, traffic, weather, demand charges, fleet contracts and hackers.
+- [FAULTS_LATER.md](FAULTS_LATER.md): fault handling work left for later.
 - [CHARGER_FAULTS.md](CHARGER_FAULTS.md), [BREAKER_PANELS.md](BREAKER_PANELS.md), [RF.md](RF.md) and [RETURN_VISITS.md](RETURN_VISITS.md).
 - [garage/cabinet.svg](garage/cabinet.svg): the cabinet diagram used by [GARAGE.md](../GARAGE.md).
 - [PROTOCOL_FEED.md](PROTOCOL_FEED.md): the player's **F2** protocol panel.
@@ -96,6 +96,7 @@ There is no migration. To change the Company interface, follow [changing the emb
 
 **Release**
 
+- [RELEASING.md](RELEASING.md) covers version changes, package checks, deployment and rollback.
 - [V2_RELEASE_PLAN.md](V2_RELEASE_PLAN.md): tasks, claims, evidence and the platform matrix.
 - [evidence/](evidence/): dated captures the release plan cites ([first-street](evidence/first-street.md), [hud-review](evidence/hud-review.md), [tablet](evidence/tablet.md), [perf-002](evidence/perf-002/README.md)).
 - [The v2 site](../tools/cloudflare/README.md): deployment, rollback and the leaderboard.

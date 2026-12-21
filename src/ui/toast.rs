@@ -297,7 +297,7 @@ pub fn spawn_fault_toasts(
             container.1.record(&msg, &clock, name, true);
             continue;
         }
-        if event.fault_type == FaultType::StuckConnector
+        if event.fault_type.is_rescue()
             || (event.fault_type == FaultType::CableDamage && cuts.contains(&event.charger_entity))
         {
             continue;

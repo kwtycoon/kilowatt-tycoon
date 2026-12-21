@@ -114,6 +114,8 @@ Run `make web` to build a matching pair of releases. Use `make web-game` or `mak
 
 After `make web`, run `node target/kwt-host/examples/serve.mjs` and open the printed link in two tabs. The [local embedding example](spec/CONNECTED_PLAY.md#try-the-installed-host) gives both tabs the regular 3D game, a shared company clock and separate controls. Run `node target/kwt-host/examples/protocol-host.mjs` for an offline adapter restart.
 
+Run `node target/kwt-host/examples/dispatch.mjs` to [dispatch a driver](spec/PROTOCOL_INTEGRATION.md#add-drivers-faults-and-the-technician), start charging, fail the payment reader and recover the charger. The example checks one receipt per visit using local OCPP 1.6 and 2.0.1 replies.
+
 For your own Node application, [attach the game to an existing company](spec/PROTOCOL_INTEGRATION.md#attach-the-game-to-an-existing-company) with `@kwt/host/node`. The game can share one simulation with [OCPP and OCPI peers](tools/network/interop/README.md).
 
 ## Work on the game

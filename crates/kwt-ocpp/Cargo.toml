@@ -7,7 +7,7 @@ license.workspace = true
 publish = false
 
 [features]
-schema = ["dep:schemars"]
+schema = ["dep:schemars", "kwt-server/schema"]
 
 [dependencies]
 schemars = { workspace = true, optional = true }

@@ -118,6 +118,22 @@ pub struct InstalledCharger {
     pub connectors: Vec<(ConnectorId, ConnectorStandard)>,
 }
 
+/// A fault showing on a charger now.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ActiveFault {
+    pub charger: ChargerId,
+    pub fault: FaultType,
+    /// Advances with each new fault on this charger.
+    pub revision: u64,
+    /// The operator has been alerted. Before that it may clear by itself.
+    pub reported: bool,
+    /// The open repair request to dispatch a technician to, if any.
+    pub incident: Option<u64>,
+    /// A restart is under way.
+    pub restarting: bool,
+}
+
 impl InstalledCharger {
     /// The L2 and L2 NACS models share a rating. NACS alone does not
     /// identify the current type because DC installations also use it.
@@ -256,5 +272,22 @@ impl Network {
         self.sites
             .values()
             .flat_map(|station| station.observations().outlets.iter().map(Outlet::equipment))
+    }
+
+    /// Every charger with a fault now, without advancing.
+    pub fn faults(&self) -> impl Iterator<Item = ActiveFault> + '_ {
+        self.sites.values().flat_map(|station| {
+            let outlets = &station.observations().outlets;
+            outlets.iter().enumerate().filter_map(|(i, o)| {
+                Some(ActiveFault {
+                    charger: o.charger_id,
+                    fault: o.active_fault?,
+                    revision: o.fault_revision,
+                    reported: o.fault_reported,
+                    incident: station.incident(i),
+                    restarting: o.restart.is_some(),
+                })
+            })
+        })
     }
 }

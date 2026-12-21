@@ -3,6 +3,7 @@
 //! exposure is integrated from delivered energy, independent of frame rate.
 //! These are compressed gameplay values, not maintenance specifications.
 use super::{Charger, ChargerTier, ChargerType, ConnectorStandard, FaultType};
+use crate::faults::Part;
 
 pub use crate::connector::{CONTACT_NAMES, CONTACTS};
 
@@ -80,7 +81,7 @@ impl<O> Charger<O> {
         if self.connectors.retry.take().is_some() {
             self.connectors.jammed = false;
         }
-        if self.current_fault == Some(FaultType::StuckConnector) {
+        if self.current_fault.is_some_and(FaultType::is_rescue) {
             self.current_fault = None;
             self.fault_occurred_at = None;
             self.fault_detected_at = None;
@@ -224,9 +225,9 @@ impl<O> Charger<O> {
         self.connectors
             .damaged_head
             .filter(|&i| i < self.lead_count())
-            .unwrap_or_else(|| match self.current_fault {
-                Some(FaultType::CableTheft) => 0,
-                Some(FaultType::CableDamage) => self.connectors.last.min(self.lead_count() - 1),
+            .unwrap_or_else(|| match self.current_fault.and_then(FaultType::part) {
+                Some(Part::StolenLead) => 0,
+                Some(Part::Lead) => self.connectors.last.min(self.lead_count() - 1),
                 _ => self.inspection_head(),
             })
     }
@@ -238,12 +239,12 @@ impl<O> Charger<O> {
     }
 
     pub fn repair_connector(&mut self, fault: FaultType) {
-        if fault == FaultType::StuckConnector {
+        if fault.is_rescue() {
             // The customer still has to withdraw and stow this same head.
             self.connectors.retry = None;
             self.connectors.jammed = false;
         }
-        if matches!(fault, FaultType::CableDamage | FaultType::CableTheft) {
+        if fault.replaces_lead() {
             // A manual repair has already installed and invoiced the actual
             // part. Shared completion still clears the fault exactly once.
             if !self.connectors.service {

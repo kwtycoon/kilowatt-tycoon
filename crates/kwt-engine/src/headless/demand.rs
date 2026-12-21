@@ -2,9 +2,9 @@
 //! selection. A scenario or a fleet booking can supply its own drivers.
 use super::{Layout, StationSite};
 use crate::{
-    connector::ChargerType,
+    connector::{ChargerType, ConnectorStandard},
     driver::{ChargePlan, Model, Need, PatienceLevel, VehiclePort, VehicleType},
-    lifecycle::{DriverData, TrafficLevel},
+    lifecycle::{DriverData, Parking, TrafficLevel},
     period::{HZ, local_ticks},
 };
 use rand::{Rng, SeedableRng};
@@ -149,11 +149,7 @@ impl TrafficSettings {
         custom: bool,
         rng: &mut ChaCha12Rng,
     ) -> Option<(DriverData, f32)> {
-        let vehicle = match rng.random_range(0..3) {
-            0 => VehicleType::Sedan,
-            1 => VehicleType::Crossover,
-            _ => VehicleType::Suv,
-        };
+        let vehicle = PASSENGERS[rng.random_range(0..PASSENGERS.len())];
         // Every driver here chose a station their car can use, so draw the car
         // among the models with a connector for it. Sample the installed mix,
         // including refits. Busy, limited or broken cabinets do not reduce
@@ -220,16 +216,168 @@ impl TrafficSettings {
             vehicle_name: port.model.name.into(),
             arrival_time: 0.,
             target_charger: None,
-            patience: if rng.random() {
-                PatienceLevel::High
-            } else {
-                PatienceLevel::Medium
-            },
+            patience: patience(rng),
             arrival_soc: Some(arrival_soc),
             charge_needed_kwh: kwh,
             max_charge_kw: None,
             notes: String::new(),
         };
         Some((visit, minutes))
+    }
+}
+
+/// The classes of passing traffic, equally common.
+pub const PASSENGERS: [VehicleType; 3] =
+    [VehicleType::Sedan, VehicleType::Crossover, VehicleType::Suv];
+
+/// Half of passing drivers are in no hurry.
+pub fn patience(rng: &mut impl Rng) -> PatienceLevel {
+    if rng.random() {
+        PatienceLevel::High
+    } else {
+        PatienceLevel::Medium
+    }
+}
+
+/// The car a host asked for. Whatever is left out is drawn the way passing
+/// traffic draws it.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CarRequest<'a> {
+    pub vehicle: Option<VehicleType>,
+    pub model: Option<&'a str>,
+    pub inlet: Option<ConnectorStandard>,
+    /// A lead the car must take, adapters included.
+    pub connector: Option<ConnectorStandard>,
+}
+
+/// Why a requested car cannot be built.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CarRefusal {
+    UnknownModel,
+    /// The named model, through its inlet, cannot take the connector.
+    IncompatibleConnector,
+    /// No model of the requested class takes the connector.
+    UnsupportedConnector,
+}
+
+/// A car ready to drive in, with its stop drawn.
+#[derive(Debug, Clone, Copy)]
+pub struct Car {
+    pub port: VehiclePort,
+    pub need: Need,
+    pub patience: PatienceLevel,
+    /// One of the site's chargers can take it.
+    pub site_compatible: bool,
+}
+
+impl StationSite {
+    /// A charger at this site would admit the car.
+    pub fn serves(&self, port: VehiclePort) -> bool {
+        let parking = Parking {
+            id: self.id,
+            grid: &self.grid,
+        };
+        !parking
+            .compatible(&self.grid.get_charger_bays(), port)
+            .is_empty()
+    }
+
+    /// Choose the car for a host's driver. An explicit field always wins.
+    /// An open model is drawn like traffic, class first and then a model of
+    /// it, preferring cars a charger here takes. Without a class, only
+    /// passenger cars come unless none fits. The kind of charger is the one
+    /// the requested lead serves, or a random charger here that takes the
+    /// car, which sets a realistic energy need.
+    ///
+    /// The draws come from ChaCha12 keyed by BLAKE3 of the site seed, the
+    /// site id and the visit, so the same request gives the same car.
+    pub fn choose_car(
+        &self,
+        seed: u64,
+        visit: &str,
+        request: CarRequest,
+    ) -> Result<Car, CarRefusal> {
+        let key = blake3::Hasher::new()
+            .update(&seed.to_le_bytes())
+            .update(&self.id.0.to_le_bytes())
+            .update(visit.as_bytes())
+            .finalize();
+        let mut rng = ChaCha12Rng::from_seed(*key.as_bytes());
+        let takes_lead = |port: VehiclePort| {
+            request
+                .connector
+                .is_none_or(|lead| port.charges_from(lead).is_some())
+        };
+        let classes: Vec<Vec<VehiclePort>> = if let Some(name) = request.model {
+            let model = match request.vehicle {
+                Some(kind) => Model::find(kind, name),
+                None => Model::every().find(|m| m.name == name),
+            }
+            .ok_or(CarRefusal::UnknownModel)?;
+            // Without a lead to match, keep the engine's default inlet.
+            let inlet = match request.connector {
+                Some(_) => request.inlet.or(Some(model.inlet)),
+                None => request.inlet,
+            };
+            let port = VehiclePort::of(model, inlet);
+            if !takes_lead(port) {
+                return Err(CarRefusal::IncompatibleConnector);
+            }
+            vec![vec![port]]
+        } else {
+            let class = |kind| {
+                Model::all(kind)
+                    .map(|m| VehiclePort::of(m, Some(request.inlet.unwrap_or(m.inlet))))
+                    .filter(|&port| takes_lead(port))
+                    .collect::<Vec<_>>()
+            };
+            let mut kinds: Vec<_> = match request.vehicle {
+                Some(kind) => vec![kind],
+                None => PASSENGERS.to_vec(),
+            };
+            let mut classes: Vec<_> = kinds.iter().map(|&k| class(k)).collect();
+            classes.retain(|c| !c.is_empty());
+            if classes.is_empty() && request.vehicle.is_none() {
+                kinds = Model::every().map(|m| m.kind).collect();
+                kinds.dedup();
+                classes = kinds.iter().map(|&k| class(k)).collect();
+                classes.retain(|c| !c.is_empty());
+            }
+            if classes.is_empty() {
+                return Err(CarRefusal::UnsupportedConnector);
+            }
+            classes
+        };
+        let mut served: Vec<Vec<VehiclePort>> = classes
+            .iter()
+            .map(|c| c.iter().copied().filter(|&p| self.serves(p)).collect())
+            .collect();
+        served.retain(|c: &Vec<_>| !c.is_empty());
+        let pool = if served.is_empty() { classes } else { served };
+        let class = &pool[rng.random_range(0..pool.len())];
+        let port = class[rng.random_range(0..class.len())];
+        let mode = match request.connector {
+            Some(lead) => port.charges_from(lead).expect("filtered by lead"),
+            None => {
+                let modes: Vec<_> = self
+                    .grid
+                    .get_charger_bays()
+                    .into_iter()
+                    .filter(|&(x, y, pad)| self.grid.accepts_visit((x, y), pad, port))
+                    .map(|(_, _, pad)| pad.to_charger_type())
+                    .collect();
+                if modes.is_empty() {
+                    port.kind.preferred_charger_type()
+                } else {
+                    modes[rng.random_range(0..modes.len())]
+                }
+            }
+        };
+        Ok(Car {
+            port,
+            need: port.model.need(mode, &mut rng),
+            patience: patience(&mut rng),
+            site_compatible: self.serves(port),
+        })
     }
 }

@@ -80,8 +80,7 @@ impl HeroAssignment {
     }
 
     pub fn releasing_connector(&self) -> bool {
-        self.activity == HeroActivity::Repairing
-            && matches!(self.fault, Some((FaultType::StuckConnector, _)))
+        self.activity == HeroActivity::Repairing && self.fault.is_some_and(|(f, _)| f.is_rescue())
     }
 
     /// Power-cycling the cabinet for a software fault, free and offline too.

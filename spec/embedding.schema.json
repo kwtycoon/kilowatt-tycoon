@@ -291,6 +291,49 @@
         }
       ]
     },
+    "ActiveFault": {
+      "description": "A fault showing on a charger now.",
+      "properties": {
+        "charger": {
+          "$ref": "#/definitions/ChargerId"
+        },
+        "fault": {
+          "$ref": "#/definitions/FaultType"
+        },
+        "incident": {
+          "description": "The open repair request to dispatch a technician to, if any.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "reported": {
+          "description": "The operator has been alerted. Before that it may clear by itself.",
+          "type": "boolean"
+        },
+        "restarting": {
+          "description": "A restart is under way.",
+          "type": "boolean"
+        },
+        "revision": {
+          "description": "Advances with each new fault on this charger.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "charger",
+        "fault",
+        "revision",
+        "reported",
+        "incident",
+        "restarting"
+      ],
+      "type": "object"
+    },
     "Address": {
       "description": "Hosts can give each site its own advertised geography. The default is\nexplicitly a private simulation fixture with no real-world address.",
       "properties": {
@@ -323,12 +366,35 @@
       ],
       "type": "object"
     },
+    "Architecture": {
+      "description": "Pack voltage class. Fast chargers here reach 1000 V, so either can use them.",
+      "enum": [
+        "v400",
+        "v800"
+      ],
+      "type": "string"
+    },
     "Arrival": {
       "additionalProperties": false,
       "properties": {
+        "connector": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/ConnectorStandard"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "A lead the car must take, adapters included. It also sets the kind\nof charger the energy is drawn for. The site need not have it."
+        },
         "energy_kwh": {
+          "description": "Omit for a realistic request for the car and the kind of charger.",
           "format": "float",
-          "type": "number"
+          "type": [
+            "number",
+            "null"
+          ]
         },
         "inlet": {
           "anyOf": [
@@ -338,20 +404,29 @@
             {
               "type": "null"
             }
-          ]
+          ],
+          "description": "Omit to let KWT choose. A named model asked for by connector keeps\nthe inlet it is sold with. Otherwise the class default stays."
         },
         "location": {
           "$ref": "#/definitions/SiteId"
         },
         "model": {
-          "description": "A model of that class, such as \"Tesla Model Y\". Its battery limits\nthe energy. Without one, the class's most typical vehicle comes.",
+          "description": "A model, such as \"Tesla Model Y\", from the vehicle catalog. Its\nbattery limits the energy. Omit to let KWT choose one that takes the\nconnector, or a charger at the site.",
           "type": [
             "string",
             "null"
           ]
         },
         "patience": {
-          "$ref": "#/definitions/PatienceLevel"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PatienceLevel"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Omit to draw it as for passing traffic."
         },
         "tick": {
           "format": "uint64",
@@ -359,12 +434,15 @@
           "type": "integer"
         },
         "vehicle": {
-          "allOf": [
+          "anyOf": [
             {
               "$ref": "#/definitions/VehicleType"
+            },
+            {
+              "type": "null"
             }
           ],
-          "default": "sedan"
+          "description": "Omit to let KWT choose a class, passenger cars first."
         },
         "visit": {
           "type": "string"
@@ -373,9 +451,7 @@
       "required": [
         "tick",
         "location",
-        "visit",
-        "energy_kwh",
-        "patience"
+        "visit"
       ],
       "type": "object"
     },
@@ -417,6 +493,16 @@
         {
           "const": "above_battery",
           "description": "More energy than the car's battery holds.",
+          "type": "string"
+        },
+        {
+          "const": "incompatible_connector",
+          "description": "The named model, through its inlet, cannot take the connector even\nwith an adapter.",
+          "type": "string"
+        },
+        {
+          "const": "unsupported_connector",
+          "description": "No model of the requested class takes the connector.",
           "type": "string"
         }
       ]
@@ -548,6 +634,54 @@
       ],
       "type": "string"
     },
+    "ChargeTarget": {
+      "additionalProperties": false,
+      "description": "The range a driver's stop is drawn from on one kind of charger.",
+      "properties": {
+        "arrival_soc": {
+          "description": "Lowest and highest state of charge on arrival. The middle is the\nmost common.",
+          "items": {
+            "format": "float",
+            "type": "number"
+          },
+          "maxItems": 2,
+          "minItems": 2,
+          "type": "array"
+        },
+        "charger": {
+          "$ref": "#/definitions/ChargerType"
+        },
+        "max_kwh": {
+          "description": "Energy for the lowest arrival charge.",
+          "format": "float",
+          "type": "number"
+        },
+        "min_kwh": {
+          "description": "Energy for the highest arrival charge.",
+          "format": "float",
+          "type": "number"
+        },
+        "target_soc": {
+          "description": "Where the driver stops charging.",
+          "format": "float",
+          "type": "number"
+        },
+        "typical_kwh": {
+          "description": "Energy for the most common arrival charge.",
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "charger",
+        "arrival_soc",
+        "target_soc",
+        "min_kwh",
+        "typical_kwh",
+        "max_kwh"
+      ],
+      "type": "object"
+    },
     "ChargerId": {
       "additionalProperties": false,
       "description": "Serials increase on installation, even for the same model at the same pad.",
@@ -652,8 +786,27 @@
       ],
       "type": "string"
     },
+    "ChargerType": {
+      "description": "Charger type enum",
+      "enum": [
+        "dc_fast",
+        "ac_level2"
+      ],
+      "type": "string"
+    },
     "CommandOutcome": {
       "properties": {
+        "arrival": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/DispatchedArrival"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "For an applied `arrive` command, the driver KWT will send."
+        },
         "event_cursor": {
           "format": "uint64",
           "minimum": 0,
@@ -762,6 +915,29 @@
       ],
       "type": "object"
     },
+    "DispatchedArrival": {
+      "additionalProperties": false,
+      "description": "The driver KWT sends for a runtime arrival, with every choice made.",
+      "properties": {
+        "arrival": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/Arrival"
+            }
+          ],
+          "description": "Vehicle, model, inlet, energy and patience are all present."
+        },
+        "site_compatible": {
+          "description": "A charger at the site takes the car. Otherwise it drives in, finds\nnothing to plug into and leaves unserved.",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "arrival",
+        "site_compatible"
+      ],
+      "type": "object"
+    },
     "DynamicPricingConfig": {
       "description": "All customer-facing sell-price configuration, grouped by mode.\n\nLives on `ServiceStrategy` as `.pricing`. Separated so future buy-side\nTOU dynamics (grid import/export rates, event-driven tariffs) can live\non `SiteEnergyConfig` without polluting this struct.",
       "properties": {
@@ -823,6 +999,237 @@
         "number"
       ],
       "type": "object"
+    },
+    "FaultCover": {
+      "description": "Which warranty clause pays for the parts.",
+      "oneOf": [
+        {
+          "const": "none",
+          "description": "No parts to cover.",
+          "type": "string"
+        },
+        {
+          "const": "damage",
+          "description": "Standard and higher tiers cover damaged parts.",
+          "type": "string"
+        },
+        {
+          "const": "theft",
+          "description": "Comprehensive and Premium also cover a stolen lead.",
+          "type": "string"
+        }
+      ]
+    },
+    "FaultEntry": {
+      "description": "One fault kind for a host: what it stops, how it clears and how OCPP\nreports it. The OCPI EVSE is OUTOFORDER while `stops_charging` holds.",
+      "properties": {
+        "accepts_tokens": {
+          "description": "New cars may still start with an authorized app or RFID token.",
+          "type": "boolean"
+        },
+        "base_parts_cost": {
+          "description": "Parts before warranty. A lead's price depends on the charger.",
+          "format": "float",
+          "type": "number"
+        },
+        "kind": {
+          "$ref": "#/definitions/FaultType"
+        },
+        "name": {
+          "description": "Player wording, also the OCPP info text.",
+          "type": "string"
+        },
+        "needs_technician": {
+          "type": "boolean"
+        },
+        "ocpp16": {
+          "$ref": "#/definitions/FaultOcpp16"
+        },
+        "ocpp201": {
+          "$ref": "#/definitions/FaultOcpp201"
+        },
+        "part": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FaultPart"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "recovery": {
+          "$ref": "#/definitions/FaultRecovery"
+        },
+        "repair_seconds": {
+          "description": "On-site work in game seconds. 0 for a restart.",
+          "format": "float",
+          "type": "number"
+        },
+        "stops_charging": {
+          "description": "False: a car already charging can finish.",
+          "type": "boolean"
+        },
+        "warranty": {
+          "$ref": "#/definitions/FaultCover"
+        }
+      },
+      "required": [
+        "kind",
+        "name",
+        "stops_charging",
+        "accepts_tokens",
+        "needs_technician",
+        "recovery",
+        "repair_seconds",
+        "base_parts_cost",
+        "part",
+        "warranty",
+        "ocpp16",
+        "ocpp201"
+      ],
+      "type": "object"
+    },
+    "FaultOcpp16": {
+      "description": "OCPP 1.6 StatusNotification fields.",
+      "properties": {
+        "error_code": {
+          "type": "string"
+        },
+        "vendor_error_code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vendor_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "error_code",
+        "vendor_id",
+        "vendor_error_code"
+      ],
+      "type": "object"
+    },
+    "FaultOcpp201": {
+      "description": "OCPP 2.0.1 NotifyEvent fields.",
+      "properties": {
+        "component": {
+          "type": "string"
+        },
+        "evse": {
+          "description": "False: the component belongs to the whole station.",
+          "type": "boolean"
+        },
+        "tech_code": {
+          "type": "string"
+        },
+        "variable": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "evse",
+        "variable",
+        "tech_code"
+      ],
+      "type": "object"
+    },
+    "FaultPart": {
+      "description": "What a repair replaces.",
+      "oneOf": [
+        {
+          "const": "kit",
+          "description": "A ground-fault kit, priced at the row's base parts cost.",
+          "type": "string"
+        },
+        {
+          "const": "lead",
+          "description": "A damaged lead, priced by its connector standard.",
+          "type": "string"
+        },
+        {
+          "const": "stolen_lead",
+          "description": "A stolen lead, priced by the charger and booked as theft.",
+          "type": "string"
+        }
+      ]
+    },
+    "FaultRecovery": {
+      "description": "How a host clears a fault.",
+      "oneOf": [
+        {
+          "const": "restart",
+          "description": "Any restart: the player's restart or a soft OCPP Reset.",
+          "type": "string"
+        },
+        {
+          "const": "hard_restart",
+          "description": "Only a hard restart: an immediate OCPP Reset.",
+          "type": "string"
+        },
+        {
+          "const": "release",
+          "description": "A technician frees the plug on site. No parts.",
+          "type": "string"
+        },
+        {
+          "const": "repair",
+          "description": "A technician fits parts on site. It may need a return visit.",
+          "type": "string"
+        }
+      ]
+    },
+    "FaultRefusal": {
+      "description": "Why a trusted host's runtime fault was refused. The command outcome\ncarries the snake_case name as its reason.",
+      "oneOf": [
+        {
+          "const": "draining",
+          "description": "The company is draining.",
+          "type": "string"
+        },
+        {
+          "const": "past_tick",
+          "description": "The tick has already passed. Use a later tick.",
+          "type": "string"
+        },
+        {
+          "const": "unknown_charger",
+          "description": "No charger with this id is installed now.",
+          "type": "string"
+        },
+        {
+          "const": "duplicate",
+          "description": "Another fault is already queued for this charger at this tick.",
+          "type": "string"
+        }
+      ]
+    },
+    "FaultSkip": {
+      "description": "Why a queued fault did not happen when it fell due.",
+      "oneOf": [
+        {
+          "const": "already_faulted",
+          "description": "The charger already had a fault.",
+          "type": "string"
+        },
+        {
+          "const": "charger_removed",
+          "description": "The charger was removed. A replacement at the same pad is never hit.",
+          "type": "string"
+        },
+        {
+          "const": "not_charging",
+          "description": "A stuck connector needs a charge in progress to jam.",
+          "type": "string"
+        }
+      ]
     },
     "FaultType": {
       "description": "Fault types that can occur on chargers",
@@ -945,6 +1352,26 @@
         "yours",
         "requested_by",
         "waiting"
+      ],
+      "type": "object"
+    },
+    "InletSpec": {
+      "additionalProperties": false,
+      "properties": {
+        "connectors": {
+          "description": "Leads that charge the vehicle through this inlet, adapters included.",
+          "items": {
+            "$ref": "#/definitions/ConnectorStandard"
+          },
+          "type": "array"
+        },
+        "inlet": {
+          "$ref": "#/definitions/ConnectorStandard"
+        }
+      },
+      "required": [
+        "inlet",
+        "connectors"
       ],
       "type": "object"
     },
@@ -4070,6 +4497,82 @@
           "type": "string"
         }
       ]
+    },
+    "VehicleSpec": {
+      "additionalProperties": false,
+      "description": "One model on sale, with the leads it takes and the stops it makes.",
+      "properties": {
+        "ac_kw": {
+          "description": "Onboard charger rating. Zero when the vehicle only takes DC.",
+          "format": "float",
+          "type": "number"
+        },
+        "architecture": {
+          "$ref": "#/definitions/Architecture"
+        },
+        "battery_kwh": {
+          "format": "float",
+          "type": "number"
+        },
+        "connectors": {
+          "description": "Leads that charge it through `inlet`, adapters included.",
+          "items": {
+            "$ref": "#/definitions/ConnectorStandard"
+          },
+          "type": "array"
+        },
+        "dc_kw": {
+          "description": "Fast charging peak. Zero when the vehicle only takes AC.",
+          "format": "float",
+          "type": "number"
+        },
+        "inlet": {
+          "allOf": [
+            {
+              "$ref": "#/definitions/ConnectorStandard"
+            }
+          ],
+          "description": "The inlet it is sold with. An arrival that names the model and a\nconnector, but no inlet, uses this one."
+        },
+        "inlets": {
+          "description": "Every inlet an owner of this class can fit, sold inlet first.",
+          "items": {
+            "$ref": "#/definitions/InletSpec"
+          },
+          "type": "array"
+        },
+        "model": {
+          "type": "string"
+        },
+        "targets": {
+          "description": "A realistic stop on each kind of charger the vehicle can use.",
+          "items": {
+            "$ref": "#/definitions/ChargeTarget"
+          },
+          "type": "array"
+        },
+        "typical": {
+          "description": "The class's stand-in for a visit that names no model.",
+          "type": "boolean"
+        },
+        "vehicle": {
+          "$ref": "#/definitions/VehicleType"
+        }
+      },
+      "required": [
+        "vehicle",
+        "model",
+        "typical",
+        "battery_kwh",
+        "architecture",
+        "ac_kw",
+        "dc_kw",
+        "inlet",
+        "connectors",
+        "inlets",
+        "targets"
+      ],
+      "type": "object"
     },
     "VehicleType": {
       "description": "Vehicle type for visual variety",

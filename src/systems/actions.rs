@@ -29,14 +29,14 @@ pub fn try_execute_action<O>(
     success_roll: f32,
 ) -> ChargeOpsResult<ActionExecutionResult> {
     use kwt_engine::faults::RemoteResult::*;
-    let result = match action {
-        RemoteAction::SoftReboot | RemoteAction::HardReboot => {
-            charger.begin_restart(action, VISIBLE_RESTART_SECS, success_roll)
-        }
-        _ => charger.remote_action(action, success_roll),
+    let result = if action.is_restart() {
+        charger.begin_restart(action, VISIBLE_RESTART_SECS, success_roll)
+    } else {
+        charger.remote_action(action, success_roll)
     };
     let message = match result {
         Restarting => format!("{action:?} started"),
+        InvalidRestart => "Choose a soft or hard reboot.".into(),
         Offline => "No connection to the charger. Try again when it is back online.".into(),
         ServiceHold => "On-site service hold. Only the lock owner can release this circuit.".into(),
         Trapped => "Connector stuck in vehicle. Send your hero or a technician.".into(),
@@ -52,7 +52,10 @@ pub fn try_execute_action<O>(
             rate * 100.
         ),
         NeedsTechnician(fault) => {
-            format!("{action:?} succeeded but fault {fault:?} requires technician")
+            format!(
+                "{} needs on-site service. Restart blocked.",
+                fault.display_name()
+            )
         }
         Cleared => format!("{action:?} succeeded, fault cleared"),
         Healthy => format!("{action:?} succeeded, no fault to clear"),
@@ -61,7 +64,11 @@ pub fn try_execute_action<O>(
         Enabled => format!("Charger {} enabled", charger.id),
     };
     Ok(ActionExecutionResult {
-        success: !matches!(result, Offline | ServiceHold | Trapped | Failed { .. }),
+        // The protocol feed emits a new boot only for a restart that began.
+        success: matches!(
+            result,
+            Restarting | Cleared | Healthy | NoJam | Disabled | Enabled
+        ),
         fault_resolved: result == Cleared,
         message,
     })

@@ -2,6 +2,7 @@
 //! expenses and warranty recoveries to its own ledger.
 use super::TECHNICIAN_HOURLY_RATE;
 use crate::charger::{Charger, ChargerType, FaultType};
+use crate::faults::Cover;
 
 pub trait LabourRate: Copy + Default + Send + Sync + 'static {
     fn multiplier(self) -> f32;
@@ -33,13 +34,13 @@ pub fn parts_bill<O>(
     charger: &Charger<O>,
     warranty: WarrantyTier,
 ) -> f32 {
-    if fault == FaultType::StuckConnector {
+    if fault.is_rescue() {
         return 0.;
     }
     let gross = fault.parts_price(charger);
     let net = gross * warranty.parts_cost_multiplier(fault);
     ledger.expense(
-        if fault == FaultType::CableTheft {
+        if fault.is_theft() {
             Expense::Theft
         } else {
             Expense::Parts
@@ -144,16 +145,12 @@ impl WarrantyTier {
 
     /// Multiplier applied to parts cost at dispatch. 0.0 = fully covered, 1.0 = no coverage.
     pub fn parts_cost_multiplier(&self, fault_type: FaultType) -> f32 {
-        match self {
-            WarrantyTier::None => 1.0,
-            WarrantyTier::Standard => match fault_type {
-                FaultType::GroundFault | FaultType::CableDamage => 0.0,
-                _ => 1.0,
-            },
-            WarrantyTier::Comprehensive | WarrantyTier::Premium => match fault_type {
-                FaultType::GroundFault | FaultType::CableDamage | FaultType::CableTheft => 0.0,
-                _ => 1.0,
-            },
+        match (self, fault_type.warranty()) {
+            (WarrantyTier::Standard, Cover::Damage)
+            | (WarrantyTier::Comprehensive | WarrantyTier::Premium, Cover::Damage | Cover::Theft) => {
+                0.0
+            }
+            _ => 1.0,
         }
     }
 

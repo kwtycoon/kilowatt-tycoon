@@ -2,6 +2,7 @@
 //! charger entities. Loose parking is in metres on that site's walk grid.
 use crate::components::FaultType;
 use bevy::prelude::Vec2;
+use kwt_engine::faults::Part;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -24,16 +25,21 @@ pub enum Spare {
     Kit,
 }
 
+impl From<Part> for Spare {
+    fn from(part: Part) -> Self {
+        match part {
+            Part::Kit => Self::Kit,
+            Part::Lead | Part::StolenLead => Self::Cable,
+        }
+    }
+}
+
 impl Spare {
     pub const ALL: [Self; 4] = [Self::Cable, Self::Module, Self::Filter, Self::Kit];
 
+    /// The spare a repair uses. Releases and restarts need none.
     pub fn for_fault(fault: FaultType) -> Option<Self> {
-        match fault {
-            FaultType::StuckConnector => None,
-            FaultType::CableTheft | FaultType::CableDamage => Some(Self::Cable),
-            _ if fault.requires_technician() => Some(Self::Kit),
-            _ => None,
-        }
+        fault.part().map(Self::from)
     }
 
     pub fn name(self) -> &'static str {

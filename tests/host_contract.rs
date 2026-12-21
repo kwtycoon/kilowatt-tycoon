@@ -6,8 +6,8 @@ use kwt_company::{Company, player};
 use kwt_ocpi::{CommandKind, status, types};
 use kwt_ocpp::{Version, message_type};
 use kwt_server::{
-    ArrivalRefusal, BusinessReport, CampaignLocation, ChargerStatus, Config, HZ, InstalledCharger,
-    NetworkClock, Operation, Scenario,
+    ActiveFault, ArrivalRefusal, BusinessReport, CampaignLocation, ChargerStatus, Config,
+    FaultRefusal, FaultSkip, HZ, InstalledCharger, NetworkClock, Operation, Scenario, VehicleSpec,
 };
 use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
@@ -51,6 +51,11 @@ fn contract() -> Value {
     outputs.subschema_for::<player::PollResponse>();
     outputs.subschema_for::<ChargerStatus>();
     outputs.subschema_for::<ArrivalRefusal>();
+    outputs.subschema_for::<FaultRefusal>();
+    outputs.subschema_for::<FaultSkip>();
+    outputs.subschema_for::<VehicleSpec>();
+    outputs.subschema_for::<kwt_ocpp::faults::FaultEntry>();
+    outputs.subschema_for::<ActiveFault>();
     outputs.subschema_for::<NetworkClock>();
     outputs.subschema_for::<InstalledCharger>();
     outputs.subschema_for::<BusinessReport>();

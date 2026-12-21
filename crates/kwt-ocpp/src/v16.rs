@@ -47,30 +47,16 @@ pub fn serialize_callresult(unique_id: &str, payload: &impl Serialize) -> String
     serde_json::to_string(&(CALL_RESULT, unique_id, payload_value)).unwrap_or_default()
 }
 
-/// Map equipment faults to their OCPP 1.6 error codes. Faults without a
-/// code of their own are `OtherError` with a ChargeX code.
+/// A fault's OCPP 1.6 error code. Faults without a code of their own are
+/// `OtherError` with a ChargeX code.
 pub fn fault_to_ocpp_error(fault: kwt_server::FaultType) -> ChargePointErrorCode {
-    use kwt_server::FaultType;
-    match fault {
-        FaultType::CommunicationError => ChargePointErrorCode::EVCommunicationError,
-        FaultType::PaymentError => ChargePointErrorCode::ReaderFailure,
-        FaultType::FirmwareFault => ChargePointErrorCode::InternalError,
-        FaultType::GroundFault => ChargePointErrorCode::GroundFailure,
-        FaultType::StuckConnector => ChargePointErrorCode::ConnectorLockFailure,
-        FaultType::CableDamage | FaultType::CableTheft => ChargePointErrorCode::OtherError,
-    }
+    crate::faults::codes(fault).error_code
 }
 
 /// ChargeX's shared error codes, for the faults that have one.
-pub const CHARGEX: &str = "https://chargex.inl.gov";
+pub use crate::faults::CHARGEX;
 pub fn chargex_code(fault: kwt_server::FaultType) -> Option<&'static str> {
-    use kwt_server::FaultType;
-    match fault {
-        FaultType::CableDamage => Some("CX001"),
-        FaultType::GroundFault => Some("CX002"),
-        FaultType::CableTheft => Some("CX026"),
-        _ => None,
-    }
+    crate::faults::codes(fault).chargex
 }
 
 pub use rust_ocpp::v1_6::messages;

@@ -1,7 +1,7 @@
 // Filesystem-free object API shared by Node and worker hosts. The Wasm
 // bindings remain available for callers that already hold serialized JSON.
-import { GameCompany, OcpiCpo, OcppStation, OpenAdrVen } from './kwt_host.js'
-import { OcpiCommand, OcpiMethod, OcpiModule, OcpiStatus, OperationKind } from './contract.mjs'
+import { fault_catalog, GameCompany, OcpiCpo, OcppStation, OpenAdrVen, vehicle_catalog } from './kwt_host.js'
+import { OcpiCommand, OcpiMethod, OcpiModule, OcpiStatus, OperationKind, ResetMode } from './contract.mjs'
 import { encode } from './encode.mjs'
 
 // Report storage outcomes separately from the simulation and player grants.
@@ -35,10 +35,36 @@ export function configureScenario(company, scenario) {
   company.configure_scenario(encode(scenario))
 }
 
+// Every vehicle model KWT simulates, with the connectors it takes and the
+// stops its drivers make. Needs no company.
+export function readVehicleCatalog() {
+  return JSON.parse(vehicle_catalog())
+}
+
+// Every fault kind: what it stops, how it clears and how OCPP reports it.
+// Read from KWT's fault table. Needs no company.
+export function readFaultCatalog() {
+  return JSON.parse(fault_catalog())
+}
+
+// Every charger with a fault now, without advancing the company.
+export function readFaults(company) {
+  return JSON.parse(company.active_faults())
+}
+
 // Trusted host only. The car drives in during the step that ends at
-// arrival.tick. KWT moves, parks, plugs and charges it. A refusal reason is an ArrivalRefusal.
+// arrival.tick. KWT moves, parks, plugs and charges it. Fields left out are
+// chosen by KWT, and an applied outcome's arrival holds the driver it sends.
+// A refusal reason is an ArrivalRefusal.
 export function dispatchDriver(company, arrival) {
   return JSON.parse(company.dispatch_driver(encode(arrival)))
+}
+
+// Trusted host only. The fault happens in the step that ends at tick, as a
+// normal fault of its type. A refusal reason is a FaultRefusal.
+export function injectFault(company, { tick, charger, fault, ...unknown }) {
+  if (Object.keys(unknown).length) throw new TypeError('Unknown fault option: ' + Object.keys(unknown)[0])
+  return JSON.parse(company.inject_fault(encode({ tick, charger, fault })))
 }
 
 // Trusted host only. Send the network technician to an open incident, as
@@ -48,6 +74,14 @@ export function dispatchTechnician(company, { charger, incident, priority = 1, .
   if (!Number.isSafeInteger(incident) || incident < 0) throw new RangeError('Expected an incident number')
   if (!Number.isInteger(priority) || priority < 0 || priority > 255) throw new RangeError('Expected a priority from 0 to 255')
   return JSON.parse(company.dispatch_repair(encode(charger), BigInt(incident), priority))
+}
+
+// Trusted host only. With no mode this is the player's restart: soft, or
+// hard where the fault needs it. A ResetMode power cycles the controller.
+export function restartCharger(company, charger, mode) {
+  if (mode === undefined) return operate(company, { kind: OperationKind.Reset, charger })
+  if (!Object.values(ResetMode).includes(mode)) throw new TypeError('Expected a ResetMode')
+  return operate(company, { kind: OperationKind.PowerCycle, charger, mode })
 }
 
 export function pollPlayer(company, token, nowMs, request = {}) {

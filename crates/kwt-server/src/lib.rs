@@ -27,7 +27,11 @@ use kwt_engine::{
 pub use kwt_engine::{
     charger::{ChargerType, ConnectorStandard, FaultType},
     control::{ImportLimit, ImportSource, PowerConstraint},
-    driver::{PatienceLevel, VehicleType},
+    driver::{
+        Architecture, ChargeTarget, InletSpec, PatienceLevel, VehicleSpec, VehicleType,
+        catalog as vehicle_catalog,
+    },
+    faults::{Cover as FaultCover, FaultSpec, Fix as FaultFix, Part as FaultPart},
     headless::{Layout, TrafficProfile, TrafficSettings},
     lifecycle::TrafficLevel,
     metering::posted_amount,
@@ -53,7 +57,10 @@ mod observe;
 pub mod operations;
 mod scenario;
 mod service;
-pub use scenario::{Arrival, ArrivalRefusal, Scenario, ScheduledFault, TechnicianPlan};
+pub use scenario::{
+    Arrival, ArrivalRefusal, DispatchedArrival, FaultRefusal, FaultSkip, Scenario, ScheduledFault,
+    TechnicianPlan,
+};
 #[cfg(test)]
 mod tests;
 

@@ -1,10 +1,12 @@
 //! Driver component and related types
 
 mod battery;
+mod catalog;
 mod model;
 mod plan;
 pub use battery::{BatteryReading, VehicleBattery};
-pub use model::{Architecture, Model, Need, TARGET_SOC};
+pub use catalog::{ChargeTarget, InletSpec, VehicleSpec, catalog};
+pub use model::{Architecture, Model, Need, NeedRange, TARGET_SOC};
 pub use plan::ChargePlan;
 pub(crate) use plan::Verdict;
 
@@ -333,6 +335,18 @@ impl VehiclePort {
 
     pub fn max_kw(self, mode: ChargerType) -> f32 {
         self.model.max_kw(mode, self.inlet)
+    }
+
+    /// The kind of charger a lead of this standard would charge the car on,
+    /// fast charging first. Drivers carry the adapters the leads allow.
+    /// `None` when it cannot plug in.
+    pub fn charges_from(self, lead: crate::connector::ConnectorStandard) -> Option<ChargerType> {
+        let leads = crate::connector::LeadSet::single(lead);
+        self.kind
+            .compatible_charger_types()
+            .iter()
+            .copied()
+            .find(|&mode| leads.matching(self, mode).is_some())
     }
 }
 

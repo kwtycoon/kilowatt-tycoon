@@ -7,7 +7,7 @@
 //! - Left: Circular Reboot button with icon
 //! - Right: Circular Dispatch button with icon
 
-use crate::components::{FaultType, SeveredCable};
+use crate::components::SeveredCable;
 use crate::ui::connector_status::Condition;
 use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
@@ -463,7 +463,7 @@ fn status(charger: &Charger, cut: bool) -> (String, Color) {
         };
     }
     if let Some(fault) = charger.current_fault.filter(|_| charger.fault_discovered)
-        && !matches!(fault, FaultType::CableDamage | FaultType::CableTheft)
+        && !fault.replaces_lead()
     {
         return (
             fault.display_name().to_string(),

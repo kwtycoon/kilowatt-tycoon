@@ -311,3 +311,10 @@ pub fn release_manifest() -> Result<String, String> {
     });
     encode(&info)
 }
+
+/// Every fault kind: what it stops, how it clears and how OCPP reports
+/// it. Needs no company.
+#[wasm_bindgen]
+pub fn fault_catalog() -> Result<String, String> {
+    encode(&kwt_ocpp::faults::catalog())
+}

@@ -66,7 +66,7 @@ impl Calls<'_, '_> {
         let s = &self.display.as_ref()?.0;
         let outlet = self.cabinets.get(unit).ok()?.0;
         let state = s.outlets.get(outlet)?;
-        if s.id != site.0 || !state.jammed || state.active_fault != Some(FaultType::StuckConnector)
+        if s.id != site.0 || !state.jammed || !state.active_fault.is_some_and(FaultType::is_rescue)
         {
             return None;
         }
@@ -537,7 +537,7 @@ pub(in crate::live) fn respond(
                         let _ = station.act(owner.site_id, Action::Dispatch { outlet, incident });
                     }
                 } else if let Some(r) = registry.active_for_charger(unit)
-                    && r.fault_type == Some(FaultType::StuckConnector)
+                    && r.fault_type.is_some_and(FaultType::is_rescue)
                 {
                     orders.write(TechnicianDispatchEvent {
                         charger_entity: unit,

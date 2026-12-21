@@ -8,7 +8,9 @@ use crate::connector::{
 use rand::Rng;
 
 /// Pack voltage class. Fast chargers here reach 1000 V, so either can use them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Architecture {
     V400,
     V800,
@@ -47,6 +49,15 @@ pub struct Model {
 pub struct Need {
     pub arrival_soc: f32,
     pub kwh: f32,
+}
+
+/// The bounds `Model::need` draws a stop from. The arrival state of charge
+/// falls between the two, most often near the middle, and the driver
+/// charges to the target.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct NeedRange {
+    pub arrival_soc: [f32; 2],
+    pub target_soc: f32,
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -164,6 +175,11 @@ impl Model {
         Self::all(kind).next().expect("every class has a model")
     }
 
+    /// Every model on sale, grouped by class.
+    pub fn every() -> impl Iterator<Item = &'static Self> {
+        MODELS.iter()
+    }
+
     pub fn find(kind: VehicleType, name: &str) -> Option<&'static Self> {
         Self::all(kind).find(|m| m.name == name)
     }
@@ -198,6 +214,21 @@ impl Model {
     /// Level 2 to top up, about 17 kWh at a workplace. A vehicle without
     /// fast charging nearly fills.
     pub fn need(&self, mode: ChargerType, rng: &mut impl Rng) -> Need {
+        let NeedRange {
+            arrival_soc: [low, high],
+            target_soc: target,
+        } = self.need_range(mode);
+        // Two draws make the middle of the range the most common.
+        let middle = (rng.random::<f32>() + rng.random::<f32>()) / 2.;
+        let arrival_soc = low + (high - low) * middle;
+        Need {
+            arrival_soc,
+            kwh: self.battery_kwh * (target - arrival_soc),
+        }
+    }
+
+    /// Where `need` draws a stop on this kind of charger.
+    pub fn need_range(&self, mode: ChargerType) -> NeedRange {
         use VehicleType::*;
         let fleet = self.ac_kw == 0.;
         let (low, high, target) = match (mode, self.kind) {
@@ -206,12 +237,9 @@ impl Model {
             _ if fleet => (0.15, 0.45, TARGET_SOC),
             _ => (0.10, 0.66, TARGET_SOC),
         };
-        // Two draws make the middle of the range the most common.
-        let middle = (rng.random::<f32>() + rng.random::<f32>()) / 2.;
-        let arrival_soc = low + (high - low) * middle;
-        Need {
-            arrival_soc,
-            kwh: self.battery_kwh * (target - arrival_soc),
+        NeedRange {
+            arrival_soc: [low, high],
+            target_soc: target,
         }
     }
 }

@@ -10,7 +10,7 @@ pub(super) mod cart;
 mod quote;
 use actions::BASE;
 use kilowatt_tycoon::{
-    components::{BelongsToSite, DriverState, FaultType},
+    components::{BelongsToSite, DriverState},
     resources::{GameClock, GameState, MultiSiteManager},
 };
 
@@ -471,7 +471,7 @@ impl Session {
                 return ("Power service", "zap", MINT);
             }
             return match w.quote.fault {
-                Some(FaultType::CableTheft) => ("Stolen cable", "warning", WARNING),
+                Some(f) if f.is_theft() => ("Stolen cable", "warning", WARNING),
                 Some(_) if self.cut => ("Cut cable", "warning", WARNING),
                 Some(_) => ("Damaged cable", "warning", WARNING),
                 None => {

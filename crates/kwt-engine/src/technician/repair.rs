@@ -38,7 +38,7 @@ impl<O> Charger<O> {
     pub fn customer_blocks_work(&self, phase: Option<PlugPhase>) -> bool {
         customer_blocks_phase(
             self.is_charging,
-            self.current_fault == Some(FaultType::StuckConnector),
+            self.current_fault.is_some_and(FaultType::is_rescue),
             self.connectors.jammed,
             self.connectors.engaged.is_some(),
             phase,
@@ -54,7 +54,7 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
         c.recover_reliability_fast_fix(downtime, recovery);
         if let Some(fault) = c.current_fault.take() {
             c.repair_connector(fault);
-            if fault != FaultType::StuckConnector {
+            if !fault.is_rescue() {
                 c.operating_hours = 0.;
             }
         }
@@ -163,7 +163,7 @@ impl<O: Send + Sync + 'static, R: LabourRate> FieldService<'_, '_, O, R> {
             warranty: policy.warranty,
         });
         let labour = base * quote.rate.multiplier();
-        let releasing = c.current_fault == Some(FaultType::StuckConnector);
+        let releasing = c.current_fault.is_some_and(FaultType::is_rescue);
         let cost = if let Some(service) = &mut request.service {
             let paid = service.finish(&mut c, ledger, base, request.dispatch_costs_recorded);
             request.dispatch_costs_recorded = true;
@@ -171,7 +171,7 @@ impl<O: Send + Sync + 'static, R: LabourRate> FieldService<'_, '_, O, R> {
         } else {
             let paid = labour_bill(
                 ledger,
-                c.current_fault == Some(FaultType::CableTheft),
+                c.current_fault.is_some_and(FaultType::is_theft),
                 labour,
                 quote.warranty,
             );
@@ -210,7 +210,7 @@ pub(super) fn accessible<O>(
     if c.connectors.service || c.customer_blocks_work(op.map(|(_, op)| op.phase)) {
         return false;
     }
-    if c.current_fault == Some(FaultType::StuckConnector)
+    if c.current_fault.is_some_and(FaultType::is_rescue)
         && let (Some((driver, _)), Some(contact)) = (op, contact)
     {
         return contact.permits(a.site, a.entity, driver, true);

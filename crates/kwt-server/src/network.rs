@@ -45,6 +45,11 @@ pub enum Command {
     Arrive {
         arrival: Arrival,
     },
+    /// Trusted host only. Queue a fault on a running company. Refusal
+    /// reasons are the names of `FaultRefusal`.
+    Fault {
+        fault: ScheduledFault,
+    },
     Drain,
 }
 
@@ -314,6 +319,9 @@ impl Network {
             }
             Command::Arrive { ref arrival } => {
                 return self.arrive(arrival).map_err(ArrivalRefusal::as_str);
+            }
+            Command::Fault { ref fault } => {
+                return self.inject_fault(fault).map_err(FaultRefusal::as_str);
             }
             Command::Drain => {
                 self.draining = true;

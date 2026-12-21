@@ -287,21 +287,19 @@ impl Station {
             let payload = if modern {
                 json!({"timestamp":self.time(),"connectorStatus":status,"evseId":1,"connectorId":number})
             } else {
-                let error =
-                    self.fault
-                        .map(v16::fault_to_ocpp_error)
-                        .unwrap_or(if self.status == Faulted {
-                            v16::ChargePointErrorCode::OtherError
-                        } else {
-                            v16::ChargePointErrorCode::NoError
-                        });
+                let codes = self.fault.map(crate::faults::codes);
+                let error = match &codes {
+                    Some(codes) => codes.error_code.clone(),
+                    None if self.status == Faulted => v16::ChargePointErrorCode::OtherError,
+                    None => v16::ChargePointErrorCode::NoError,
+                };
                 let mut payload = json!({"connectorId":number,"errorCode":error,"status":status,"timestamp":self.time()});
                 if let Some(fault) = self.fault {
                     payload["info"] = json!(fault.display_name());
-                    if let Some(code) = v16::chargex_code(fault) {
-                        payload["vendorId"] = json!(v16::CHARGEX);
-                        payload["vendorErrorCode"] = json!(code);
-                    }
+                }
+                if let Some(code) = codes.and_then(|codes| codes.chargex) {
+                    payload["vendorId"] = json!(crate::faults::CHARGEX);
+                    payload["vendorErrorCode"] = json!(code);
                 }
                 payload
             };

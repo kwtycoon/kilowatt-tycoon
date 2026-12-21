@@ -1,10 +1,12 @@
 import type { GameCompany, OcpiCpo, OcppStation, OpenAdrVen } from './api.mjs'
 import type {
-  Arrival, BusinessReport, ChargerId, CommandOutcome, GameCommand, InstalledCharger, NetworkClock,
+  ActiveFault, FaultEntry, ResetMode,
+  Arrival, ArrivalRefusal, BusinessReport, ChargerId, CommandOutcome, DispatchedArrival, FaultRefusal, GameCommand, InstalledCharger, NetworkClock,
   NetworkId, OcpiCommand, OcpiConfig, OcpiRequest, OcpiResponse, OcppAction, OcppHostAction,
   AttemptId, OcpiCdr, OcpiChargingPreferences, OcpiChargingProfile, OcpiLocation, OcpiMethod,
   OcpiModule, OcpiQuery, OcpiSession, OcpiStartSession, OcpiTariff, OcpiToken, OcpiTokenIdentity,
-  OcppMessageType, OcppVersion, Operation, PollRequest, PollResponse, Scenario, SiteConfig, SiteId,
+  OcppMessageType, OcppVersion, Operation, PollRequest, PollResponse, Scenario, ScheduledFault,
+  SiteConfig, SiteId, VehicleSpec,
 } from './contract.mjs'
 
 export const HostSaveState: Readonly<{ Failed: 'failed', Retrying: 'retrying', Stored: 'stored' }>
@@ -29,8 +31,26 @@ export function readEquipment(company: GameCompany): InstalledCharger[]
 export function readClock(company: GameCompany): NetworkClock
 export function readReport(company: GameCompany): BusinessReport
 export function configureScenario(company: GameCompany, scenario: Scenario): void
-/** Trusted hosts only. The car drives in during the step that ends at `arrival.tick`. A refused outcome's reason is an `ArrivalRefusal`. */
-export function dispatchDriver(company: GameCompany, arrival: Arrival): CommandOutcome
+/** Every vehicle model KWT simulates, with the connectors it takes and the stops its drivers make. */
+export function readVehicleCatalog(): VehicleSpec[]
+/** Every fault kind: what it stops, how it clears and how OCPP reports it. Needs no company. */
+export function readFaultCatalog(): FaultEntry[]
+/** Every charger with a fault now, without advancing the company. */
+export function readFaults(company: GameCompany): ActiveFault[]
+export type DriverOutcome = CommandOutcome & {
+  reason: ArrivalRefusal | null
+  /** Present once applied: the driver KWT sends, with every choice made. */
+  arrival?: DispatchedArrival | null
+}
+/**
+ * Trusted hosts only. The car drives in during the step that ends at `arrival.tick`.
+ * Leave out `vehicle`, `model`, `energy_kwh` or `patience` to let KWT choose, and
+ * give `connector` to ask for a car that takes it.
+ */
+export function dispatchDriver(company: GameCompany, arrival: Arrival): DriverOutcome
+export type FaultOutcome = CommandOutcome & { reason: FaultRefusal | null }
+/** Trusted hosts only. The fault happens in the step that ends at `fault.tick`, as a normal fault of its type. */
+export function injectFault(company: GameCompany, fault: ScheduledFault): FaultOutcome
 export type TechnicianDispatch = {
   charger: ChargerId
   /** From a snapshot's `sites[].incidents`, by outlet. */
@@ -40,6 +60,11 @@ export type TechnicianDispatch = {
 }
 /** Trusted hosts only. Book the network technician for an open incident within the next day. */
 export function dispatchTechnician(company: GameCompany, dispatch: TechnicianDispatch): CommandOutcome
+/**
+ * Trusted hosts only. With no mode this is the player's restart: soft, or hard where the
+ * fault needs it. A `ResetMode` power cycles the controller in that mode.
+ */
+export function restartCharger(company: GameCompany, charger: ChargerId, mode?: ResetMode): CommandOutcome
 /** Apply a tab's grant, retry policy and optional batch in the shared player session. */
 export function pollPlayer(company: GameCompany, token: string, nowMs: number, request?: PollRequest): PollResponse
 /** Apply one authorized game command. For connected players, use the session policy instead. */

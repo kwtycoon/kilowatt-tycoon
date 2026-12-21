@@ -431,7 +431,6 @@ pub(super) fn leads(
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
 ) {
-    use kilowatt_tycoon::components::FaultType;
     let stations = chargers.iter().filter_map(|(entity, c, owner, cut)| {
         let site = sites.active_site()?;
         if site.id != owner.site_id || !scene.active {
@@ -496,8 +495,8 @@ pub(super) fn leads(
             grind: people.cuts.get(&entity).copied(),
             damage: std::array::from_fn(|i| match c.current_fault {
                 _ if i != c.service_head() || heads[i] != Assembly::Original => None,
-                Some(FaultType::CableDamage) if cut => Some(lead::Damage::Cut),
-                Some(FaultType::CableTheft) => Some(lead::Damage::Stolen),
+                Some(f) if f.is_theft() => Some(lead::Damage::Stolen),
+                Some(f) if cut && f.replaces_lead() => Some(lead::Damage::Cut),
                 _ => None,
             }),
             wear,

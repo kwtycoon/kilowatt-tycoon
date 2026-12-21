@@ -1,5 +1,5 @@
 use super::{ocpi::*, ocpp::*, *};
-use crate::components::{ChargerTier, FaultType};
+use crate::components::{ChargerTier, FaultType, RemoteAction};
 use crate::events::{HackerAttackEvent, HackerDetectedEvent};
 use crate::resources::{ChargerPadType, SiteArchetype, SiteState};
 use kwt_engine::rf::LinkState;
@@ -403,6 +403,39 @@ fn a_charger_reports_faults_limits_attacks_and_restarts() {
     run_to(&mut app, 180.);
     assert_eq!(calls(&app, "chg_01", "BootNotification").len(), 2);
     assert_eq!(limits(&app).len(), 1, "the station keeps its profile");
+}
+
+#[test]
+fn a_refused_hardware_restart_does_not_send_a_boot_notification() {
+    use crate::events::{ChargerFaultResolvedEvent, RemoteActionRequestEvent};
+
+    let mut app = game();
+    app.init_resource::<crate::resources::GameState>()
+        .add_message::<RemoteActionRequestEvent>()
+        .add_message::<ChargerFaultResolvedEvent>()
+        .add_systems(
+            Update,
+            crate::systems::action_system.before(collect_outlets),
+        );
+    let unit = build(&mut app, HOME, "chg_01");
+    run_to(&mut app, 0.);
+    charger(&mut app, unit).inject_fault(FaultType::GroundFault, 1.);
+    for (time, action) in [
+        (60., RemoteAction::SoftReboot),
+        (120., RemoteAction::HardReboot),
+    ] {
+        app.world_mut().write_message(RemoteActionRequestEvent {
+            charger_entity: unit,
+            action,
+        });
+        run_to(&mut app, time);
+        assert!(!charger(&mut app, unit).is_restarting());
+        assert_eq!(
+            charger(&mut app, unit).current_fault,
+            Some(FaultType::GroundFault)
+        );
+        assert_eq!(calls(&app, "chg_01", "BootNotification").len(), 1);
+    }
 }
 
 #[test]

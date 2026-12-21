@@ -120,7 +120,7 @@ pub fn work<O, R: kwt_engine::technician::LabourRate>(
     }
     // An operator already posted here can respond to a raised hand. There
     // is no parts approval, and this grant expires with this occurrence.
-    if fault == FaultType::StuckConnector {
+    if fault.is_rescue() {
         hero.requested = true;
     }
     // A repair order belongs to one occurrence. A replacement fault or a
@@ -180,7 +180,7 @@ pub fn work<O, R: kwt_engine::technician::LabourRate>(
     hero.fault = Some((fault, c.fault_occurred_at));
     hero.cost = price;
     hero.duration = duration(fault, site, profile);
-    let reaching = fault == FaultType::StuckConnector
+    let reaching = fault.is_rescue()
         && operation.is_some_and(|(driver, _)| {
             contact
                 .as_ref()
@@ -195,7 +195,7 @@ pub fn work<O, R: kwt_engine::technician::LabourRate>(
         hero.requested = false;
         return None;
     }
-    if fault != FaultType::StuckConnector && !panel_ready {
+    if !fault.is_rescue() && !panel_ready {
         hero.activity = HeroActivity::Preparing;
         return None;
     }

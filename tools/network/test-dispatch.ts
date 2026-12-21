@@ -1,12 +1,14 @@
 // Dispatch helpers take contract constants. Misspelled values do not compile.
 import {
   ArrivalRefusal, CommandStatus, ConnectorStandard, createCompany, dispatchDriver, dispatchTechnician,
-  Layout, PatienceLevel, readEquipment, VehicleType, type Arrival,
+  FaultRecovery, FaultRefusal, FaultType, injectFault, Layout, PatienceLevel, readEquipment, readFaultCatalog,
+  readFaults, readVehicleCatalog, ResetMode, restartCharger, TICK_HZ, VehicleType,
+  type ActiveFault, type Arrival, type DispatchedArrival, type FaultEntry, type VehicleSpec,
 } from '@kwt/host'
 
 const company = createCompany({ networkId: 'west', sites: [{ site: 1, layout: Layout.Express }] })
 const arrival: Arrival = {
-  tick: 30, location: 1, visit: 'guest', energy_kwh: 5,
+  tick: TICK_HZ, location: 1, visit: 'guest', energy_kwh: 5,
   patience: PatienceLevel.High, vehicle: VehicleType.Sedan, inlet: ConnectorStandard.Ccs1,
 }
 const outcome = dispatchDriver(company, arrival)
@@ -19,3 +21,31 @@ const charger = readEquipment(company)[0].id
 dispatchTechnician(company, { charger, incident: 1, priority: 2 })
 // @ts-expect-error KWT chooses the visit window
 dispatchTechnician(company, { charger, incident: 1, window: [0, 1] })
+const fault = injectFault(company, { tick: TICK_HZ, charger, fault: FaultType.PaymentError })
+const duplicate: boolean = fault.reason === FaultRefusal.Duplicate
+// @ts-expect-error a misspelled fault type
+injectFault(company, { tick: TICK_HZ, charger, fault: 'PaymentErr' })
+// @ts-expect-error a misspelled fault refusal
+const misspelled: boolean = fault.reason === 'duplicat'
+// @ts-expect-error KWT owns fault timing beyond the tick
+injectFault(company, { tick: TICK_HZ, charger, fault: FaultType.PaymentError, delay: 5 })
+const catalog: VehicleSpec[] = readVehicleCatalog()
+const fits: string[] = catalog.filter(spec => spec.connectors.includes(ConnectorStandard.J1772)).map(spec => spec.model)
+const byConnector = dispatchDriver(company, { tick: TICK_HZ, location: 1, visit: 'trip', connector: ConnectorStandard.J1772 })
+const sent: DispatchedArrival | null | undefined = byConnector.arrival
+const model: string | null | undefined = byConnector.arrival?.arrival.model
+const mismatch: boolean = byConnector.reason === ArrivalRefusal.IncompatibleConnector
+// @ts-expect-error a misspelled arrival refusal
+const typo: boolean = byConnector.reason === 'incompatible_conector'
+// @ts-expect-error a misspelled connector
+dispatchDriver(company, { tick: TICK_HZ, location: 1, visit: 'trip', connector: 'J1771' })
+const faults: FaultEntry[] = readFaultCatalog()
+const restartable: FaultType[] = faults.filter(e => e.recovery === FaultRecovery.Restart).map(e => e.kind)
+// @ts-expect-error a misspelled recovery
+const typoRecovery: boolean = faults[0].recovery === 'restrat'
+const active: ActiveFault[] = readFaults(company)
+const incident: number | null | undefined = active[0]?.incident
+restartCharger(company, charger)
+restartCharger(company, charger, ResetMode.Immediate)
+// @ts-expect-error a reset mode is a ResetMode
+restartCharger(company, charger, 'hard')

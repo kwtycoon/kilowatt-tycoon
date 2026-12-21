@@ -238,12 +238,7 @@ impl Equipment {
                 })
             })
             .map(|(b, c, cut)| {
-                if cut
-                    && matches!(
-                        c.current_fault,
-                        Some(FaultType::CableDamage | FaultType::CableTheft)
-                    )
-                {
+                if cut && c.current_fault.is_some_and(FaultType::replaces_lead) {
                     severed.insert((b.site_id, c.id.clone()));
                 }
                 (b.site_id, c.clone())

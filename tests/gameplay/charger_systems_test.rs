@@ -2672,13 +2672,13 @@ fn test_hard_reboot_clears_firmware_when_it_ends() {
 }
 
 #[test]
-fn test_reboot_clears_software_fault_but_not_hardware() {
+fn test_reboot_is_refused_when_hardware_needs_service() {
     let mut charger = create_test_charger("CHG-001", ChargerType::DcFast);
     charger.current_fault = Some(FaultType::GroundFault);
 
-    // Reboot succeeds but cannot resolve a hardware fault
     let result = try_execute_action(&mut charger, RemoteAction::SoftReboot, 0.5).unwrap();
-    assert!(result.success);
-    assert!(!result.fault_resolved);
-    assert!(charger.current_fault.is_some());
+    assert!(!result.success && !result.fault_resolved);
+    assert!(result.message.contains("on-site service"));
+    assert!(!charger.is_restarting());
+    assert_eq!(charger.current_fault, Some(FaultType::GroundFault));
 }

@@ -722,6 +722,7 @@ fn reboot_refusal_can_arrive_with_the_new_fault_but_cannot_confirm_it() {
         event_cursor: replacement.event_cursor,
         status: Status::Rejected,
         reason: Some("fault changed".into()),
+        arrival: None,
     };
     assert!(session.outcome(ids[0], reply.clone()));
     let refusal = session.feedback.pop().unwrap();
@@ -767,6 +768,7 @@ fn command_results_are_local_correlated_and_invalidated_on_handoff() {
         event_cursor: n.network().event_cursor(),
         status: Status::Rejected,
         reason: Some("Permission changed".into()),
+        arrival: None,
     };
     assert!(s.outcome(batch.requests[1].id, refusal.clone()));
     let reply = s.feedback.pop().unwrap();

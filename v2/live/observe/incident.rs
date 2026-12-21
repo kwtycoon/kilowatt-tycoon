@@ -210,10 +210,7 @@ impl Shot {
         // hanger and the released end dropping.
         use kilowatt_tycoon::components::FaultType;
         let tick = dt * subjects.clock.speed.drama_multiplier().min(1.);
-        let broken = matches!(
-            charger.current_fault,
-            Some(FaultType::CableDamage | FaultType::CableTheft)
-        );
+        let broken = charger.current_fault.is_some_and(FaultType::replaces_lead);
         const INSERT: f32 = 1.86;
         if active {
             self.held += tick;

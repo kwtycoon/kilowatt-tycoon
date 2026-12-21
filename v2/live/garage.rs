@@ -777,8 +777,7 @@ pub(super) fn control(
         let rating = c.rated_power_kw;
         let leads = c.lead_set();
         let model = equipment::model_for(c);
-        let cut = input.severed.contains(id)
-            || c.current_fault == Some(kilowatt_tycoon::components::FaultType::CableTheft);
+        let cut = input.severed.contains(id) || c.current_fault.is_some_and(|f| f.is_theft());
         let resuming = pending.is_some();
         let reservation = c.connectors.after_visit;
         let mut order = match if resuming {

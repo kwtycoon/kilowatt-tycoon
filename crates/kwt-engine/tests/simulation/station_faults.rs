@@ -408,6 +408,28 @@ fn physical_jam_holds_the_lead_and_worn_head_fails_on_release() {
 }
 
 #[test]
+fn non_restart_commands_cannot_interrupt_a_charge_through_the_restart_api() {
+    use RemoteAction::*;
+    use kwt_engine::faults::RemoteResult;
+
+    for action in [ReleaseConnector, Disable, Enable] {
+        let mut c = active();
+        assert_eq!(action.restart_seconds(), 0.);
+        assert_eq!(
+            c.begin_restart_with(action, 60., || panic!("invalid request used a roll")),
+            RemoteResult::InvalidRestart
+        );
+        assert!(c.is_charging && !c.connectors.interrupted && !c.is_restarting());
+        assert!(c.cooldowns.is_empty());
+        assert!(
+            FaultType::ALL
+                .into_iter()
+                .all(|fault| !fault.cleared_by(action))
+        );
+    }
+}
+
+#[test]
 fn remote_actions_respect_locks_cooldowns_and_physical_faults() {
     use RemoteAction::*;
     use kwt_engine::faults::RemoteResult::*;
@@ -536,7 +558,7 @@ fn a_restart_takes_time_turns_cars_away_and_sometimes_fails() {
     );
     assert_eq!(c.current_fault, Some(FaultType::PaymentError));
     assert_eq!(
-        c.begin_restart(SoftReboot, 60., 0.),
+        c.begin_restart_with(SoftReboot, 60., || panic!("cooldown used a roll")),
         RemoteResult::CoolingDown
     );
     assert_eq!(c.remote_action(SoftReboot, 0.), RemoteResult::CoolingDown);
@@ -545,7 +567,10 @@ fn a_restart_takes_time_turns_cars_away_and_sometimes_fails() {
     let mut c = Charger::<()>::default();
     c.inject_fault(FaultType::CommunicationError, 1.);
     c.link = LinkState::Offline;
-    assert_eq!(c.begin_restart(SoftReboot, 2., 0.), RemoteResult::Offline);
+    assert_eq!(
+        c.begin_restart_with(SoftReboot, 2., || panic!("offline restart used a roll")),
+        RemoteResult::Offline
+    );
     let mut c = Charger::<()>::default();
     c.inject_fault(FaultType::GroundFault, 1.);
     assert_eq!(

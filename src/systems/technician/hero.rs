@@ -1,7 +1,7 @@
 //! One explicit on-site hardware job. Technicians and operators share
 //! request identity, parts accounting, hardware reset and completion events.
 use super::*;
-use crate::components::{FaultType, SeveredCable};
+use crate::components::SeveredCable;
 use crate::resources::{HeroAssignment, SiteState};
 
 pub(crate) use super::service::work;
@@ -118,7 +118,7 @@ pub fn hero_repair_system(
         return;
     }
     // Freeing a customer's stuck plug does not service the cabinet.
-    if fault != FaultType::StuckConnector
+    if !fault.is_rescue()
         && let Some(hero) = profile.character
     {
         c.last_hero_service = Some(hero);

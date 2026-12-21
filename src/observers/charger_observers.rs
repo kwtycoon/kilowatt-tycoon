@@ -9,7 +9,7 @@ use crate::components::charger::Charger;
 use crate::components::ticket::{Ticket, TicketType};
 use crate::resources::{GameClock, GameState, TicketCounter};
 
-use super::{ChargerFaulted, ChargerRepaired, RemoteActionPerformed, TicketOpened};
+use super::{ChargerFaulted, ChargerRepaired, TicketOpened};
 
 /// Global observer that handles charger fault events.
 ///
@@ -75,41 +75,6 @@ pub fn on_charger_repair_global(trigger: On<ChargerRepaired>, chargers: Query<&C
             charger.id,
             charger.state()
         );
-    }
-}
-
-/// Global observer that handles remote action events.
-///
-/// This observer:
-/// - Logs action results
-/// - Updates reboot counters
-pub fn on_remote_action_performed(
-    trigger: On<RemoteActionPerformed>,
-    mut chargers: Query<&mut Charger>,
-) {
-    let event = &*trigger;
-
-    info!(
-        "Remote action {:?} on {} - success: {}",
-        event.action, event.charger_id, event.success
-    );
-
-    // Update charger state if action succeeded
-    if event.success
-        && let Ok(mut charger) = chargers.get_mut(event.entity)
-    {
-        use crate::components::RemoteAction;
-        let rebooted = matches!(
-            event.action,
-            RemoteAction::SoftReboot | RemoteAction::HardReboot
-        ) && charger
-            .current_fault
-            .is_some_and(|f| !f.requires_technician());
-        if rebooted {
-            charger.current_fault = None;
-            charger.fault_discovered = false;
-            charger.recovery = Default::default();
-        }
     }
 }
 

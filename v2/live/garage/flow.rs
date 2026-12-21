@@ -194,7 +194,7 @@ fn job(desk: &Desk, id: Entity, reason: Reason) -> Notice {
         Reason::Fault => format!(
             "Cable {} {}",
             HEAD[lead],
-            if c.current_fault == Some(FaultType::CableTheft) {
+            if c.current_fault.is_some_and(FaultType::is_theft) {
                 "stolen"
             } else {
                 "damaged"

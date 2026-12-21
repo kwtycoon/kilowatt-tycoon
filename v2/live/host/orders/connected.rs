@@ -17,7 +17,7 @@ fn request(target: Target, site: &network::Site, units: &Query<&Cabinet>) -> Opt
             if unit.jammed {
                 // A free release is still a repair of one occurrence. An
                 // unqualified guard order could reach the next customer.
-                if unit.active_fault != Some(FaultType::StuckConnector) {
+                if !unit.active_fault.is_some_and(FaultType::is_rescue) {
                     return None;
                 }
                 Request::Repair {

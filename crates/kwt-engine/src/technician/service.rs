@@ -47,10 +47,7 @@ pub struct Estimate<R = ()> {
 }
 
 pub fn eligible<O>(c: &Charger<O>) -> bool {
-    matches!(
-        c.current_fault,
-        None | Some(FaultType::CableDamage | FaultType::CableTheft)
-    ) && !c.connectors.jammed
+    c.current_fault.is_none_or(FaultType::replaces_lead) && !c.connectors.jammed
 }
 
 impl<R: LabourRate> ServiceCall<R> {
@@ -241,7 +238,7 @@ impl<R: LabourRate> ServiceCall<R> {
         let gross = self
             .billable_labour(labour * self.rate.multiplier())
             .min(self.gross_labour());
-        let theft = c.current_fault == Some(FaultType::CableTheft);
+        let theft = c.current_fault.is_some_and(FaultType::is_theft);
         let cost = self.parts + labour_bill(ledger, theft, gross, self.warranty);
         c.total_repair_opex += cost;
         self.paid = Some(cost);

@@ -2,6 +2,7 @@
 //! while a reported cable fault may be internal to the plug or its cooling.
 use crate::components::{Charger, ConnectorStandard, FaultType, LeadWear};
 use bevy::prelude::Color;
+use kwt_engine::faults::Part;
 
 const DIM: Color = Color::srgb_u8(171, 190, 211);
 const GOLD: Color = Color::srgb_u8(255, 196, 66);
@@ -26,10 +27,7 @@ impl Condition {
     pub fn installed(c: &Charger, head: usize, severed: bool) -> Self {
         let fault = c.current_fault.filter(|&fault| {
             head == c.service_head()
-                && (c.fault_is_detected
-                    || c.fault_discovered
-                    || severed
-                    || fault == FaultType::CableTheft)
+                && (c.fault_is_detected || c.fault_discovered || severed || fault.is_theft())
         });
         Self::new(
             c.lead_set().standard(head),
@@ -48,10 +46,10 @@ impl Condition {
     ) -> Self {
         let wear = lead.wear();
         let issue = lead.issue(standard);
-        let (severity, label) = match fault {
-            Some(FaultType::CableTheft) => (Severity::Failed, "Missing"),
-            Some(FaultType::CableDamage) if severed => (Severity::Failed, "Cut"),
-            Some(FaultType::CableDamage) => (Severity::Failed, issue.unwrap_or("Damaged")),
+        let (severity, label) = match fault.and_then(FaultType::part) {
+            Some(Part::StolenLead) => (Severity::Failed, "Missing"),
+            Some(Part::Lead) if severed => (Severity::Failed, "Cut"),
+            Some(Part::Lead) => (Severity::Failed, issue.unwrap_or("Damaged")),
             _ => {
                 let severity = if wear >= LeadWear::URGENT {
                     Severity::Urgent

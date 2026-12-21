@@ -27,7 +27,7 @@ use kwt_server::{
 };
 
 use crate::components::{
-    BelongsToSite, Charger, RemoteAction,
+    BelongsToSite, Charger,
     driver::{ConnectorOperation, Driver, DriverState, PlugPhase},
 };
 use crate::events::RemoteActionResultEvent;
@@ -300,13 +300,7 @@ pub fn collect_outlets(
     }
     let reboots: HashSet<_> = actions
         .read()
-        .filter(|a| {
-            a.success
-                && matches!(
-                    a.action,
-                    RemoteAction::SoftReboot | RemoteAction::HardReboot
-                )
-        })
+        .filter(|a| a.success && a.action.is_restart())
         .map(|a| a.charger_entity)
         .collect();
     for (&id, property) in &mut all.sites {

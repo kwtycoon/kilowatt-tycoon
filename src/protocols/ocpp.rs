@@ -160,6 +160,7 @@ impl ChargePoint {
             event_cursor: cursor,
             status: CommandStatus::Applied,
             reason: None,
+            arrival: None,
         };
         let result = self.station.receive_frame(call.clone());
         if let Err(e) = result.and_then(|()| self.station.dispatch(done)) {

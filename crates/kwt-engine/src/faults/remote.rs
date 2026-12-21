@@ -56,6 +56,8 @@ pub enum RestartOutcome {
 pub enum RemoteResult {
     /// A timed restart began. [`Charger::advance_restart`] reports the end.
     Restarting,
+    /// Only a soft or hard reboot can start a timed restart.
+    InvalidRestart,
     /// The command never arrived.
     Offline,
     ServiceHold,
@@ -79,7 +81,8 @@ impl<O> Charger<O> {
         let Recovery::Pending(action) = self.recovery else {
             return None;
         };
-        (self.current_fault.is_some_and(|f| !f.requires_technician())
+        (action.is_restart()
+            && self.current_fault.is_some_and(|f| !f.requires_technician())
             && self.link != LinkState::Offline
             && !self.is_disabled
             && !self.isolated
@@ -154,7 +157,21 @@ impl<O> Charger<O> {
     /// [`Self::advance_restart`] ends it. A failed restart still uses the
     /// cooldown.
     pub fn begin_restart(&mut self, action: RemoteAction, seconds: f32, roll: f32) -> RemoteResult {
+        self.begin_restart_with(action, seconds, || roll)
+    }
+
+    /// Like [`Self::begin_restart`], but draw from the host's fault stream
+    /// only after accepting the restart. A refusal must not shift later faults.
+    pub fn begin_restart_with(
+        &mut self,
+        action: RemoteAction,
+        seconds: f32,
+        roll: impl FnOnce() -> f32,
+    ) -> RemoteResult {
         use RemoteResult::*;
+        if !action.is_restart() {
+            return InvalidRestart;
+        }
         if self.link == LinkState::Offline {
             return Offline;
         }
@@ -168,7 +185,7 @@ impl<O> Charger<O> {
             self.start_cooldown(action);
             return NeedsTechnician(fault);
         }
-        let clears = roll < self.effective_action_success(action);
+        let clears = roll() < self.effective_action_success(action);
         self.start_cooldown(action);
         self.self_test = None;
         self.connectors.interrupted |= self.is_charging;

@@ -6,28 +6,21 @@ use serde_json::{Value, json};
 /// Where the device model shows a fault, and its code. The codes match
 /// OCPP 1.6 error codes, or ChargeX codes where 1.6 has none.
 pub fn fault_variable(fault: FaultType) -> (&'static str, &'static str, &'static str) {
-    match fault {
-        FaultType::CommunicationError => ("Connector", "Problem", "EVCommunicationError"),
-        FaultType::PaymentError => ("TokenReader", "Problem", "ReaderFailure"),
-        FaultType::FirmwareFault => ("ChargingStation", "Problem", "InternalError"),
-        FaultType::GroundFault => ("RCD", "Tripped", "GroundFailure"),
-        FaultType::CableDamage => ("Connector", "Problem", "CX001"),
-        FaultType::StuckConnector => (
-            "ConnectorPlugRetentionLock",
-            "Problem",
-            "ConnectorLockFailure",
-        ),
-        FaultType::CableTheft => ("Connector", "Problem", "CX026"),
-    }
+    let codes = crate::faults::codes(fault);
+    (
+        codes.component,
+        codes.variable,
+        crate::faults::tech_code(fault),
+    )
 }
 
 /// A NotifyEvent for a fault that was raised, or has `cleared`.
 pub fn fault_event(fault: FaultType, event_id: u32, cleared: bool, time: String) -> Value {
-    let (name, variable, code) = fault_variable(fault);
-    // The whole station has one card reader and one controller.
-    let component = match name {
-        "ChargingStation" | "TokenReader" => json!({"name": name}),
-        _ => json!({"name": name, "evse": {"id": 1}}),
+    let codes = crate::faults::codes(fault);
+    let component = if codes.evse {
+        json!({"name": codes.component, "evse": {"id": 1}})
+    } else {
+        json!({"name": codes.component})
     };
     json!({
         "generatedAt": time,
@@ -38,12 +31,12 @@ pub fn fault_event(fault: FaultType, event_id: u32, cleared: bool, time: String)
             "timestamp": time,
             "trigger": "Alerting",
             "actualValue": if cleared { "false" } else { "true" },
-            "techCode": code,
+            "techCode": crate::faults::tech_code(fault),
             "techInfo": fault.display_name(),
             "cleared": cleared,
             "eventNotificationType": "HardWiredNotification",
             "component": component,
-            "variable": {"name": variable},
+            "variable": {"name": codes.variable},
         }],
     })
 }

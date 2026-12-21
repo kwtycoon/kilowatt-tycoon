@@ -27,7 +27,7 @@ pub fn dispatch_closing_assistance(
         if op.phase == PlugPhase::Stuck
             && !tech.is_charger_queued(op.charger)
             && let Some(request) = registry.active_for_charger(op.charger)
-            && request.fault_type == Some(FaultType::StuckConnector)
+            && request.fault_type.is_some_and(FaultType::is_rescue)
             && !hero
                 .as_ref()
                 .is_some_and(|h| h.guards(request.site_id, op.charger))

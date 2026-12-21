@@ -528,7 +528,8 @@ fn wear(
         |unit| {
             if external.is_none()
                 && let Some(action) = unit.automatic_restart()
-                && unit.begin_restart(action, action.restart_seconds(), rolls.restart_roll())
+                && unit
+                    .begin_restart_with(action, action.restart_seconds(), || rolls.restart_roll())
                     == crate::faults::RemoteResult::Restarting
             {
                 unit.mark_automatic_restart();

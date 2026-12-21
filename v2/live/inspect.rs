@@ -724,11 +724,8 @@ pub(super) fn lead(c: &Charger) -> usize {
     if c.connectors.engaged.is_none()
         && (c.fault_is_detected
             || c.fault_discovered
-            || c.current_fault == Some(FaultType::CableTheft))
-        && matches!(
-            c.current_fault,
-            Some(FaultType::CableDamage | FaultType::CableTheft)
-        )
+            || c.current_fault.is_some_and(FaultType::is_theft))
+        && c.current_fault.is_some_and(FaultType::replaces_lead)
     {
         c.service_head()
     } else {
@@ -935,7 +932,7 @@ fn guidance(
     if !fault.requires_technician() {
         return software_guidance(c, fault, hero);
     }
-    if fault == FaultType::StuckConnector {
+    if fault.is_rescue() {
         return if queued {
             (
                 "A technician will release the latch at the vehicle.".into(),
@@ -1168,10 +1165,8 @@ fn refresh(
             Field::Status if c.connectors.jammed => ("Plug locked".into(), GOLD),
             Field::Status if let Some(r) = &c.restart => (fault_text::restart_progress(r), SKY),
             Field::Status
-                if matches!(
-                    c.current_fault,
-                    Some(FaultType::CableDamage | FaultType::CableTheft)
-                ) && let Some(alert) = Condition::alert(c, cut) =>
+                if c.current_fault.is_some_and(FaultType::replaces_lead)
+                    && let Some(alert) = Condition::alert(c, cut) =>
             {
                 alert
             }

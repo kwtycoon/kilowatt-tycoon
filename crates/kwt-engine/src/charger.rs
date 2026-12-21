@@ -59,6 +59,8 @@ impl ChargerState {
 }
 
 pub use crate::dispatch::Phase;
+pub use crate::faults::FaultSpec;
+use crate::faults::Part;
 
 /// Fault types that can occur on chargers
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -77,118 +79,17 @@ pub enum FaultType {
 }
 
 impl FaultType {
-    pub fn display_name(&self) -> &'static str {
-        match self {
-            FaultType::CommunicationError => "Communication Error",
-            FaultType::StuckConnector => "Connector stuck",
-            FaultType::CableDamage => "Cable Damage",
-            FaultType::PaymentError => "Payment Error",
-            FaultType::GroundFault => "Ground Fault",
-            FaultType::FirmwareFault => "Firmware Fault",
-            FaultType::CableTheft => "Cable Theft",
-        }
-    }
-
-    /// Reliability penalty when this fault occurs (minimum 10%, up to 25% for severe faults)
-    pub fn reliability_penalty(&self) -> f32 {
-        match self {
-            FaultType::CommunicationError => 0.10, // Minor - 10%
-            FaultType::StuckConnector => 0.10,
-            FaultType::PaymentError => 0.12,  // Minor/medium - 12%
-            FaultType::FirmwareFault => 0.15, // Medium - 15%
-            FaultType::GroundFault => 0.20,   // Serious - 20%
-            FaultType::CableDamage => 0.25,   // Severe - 25%
-            FaultType::CableTheft => 0.25,    // Severe - 25%
-        }
-    }
-
-    /// Get the repair cost for this fault type (parts + dispatch)
-    pub fn repair_cost(&self) -> f32 {
-        match self {
-            FaultType::CommunicationError | FaultType::StuckConnector => 0.0,
-            FaultType::PaymentError => 0.0,
-            FaultType::FirmwareFault => 0.0,
-            FaultType::GroundFault => 200.0,
-            FaultType::CableDamage => 350.0,
-            // Cable theft base cost is 0 here; the actual replacement cost varies
-            // by charger power tier and is computed via Charger::cable_replacement_cost().
-            FaultType::CableTheft => 0.0,
-        }
-    }
-
     /// Warranty and labour are applied after pricing the actual damaged
     /// assembly. A failed cooled lead includes its lines and couplings.
     pub fn parts_price<O>(self, c: &Charger<O>) -> f32 {
-        match self {
-            Self::CableTheft => c.cable_replacement_cost(),
-            Self::CableDamage => match c.lead_set().standard(c.service_head()) {
+        match self.part() {
+            Some(Part::StolenLead) => c.cable_replacement_cost(),
+            Some(Part::Lead) => match c.lead_set().standard(c.service_head()) {
                 ConnectorStandard::Mcs => 1_200.,
                 ConnectorStandard::Nacs => 400.,
                 _ => self.repair_cost(),
             },
-            _ => self.repair_cost(),
-        }
-    }
-
-    /// Get the repair duration in game seconds (0 = instant remote fix)
-    pub fn repair_duration_secs(&self) -> f32 {
-        match self {
-            FaultType::CommunicationError => 0.0, // Instant (remote reboot)
-            FaultType::PaymentError => 0.0,       // Instant (remote reboot)
-            FaultType::FirmwareFault => 0.0,      // Instant (remote reboot)
-            FaultType::GroundFault => 900.0,      // 15 minutes
-            FaultType::StuckConnector => 360.0,
-            FaultType::CableDamage => 1200.0, // 20 minutes
-            FaultType::CableTheft => 1200.0,  // 20 minutes (cable replacement)
-        }
-    }
-
-    /// Check if this fault requires a technician (vs remote fix)
-    pub fn requires_technician(&self) -> bool {
-        matches!(
-            self,
-            FaultType::GroundFault
-                | FaultType::CableDamage
-                | FaultType::CableTheft
-                | FaultType::StuckConnector
-        )
-    }
-
-    /// Odds the charger clears this fault by itself, once, before it raises
-    /// an alert: a retry and replug with the car, a terminal or firmware
-    /// restart, or an unplugged self-test after a ground fault.
-    pub fn self_recovery(&self) -> f32 {
-        match self {
-            FaultType::CommunicationError => 0.8,
-            FaultType::PaymentError | FaultType::FirmwareFault => 0.5,
-            FaultType::GroundFault => 0.3,
-            FaultType::StuckConnector | FaultType::CableDamage | FaultType::CableTheft => 0.,
-        }
-    }
-
-    /// Whether a working restart clears this fault. A soft restart reloads
-    /// the application but not the firmware.
-    pub fn cleared_by(&self, action: RemoteAction) -> bool {
-        !self.requires_technician()
-            && !(*self == FaultType::FirmwareFault && action == RemoteAction::SoftReboot)
-    }
-
-    /// The card terminal is not in the power path. A car that has started
-    /// can finish, and tokens can still be authorized over the network.
-    pub fn stops_charging(&self) -> bool {
-        *self != FaultType::PaymentError
-    }
-
-    /// Get the charger state corresponding to this fault type
-    pub fn to_charger_state(&self) -> ChargerState {
-        match self {
-            FaultType::CommunicationError | FaultType::FirmwareFault | FaultType::PaymentError => {
-                ChargerState::Warning
-            }
-            FaultType::GroundFault
-            | FaultType::CableDamage
-            | FaultType::CableTheft
-            | FaultType::StuckConnector => ChargerState::Offline,
+            Some(Part::Kit) | None => self.repair_cost(),
         }
     }
 }
@@ -263,6 +164,10 @@ pub enum RemoteAction {
 }
 
 impl RemoteAction {
+    pub const fn is_restart(self) -> bool {
+        matches!(self, Self::SoftReboot | Self::HardReboot)
+    }
+
     /// Cooldown duration in game seconds
     pub fn cooldown_seconds(&self) -> f32 {
         match self {
@@ -289,8 +194,9 @@ impl RemoteAction {
     /// of connected play. Solo play uses [`crate::faults::VISIBLE_RESTART_SECS`].
     pub fn restart_seconds(&self) -> f32 {
         match self {
+            RemoteAction::SoftReboot => 60.,
             RemoteAction::HardReboot => 180.,
-            _ => 60.,
+            RemoteAction::ReleaseConnector | RemoteAction::Disable | RemoteAction::Enable => 0.,
         }
     }
 }
@@ -528,11 +434,8 @@ impl<O> Charger<O> {
     /// Match the physical reset to the fault, for both local operators and
     /// connected hosts. An idle reset without a fault is a soft reboot.
     pub fn reboot_action(&self) -> RemoteAction {
-        if self.current_fault == Some(FaultType::FirmwareFault) {
-            RemoteAction::HardReboot
-        } else {
-            RemoteAction::SoftReboot
-        }
+        self.current_fault
+            .map_or(RemoteAction::SoftReboot, FaultType::restart_action)
     }
 
     pub fn is_on_cooldown(&self, action: RemoteAction) -> bool {
@@ -561,7 +464,7 @@ impl<O> Charger<O> {
     /// An approved app or RFID token bypasses the card reader only.
     pub fn accepts_token(&self) -> bool {
         self.can_accept_driver()
-            || (self.current_fault == Some(FaultType::PaymentError)
+            || (self.current_fault.is_some_and(|f| f.spec().accepts_tokens)
                 && !self.is_disabled
                 && !self.disabling
                 && !self.isolated

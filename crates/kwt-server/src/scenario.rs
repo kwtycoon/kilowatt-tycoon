@@ -1,7 +1,7 @@
 //! Exogenous inputs for reproducible experiments. The host owns decisions.
 //! Ticks name the completed interval that should first show the input.
 use super::*;
-use kwt_engine::driver::Model;
+use kwt_engine::driver::{Model, VehiclePort};
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -11,15 +11,40 @@ pub struct Arrival {
     pub tick: u64,
     pub location: LocationId,
     pub visit: String,
-    pub energy_kwh: f32,
-    pub patience: PatienceLevel,
-    #[serde(default)]
-    pub vehicle: VehicleType,
-    /// A model of that class, such as "Tesla Model Y". Its battery limits
-    /// the energy. Without one, the class's most typical vehicle comes.
+    /// Omit for a realistic request for the car and the kind of charger.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub energy_kwh: Option<f32>,
+    /// Omit to draw it as for passing traffic.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub patience: Option<PatienceLevel>,
+    /// Omit to let KWT choose a class, passenger cars first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub vehicle: Option<VehicleType>,
+    /// A model, such as "Tesla Model Y", from the vehicle catalog. Its
+    /// battery limits the energy. Omit to let KWT choose one that takes the
+    /// connector, or a charger at the site.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
+    /// Omit to let KWT choose. A named model asked for by connector keeps
+    /// the inlet it is sold with. Otherwise the class default stays.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub inlet: Option<ConnectorStandard>,
+    /// A lead the car must take, adapters included. It also sets the kind
+    /// of charger the energy is drawn for. The site need not have it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connector: Option<ConnectorStandard>,
+}
+
+/// The driver KWT sends for a runtime arrival, with every choice made.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DispatchedArrival {
+    /// Vehicle, model, inlet, energy and patience are all present.
+    pub arrival: Arrival,
+    /// A charger at the site takes the car. Otherwise it drives in, finds
+    /// nothing to plug into and leaves unserved.
+    pub site_compatible: bool,
 }
 
 /// Why a trusted host's runtime arrival was refused. The command outcome
@@ -42,6 +67,11 @@ pub enum ArrivalRefusal {
     UnknownModel,
     /// More energy than the car's battery holds.
     AboveBattery,
+    /// The named model, through its inlet, cannot take the connector even
+    /// with an adapter.
+    IncompatibleConnector,
+    /// No model of the requested class takes the connector.
+    UnsupportedConnector,
 }
 
 impl ArrivalRefusal {
@@ -55,17 +85,59 @@ impl ArrivalRefusal {
             Self::InvalidEnergy => "invalid_energy",
             Self::UnknownModel => "unknown_model",
             Self::AboveBattery => "above_battery",
+            Self::IncompatibleConnector => "incompatible_connector",
+            Self::UnsupportedConnector => "unsupported_connector",
         }
     }
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ScheduledFault {
     pub tick: u64,
     pub charger: ChargerId,
     pub fault: FaultType,
+}
+
+/// Why a trusted host's runtime fault was refused. The command outcome
+/// carries the snake_case name as its reason.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FaultRefusal {
+    /// The company is draining.
+    Draining,
+    /// The tick has already passed. Use a later tick.
+    PastTick,
+    /// No charger with this id is installed now.
+    UnknownCharger,
+    /// Another fault is already queued for this charger at this tick.
+    Duplicate,
+}
+
+impl FaultRefusal {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Draining => "draining",
+            Self::PastTick => "past_tick",
+            Self::UnknownCharger => "unknown_charger",
+            Self::Duplicate => "duplicate",
+        }
+    }
+}
+
+/// Why a queued fault did not happen when it fell due.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FaultSkip {
+    /// The charger already had a fault.
+    AlreadyFaulted,
+    /// The charger was removed. A replacement at the same pad is never hit.
+    ChargerRemoved,
+    /// A stuck connector needs a charge in progress to jam.
+    NotCharging,
 }
 
 /// One shared worker. Travel is charged once from the depot or between
@@ -90,11 +162,61 @@ pub struct Scenario {
 }
 
 impl Arrival {
-    fn car(&self) -> Option<&'static Model> {
-        match &self.model {
-            Some(name) => Model::find(self.vehicle, name),
-            None => Some(Model::typical(self.vehicle)),
+    /// The model of a resolved arrival.
+    fn car(&self) -> &'static Model {
+        let kind = self.vehicle.unwrap_or_default();
+        self.model
+            .as_deref()
+            .map_or(Model::typical(kind), |name| Model::named(kind, name))
+    }
+
+    /// Fill every open field, as KWT would draw it at this site. Explicit
+    /// fields are kept. The same request at the same site gives the same car.
+    fn resolve(&self, site: &Station) -> Result<Self, ArrivalRefusal> {
+        use kwt_engine::headless::{CarRefusal, CarRequest};
+        // A class without a model keeps its typical car, as before.
+        let model = match (&self.model, self.vehicle, self.connector) {
+            (None, Some(kind), None) => Some(Model::typical(kind).name),
+            _ => self.model.as_deref(),
+        };
+        let request = CarRequest {
+            vehicle: self.vehicle,
+            model,
+            inlet: self.inlet,
+            connector: self.connector,
+        };
+        let car = site
+            .site()
+            .choose_car(site.config.seed, &self.visit, request)
+            .map_err(|refusal| match refusal {
+                CarRefusal::UnknownModel => ArrivalRefusal::UnknownModel,
+                CarRefusal::IncompatibleConnector => ArrivalRefusal::IncompatibleConnector,
+                CarRefusal::UnsupportedConnector => ArrivalRefusal::UnsupportedConnector,
+            })?;
+        Ok(Self {
+            energy_kwh: Some(self.energy_kwh.unwrap_or(car.need.kwh)),
+            patience: Some(self.patience.unwrap_or(car.patience)),
+            vehicle: Some(car.port.kind),
+            model: Some(car.port.model.name.into()),
+            inlet: Some(car.port.inlet),
+            ..self.clone()
+        })
+    }
+
+    /// Every field this request names matches the resolved arrival.
+    fn requested(&self, resolved: &Self) -> bool {
+        fn open<T: PartialEq>(asked: &Option<T>, got: &Option<T>) -> bool {
+            asked.is_none() || asked == got
         }
+        self.tick == resolved.tick
+            && self.location == resolved.location
+            && self.visit == resolved.visit
+            && open(&self.energy_kwh, &resolved.energy_kwh)
+            && open(&self.patience, &resolved.patience)
+            && open(&self.vehicle, &resolved.vehicle)
+            && open(&self.model, &resolved.model)
+            && open(&self.inlet, &resolved.inlet)
+            && open(&self.connector, &resolved.connector)
     }
 
     /// Checks that do not need the car model. Scenarios and runtime
@@ -113,19 +235,40 @@ impl Arrival {
         {
             return Err(ArrivalRefusal::InvalidVisit);
         }
-        if !(0.01..=1000.).contains(&self.energy_kwh) {
+        if self
+            .energy_kwh
+            .is_some_and(|kwh| !(0.01..=1000.).contains(&kwh))
+        {
             return Err(ArrivalRefusal::InvalidEnergy);
         }
         Ok(())
     }
 
-    /// The named car must exist and hold the requested energy.
+    /// A resolved car must hold the requested energy.
     fn fits(&self) -> Result<&'static Model, ArrivalRefusal> {
-        let car = self.car().ok_or(ArrivalRefusal::UnknownModel)?;
-        if self.energy_kwh > car.battery_kwh {
+        let car = self.car();
+        if self.energy_kwh.is_some_and(|kwh| kwh > car.battery_kwh) {
             return Err(ArrivalRefusal::AboveBattery);
         }
         Ok(car)
+    }
+}
+
+impl ScheduledFault {
+    /// Checks that scenarios and runtime faults share.
+    fn check(&self, sites: &BTreeMap<u32, Station>, tick: u64) -> Result<(), FaultRefusal> {
+        if self.tick <= tick {
+            return Err(FaultRefusal::PastTick);
+        }
+        let id = self.charger;
+        if id.serial == 0
+            || sites
+                .get(&id.location.0)
+                .is_none_or(|s| id.serial >= s.next_charger)
+        {
+            return Err(FaultRefusal::UnknownCharger);
+        }
+        Ok(())
     }
 }
 
@@ -155,16 +298,14 @@ impl Scenario {
         let mut previous = tick;
         let mut seen = BTreeSet::new();
         for f in &self.faults {
-            let id = f.charger;
-            if f.tick <= tick
+            if f.check(sites, tick).is_err()
                 || f.tick < previous
-                || !seen.insert((f.tick, id))
-                || id.serial == 0
-                || sites
-                    .get(&id.location.0)
-                    .is_none_or(|s| id.serial >= s.next_charger)
+                || !seen.insert((f.tick, f.charger))
             {
-                return Err(format!("invalid fault target {:?} at tick {}", id, f.tick));
+                return Err(format!(
+                    "invalid fault target {:?} at tick {}",
+                    f.charger, f.tick
+                ));
             }
             previous = f.tick;
         }
@@ -185,23 +326,21 @@ impl Network {
         plan.arrivals.make_contiguous().sort_by_key(|a| a.tick);
         plan.faults.make_contiguous().sort_by_key(|f| f.tick);
         plan.validate(&self.sites, 0)?;
-        for a in &plan.arrivals {
-            match a.fits() {
-                Ok(_) => {}
-                Err(ArrivalRefusal::AboveBattery) => {
-                    let car = a.car().unwrap();
-                    return Err(format!(
-                        "arrival {} asks for {} kWh, but a {} holds {}",
-                        a.visit, a.energy_kwh, car.name, car.battery_kwh
-                    ));
-                }
-                Err(_) => {
-                    return Err(format!(
-                        "unknown {:?} model for arrival {}",
-                        a.vehicle, a.visit
-                    ));
-                }
+        for a in &mut plan.arrivals {
+            let resolved = a
+                .resolve(&self.sites[&a.location.0])
+                .map_err(|refusal| format!("arrival {} refused: {}", a.visit, refusal.as_str()))?;
+            let car = resolved.car();
+            if resolved.fits().is_err() {
+                return Err(format!(
+                    "arrival {} asks for {} kWh, but a {} holds {}",
+                    a.visit,
+                    resolved.energy_kwh.unwrap_or_default(),
+                    car.name,
+                    car.battery_kwh
+                ));
             }
+            *a = resolved;
         }
         for s in self.sites.values_mut() {
             s.config.arrivals_until = 0;
@@ -213,34 +352,87 @@ impl Network {
 
     /// Add one driver to a running company. The car drives in during the
     /// step that ends at `arrival.tick`, through the same queue as a
-    /// configured scenario.
-    /// Random traffic and faults keep running. Repeating the same arrival
+    /// configured scenario. KWT fills the fields left open, and
+    /// `dispatched_arrival` reports the result.
+    /// Random traffic and faults keep running. Repeating the same request
     /// is applied once.
     pub fn arrive(&mut self, arrival: &Arrival) -> Result<CommandStatus, ArrivalRefusal> {
         if self.draining {
             return Err(ArrivalRefusal::Draining);
         }
-        let pending = self
-            .scenario
-            .iter()
-            .flat_map(|s| &s.arrivals)
-            .find(|a| a.location == arrival.location && a.visit == arrival.visit);
-        if let Some(a) = pending {
-            return if a == arrival {
+        if let Some(a) = self.pending_arrival(arrival.location, &arrival.visit) {
+            return if arrival.requested(a) {
                 Ok(CommandStatus::Applied)
             } else {
                 Err(ArrivalRefusal::DuplicateVisit)
             };
         }
         arrival.check(&self.sites, self.tick)?;
-        arrival.fits()?;
-        if self.sites[&arrival.location.0].has_visit(&arrival.visit) {
+        let site = &self.sites[&arrival.location.0];
+        let resolved = arrival.resolve(site)?;
+        resolved.fits()?;
+        if site.has_visit(&arrival.visit) {
             return Err(ArrivalRefusal::DuplicateVisit);
         }
         let plan = self.scenario.get_or_insert_default();
         let at = plan.arrivals.partition_point(|a| a.tick <= arrival.tick);
-        plan.arrivals.insert(at, arrival.clone());
+        plan.arrivals.insert(at, resolved);
         Ok(CommandStatus::Applied)
+    }
+
+    /// Queue a fault on a running company, in the same queue as a
+    /// configured scenario. When due it is the same incident as a random
+    /// fault of that type, without the charger's self-test: it stands until
+    /// a restart or a repair clears it. Repeating the same request is
+    /// applied once.
+    pub fn inject_fault(&mut self, fault: &ScheduledFault) -> Result<CommandStatus, FaultRefusal> {
+        if self.draining {
+            return Err(FaultRefusal::Draining);
+        }
+        let queued = self
+            .scenario
+            .iter()
+            .flat_map(|s| &s.faults)
+            .find(|f| (f.tick, f.charger) == (fault.tick, fault.charger));
+        if let Some(queued) = queued {
+            return if queued == fault {
+                Ok(CommandStatus::Applied)
+            } else {
+                Err(FaultRefusal::Duplicate)
+            };
+        }
+        fault.check(&self.sites, self.tick)?;
+        if self.sites[&fault.charger.location.0]
+            .outlet_index(fault.charger)
+            .is_err()
+        {
+            return Err(FaultRefusal::UnknownCharger);
+        }
+        let plan = self.scenario.get_or_insert_default();
+        let at = plan.faults.partition_point(|f| f.tick <= fault.tick);
+        plan.faults.insert(at, *fault);
+        Ok(CommandStatus::Applied)
+    }
+
+    fn pending_arrival(&self, location: LocationId, visit: &str) -> Option<&Arrival> {
+        self.scenario
+            .iter()
+            .flat_map(|s| &s.arrivals)
+            .find(|a| a.location == location && a.visit == visit)
+    }
+
+    /// The resolved driver for a visit still waiting to drive in.
+    pub fn dispatched_arrival(
+        &self,
+        location: LocationId,
+        visit: &str,
+    ) -> Option<DispatchedArrival> {
+        let arrival = self.pending_arrival(location, visit)?;
+        let port = VehiclePort::of(arrival.car(), arrival.inlet);
+        Some(DispatchedArrival {
+            site_compatible: self.sites[&location.0].site().serves(port),
+            arrival: arrival.clone(),
+        })
     }
 
     pub(super) fn schedule_inputs(&mut self) {
@@ -256,7 +448,7 @@ impl Network {
                 .sites
                 .get_mut(&a.location.0)
                 .expect("validated location");
-            let car = a.car().unwrap_or(Model::typical(a.vehicle));
+            let car = a.car();
             s.engine.site_mut().arrivals.drivers.push(DriverData {
                 max_charge_kw: None,
                 arrival_soc: None,
@@ -266,13 +458,13 @@ impl Network {
                     crc32fast::hash(a.visit.as_bytes())
                 )),
                 id: a.visit,
-                vehicle: a.vehicle,
+                vehicle: car.kind,
                 inlet: a.inlet,
                 vehicle_name: car.name.into(),
                 arrival_time: 0.,
                 target_charger: None,
-                patience: a.patience,
-                charge_needed_kwh: a.energy_kwh,
+                patience: a.patience.unwrap_or_default(),
+                charge_needed_kwh: a.energy_kwh.unwrap_or_default(),
                 notes: String::new(),
             });
         }
@@ -302,27 +494,41 @@ pub(super) struct DueFaults(pub Vec<ScheduledFault>);
 
 // Run after startup has installed all hardware, including on tick one.
 // An old schedule must never fault a replacement at the same pad.
+// A fault that cannot happen is reported, never silently dropped.
 pub(super) fn inject(
     mut due: ResMut<DueFaults>,
     obs: Res<Observations>,
     mut units: Query<&mut Charger>,
+    mut pending: ResMut<PendingEvents>,
 ) {
     for f in due.0.drain(..) {
-        let Some(o) = obs.outlets.iter().find(|o| o.charger_id == f.charger) else {
-            continue;
-        };
-        let Some(mut c) = units.iter_mut().find(|c| c.grid_position == Some(o.pad)) else {
-            continue;
-        };
-        if c.current_fault.is_some() {
-            continue;
-        }
-        if f.fault == FaultType::StuckConnector {
-            if c.is_charging {
-                c.connectors.jammed = true;
+        let unit = obs
+            .outlets
+            .iter()
+            .find(|o| o.charger_id == f.charger)
+            .and_then(|o| units.iter_mut().find(|c| c.grid_position == Some(o.pad)));
+        let skip = match unit {
+            None => Some(FaultSkip::ChargerRemoved),
+            Some(c) if c.current_fault.is_some() => Some(FaultSkip::AlreadyFaulted),
+            Some(mut c) if f.fault.is_rescue() => {
+                // The latch jams now. The fault is raised when the driver
+                // tries to unplug, as for a random jam.
+                if c.is_charging {
+                    c.connectors.jammed = true;
+                }
+                (!c.is_charging).then_some(FaultSkip::NotCharging)
             }
-        } else {
-            c.inject_fault(f.fault, f.tick as f32 / HZ as f32);
+            Some(mut c) => {
+                c.inject_fault(f.fault, f.tick as f32 / HZ as f32);
+                None
+            }
+        };
+        if let Some(reason) = skip {
+            pending.0.push(Transition::FaultSkipped {
+                charger: f.charger,
+                fault: f.fault,
+                reason,
+            });
         }
     }
 }

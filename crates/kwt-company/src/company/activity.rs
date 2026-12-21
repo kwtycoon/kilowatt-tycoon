@@ -233,6 +233,7 @@ impl Company {
                     | ChargerLinkChanged { .. }
                     | ChargerStatusChanged { .. }
                     | FaultRaised { .. }
+                    | FaultSkipped { .. }
                     | FaultCleared {
                         reported: false,
                         automatic: false,

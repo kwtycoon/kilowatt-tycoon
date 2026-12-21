@@ -14,6 +14,8 @@ mod rates;
 pub use rates::{FaultPace, FaultRates};
 mod remote;
 pub use remote::{Recovery, RemoteResult, Restart, RestartOutcome, VISIBLE_RESTART_SECS};
+mod spec;
+pub use spec::{Cover, FaultSpec, Fix, Part};
 mod station;
 pub use station::*;
 mod wear;

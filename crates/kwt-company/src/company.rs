@@ -349,7 +349,7 @@ impl Company {
     /// Trusted operational commands use the same network as player actions.
     pub fn execute(&mut self, command: &Command) -> CommandOutcome {
         let result = self.apply_checked(command);
-        self.network.outcome(result)
+        self.network.command_outcome(command, result)
     }
 
     pub fn apply(&mut self, command: &Command) -> Result<(), &'static str> {

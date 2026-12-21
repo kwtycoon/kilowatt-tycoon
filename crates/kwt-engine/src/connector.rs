@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 pub use wear::LeadWear;
 
 /// Charger type enum
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
 pub enum ChargerType {
@@ -57,6 +58,8 @@ pub enum ConnectorStandard {
 }
 
 impl ConnectorStandard {
+    pub const ALL: [Self; 4] = [Self::J1772, Self::Ccs1, Self::Nacs, Self::Mcs];
+
     /// Illustrative continuous DC current through a cooled lead. Our NACS
     /// limit is the 250 kW that 400 V cars reach on that connector.
     pub const fn dc_amps(self) -> f32 {

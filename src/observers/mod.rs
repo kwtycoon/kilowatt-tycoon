@@ -1,17 +1,7 @@
-//! Observer-based event handling following Bevy 0.17 patterns.
+//! Entity observers for charger and ticket events.
 //!
-//! This module implements entity-targeted observers for reactive systems.
-//! Observers provide a more powerful alternative to traditional events
-//! by allowing per-entity event handling.
-//!
-//! # Example
-//!
-//! ```rust,ignore
-//! // When spawning a charger, attach entity-specific observers:
-//! commands.spawn(Charger::new())
-//!     .observe(on_charger_fault)
-//!     .observe(on_charger_repair);
-//! ```
+//! [`crate::systems::action_system`] handles remote requests. The engine
+//! settles a timed restart when it ends, including failed attempts.
 
 pub mod charger_observers;
 pub mod ticket_observers;
@@ -31,8 +21,7 @@ impl Plugin for ObserversPlugin {
     fn build(&self, app: &mut App) {
         // Register global observers for charger events
         app.add_observer(on_charger_fault_global)
-            .add_observer(on_charger_repair_global)
-            .add_observer(on_remote_action_performed);
+            .add_observer(on_charger_repair_global);
 
         // Register global observers for ticket events
         app.add_observer(on_ticket_created_global)
@@ -64,19 +53,6 @@ pub struct ChargerRepaired {
     pub charger_id: String,
     /// What action repaired it
     pub repair_action: Option<RemoteAction>,
-}
-
-/// Event triggered when a remote action is performed on a charger.
-#[derive(EntityEvent, Debug, Clone)]
-pub struct RemoteActionPerformed {
-    /// The charger entity
-    pub entity: Entity,
-    /// The action that was performed
-    pub action: RemoteAction,
-    /// Whether the action succeeded
-    pub success: bool,
-    /// The charger's ID string
-    pub charger_id: String,
 }
 
 /// Event triggered when a charger starts a charging session.

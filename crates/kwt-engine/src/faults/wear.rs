@@ -125,7 +125,7 @@ impl<O> Charger<O> {
             self.self_test = None;
             return None;
         }
-        if fault == FaultType::GroundFault && self.connectors.engaged.is_some() {
+        if fault.spec().self_test_unplugged && self.connectors.engaged.is_some() {
             return None;
         }
         *remaining -= seconds;

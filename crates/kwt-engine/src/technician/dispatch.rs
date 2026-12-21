@@ -76,10 +76,10 @@ pub(super) enum Job {
 }
 impl Job {
     pub(super) fn priority(self) -> bool {
-        matches!(
-            self,
-            Self::Fault(FaultType::StuckConnector) | Self::Service(_)
-        )
+        match self {
+            Self::Fault(fault) => fault.is_rescue(),
+            Self::Service(_) => true,
+        }
     }
 }
 
@@ -157,7 +157,7 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
         site: SiteId,
         guarded: bool,
     ) -> Option<TechnicianDispatchEvent> {
-        if (event.fault_type == FaultType::StuckConnector && guarded)
+        if (event.fault_type.is_rescue() && guarded)
             || self
                 .active_for_charger(event.charger_entity)
                 .is_some_and(|r| r.status == RepairRequestStatus::NeedsRetry)
@@ -266,13 +266,13 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
     pub(super) fn priority(&self, id: RepairRequestId) -> bool {
         self.get(id).is_some_and(|r| {
             r.status.is_open()
-                && (r.service.is_some() || r.fault_type == Some(FaultType::StuckConnector))
+                && (r.service.is_some() || r.fault_type.is_some_and(FaultType::is_rescue))
         })
     }
     pub(super) fn rescue(&self, tech: &TechnicianState) -> Option<usize> {
         tech.dispatch_queue.iter().position(|q| {
             self.get(q.request_id).is_some_and(|r| {
-                r.status.is_open() && r.fault_type == Some(FaultType::StuckConnector)
+                r.status.is_open() && r.fault_type.is_some_and(FaultType::is_rescue)
             })
         })
     }

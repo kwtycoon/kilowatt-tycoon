@@ -2,6 +2,7 @@
 //! anchor, authorization of commands and any device or file operations.
 pub use kwt_server::adapter::{CommandRequest, CommandSource};
 pub use rust_ocpp::{v1_6, v2_0_1};
+pub mod faults;
 pub mod v16;
 pub mod v201;
 mod wire;

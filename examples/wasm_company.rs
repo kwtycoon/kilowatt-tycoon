@@ -142,11 +142,22 @@ impl GameCompany {
     }
 
     /// Trusted host operation. The driver drives in during the step that
-    /// ends at `arrival.tick`. A refusal reason is an `ArrivalRefusal` name.
+    /// ends at `arrival.tick`. Fields left out are chosen by KWT, and an
+    /// applied outcome's `arrival` holds the driver it sends. A refusal
+    /// reason is an `ArrivalRefusal` name.
     pub fn dispatch_driver(&mut self, arrival: &str) -> Result<String, String> {
         let arrival = serde_json::from_str(arrival).map_err(|e| e.to_string())?;
         serde_json::to_string(&self.0.execute(&Command::Arrive { arrival }))
             .map_err(|e| e.to_string())
+    }
+
+    /// Trusted host operation. The fault happens in the step that ends at
+    /// `fault.tick`, as a normal fault of its type. A refusal reason is a
+    /// `FaultRefusal` name. A fault that cannot happen when due is reported
+    /// by a `fault_skipped` transition.
+    pub fn inject_fault(&mut self, fault: &str) -> Result<String, String> {
+        let fault = serde_json::from_str(fault).map_err(|e| e.to_string())?;
+        serde_json::to_string(&self.0.execute(&Command::Fault { fault })).map_err(|e| e.to_string())
     }
 
     /// Cumulative physical outcomes and accrued game operating profit.
@@ -170,6 +181,12 @@ impl GameCompany {
     /// Return charger identities and physical connectors, without advancing.
     pub fn equipment(&self) -> Result<String, String> {
         serde_json::to_string(&self.0.network().equipment().collect::<Vec<_>>())
+            .map_err(|e| e.to_string())
+    }
+
+    /// Every charger with a fault now, without advancing.
+    pub fn active_faults(&self) -> Result<String, String> {
+        serde_json::to_string(&self.0.network().faults().collect::<Vec<_>>())
             .map_err(|e| e.to_string())
     }
 
@@ -203,6 +220,13 @@ impl GameCompany {
     pub fn restore(checkpoint: &str) -> Result<Self, String> {
         Company::restore(checkpoint).map(Self::from_company)
     }
+}
+
+/// Every vehicle model KWT simulates, with the leads it takes and the
+/// stops its drivers make. Needs no company.
+#[wasm_bindgen]
+pub fn vehicle_catalog() -> Result<String, String> {
+    serde_json::to_string(&kwt_server::vehicle_catalog()).map_err(|e| e.to_string())
 }
 
 fn unix_ms(value: f64) -> Result<i64, String> {
