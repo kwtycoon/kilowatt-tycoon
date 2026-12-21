@@ -388,6 +388,7 @@ impl RfEnvironment {
     }
 
     /// Forget sold chargers. The next one on a pad starts with its own link.
+    #[cfg(feature = "northstar")]
     pub(crate) fn retain(&mut self, pads: &[(i32, i32)]) {
         self.links.retain(|pad, _| pads.contains(pad));
     }

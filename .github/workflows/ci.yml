@@ -361,13 +361,17 @@ jobs:
 
       - name: Install the selected Playwright browser
         run: |
+          options=()
           if [[ $GROUP == mobile-* ]]; then
+            # Mobile projects all use the headless shell. Desktop DPR
+            # checks also launch the full Chromium browser.
+            options+=(--only-shell)
             cd tests/e2e
           else
             cd v2
           fi
           npm ci --no-audit --no-fund
-          npx playwright install --with-deps "$BROWSER"
+          npx playwright install --with-deps "${options[@]}" "$BROWSER"
           if [[ $GROUP != mobile-* ]]; then
             sudo apt-get install -y xvfb xauth libgl1-mesa-dri
           fi

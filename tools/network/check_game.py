@@ -77,9 +77,16 @@ def mobile_tests(listing, group):
         projects.setdefault(row.partition("]")[0], []).append(row)
     runner = groups.index(group)
     selected = []
+    size = len(groups)
+    # Reverse the order after each runner has taken a full round of cases.
+    # A fixed stride put the long station tour, garage and end-of-day flows
+    # together. Keep identical scenarios on different runners across devices.
+    block = size * size
     for offset, tests in enumerate(projects.values()):
-        start = (runner + offset) % len(groups)
-        selected.extend(tests[start::len(groups)])
+        lane = (runner + offset) % size
+        for first in range(0, len(tests), block):
+            selected.extend(tests[first + lane:first + block:size])
+            lane = size - 1 - lane
     return selected
 
 

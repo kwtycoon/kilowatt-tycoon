@@ -140,6 +140,28 @@ mod tests {
     }
 
     #[test]
+    fn a_latch_already_stuck_at_meter_close_waives_the_idle_fee() {
+        let mut unit = Charger::<()>::default();
+        unit.mate_connector(0, 10.);
+        unit.connectors.jammed = true;
+        unit.close_meter(
+            &mut Driver {
+                charge_received_kwh: 2.,
+                ..Default::default()
+            },
+            10.,
+            0.5,
+            None,
+        );
+        unit.begin_idle(10., 0.5);
+        assert!(unit.idle.is_none());
+        unit.connectors.jammed = false;
+        unit.release_connector(610.);
+        assert!(unit.collect_idle(610.).is_none());
+        assert_eq!(unit.total_revenue, 1.);
+    }
+
+    #[test]
     fn jammed_latch_does_not_end_or_repeat_a_bill() {
         let mut unit = Charger::<()>::default();
         unit.mate_connector(0, 10.);

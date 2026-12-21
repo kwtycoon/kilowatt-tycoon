@@ -60,6 +60,7 @@ impl Driver {
 
     /// No car takes more than its battery has room for. A visit resumed from
     /// a reading already knows its own pack.
+    #[cfg(any(feature = "northstar", test))]
     pub(crate) fn fit_battery(&mut self) {
         if self.opening_reading.is_none() {
             let room = self.model().battery_kwh * (1. - self.arrival_soc.unwrap_or(0.));
