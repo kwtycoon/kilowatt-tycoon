@@ -88,6 +88,8 @@ After [web setup](../README.md#wasm), run `npm --prefix v2 run game:bundle`. The
 
 Start the game with `?network`. Attach the page integration before launch or use the existing `window.wasmBindings` if it has already initialized. Trunk dispatches `TrunkApplicationStarted` when the bindings are ready. The [bindings](../v2/live/network/web.rs) are synchronous. An invalid input throws an error the page can handle.
 
+On the packaged network page, run `await window.kwGameReady` after the bindings become available and before requesting a seat. The launcher resolves this promise when the engine leaves its loading screen. The [page connector](../examples/connected/connect.js) waits so that a slow first scene cannot use up the session’s idle timeout. Closing the tab during startup leaves the seat available.
+
 | Call | Behavior |
 | --- | --- |
 | `networkCompatibility()` | Return JSON for the game version, command and snapshot interface, clock frequency and layout revisions. [Check compatibility](PROTOCOL_INTEGRATION.md#compatibility-and-upgrades) before granting a tab control. |

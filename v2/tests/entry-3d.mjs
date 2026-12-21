@@ -39,6 +39,9 @@ test('tour, public share link and startup retry return to the running company', 
   assert.equal(shared, await page.locator('link[rel=canonical]').getAttribute('href'))
   assert.equal(new URL(shared).search, '')
 
+  // Record when the browser sends the request, even if a long frame
+  // prevents the test process from observing it until much later.
+  await page.addInitScript(() => performance.setResourceTimingBufferSize(4096))
   let broken = true
   let downloads = 0
   await page.route(/\.wasm(?:\.gz)?$/, route => {
@@ -55,6 +58,12 @@ test('tour, public share link and startup retry return to the running company', 
   broken = false
   await retry.click()
   await observe(page, before)
+  const timing = await page.evaluate(() => ({
+    ready: performance.getEntriesByName('kw-engine-ready', 'mark')[0]?.startTime,
+    joins: performance.getEntriesByName(location.origin + '/join', 'resource').map(r => r.startTime),
+  }))
+  assert.equal(timing.joins.length, 1)
+  assert.ok(timing.joins[0] >= timing.ready, 'the tab acquired a grant while the engine was loading')
   await shown(page, 'Network control')
   await shown(page, 'Release control', false)
   await shown(owner, 'Release control')

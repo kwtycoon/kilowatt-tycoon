@@ -19,7 +19,7 @@ test('decline, pause, resume and stop only the selected visit', {
   }))
   const network = 'sessions'
   const app = await installedCompany(t, {
-    sites, networkId: network, nowMs: Date.parse('2027-05-02T12:00:00Z'), viewport: { width: 1600, height: 900 },
+    sites, networkId: network, nowMs: Date.parse('2027-05-02T12:00:00Z'),
   })
   app.sdk.configureScenario(app.company, {
     arrivals: [visit(1, 2, 'first'), visit(2, 2, 'denied'), visit(1, 1800, 'next')],
@@ -40,7 +40,7 @@ test('decline, pause, resume and stop only the selected visit', {
   const execute = cmd => app.sdk.executeGame(app.company, cmd)
   async function publish(next) {
     frame = next
-    for (const p of tabs) await observe(p, frame, site)
+    await Promise.all(tabs.map(p => observe(p, frame, site)))
   }
   async function meter() {
     const o = selected()
@@ -48,7 +48,7 @@ test('decline, pause, resume and stop only the selected visit', {
     const label = session ? 'Session ' + session.serial : 'Attempt ' + attempt.number
     const parts = ['Cabinet ' + o.charger_id.serial, visit, label, 'Meter ' + o.wh.toFixed(1) + ' Wh']
     if (o.paused_session) parts.push('Paused')
-    for (const p of tabs) {
+    await Promise.all(tabs.map(async p => {
       await p.waitForFunction(parts => parts.every(text =>
         window.__kwtycoon_bridge?.inspector?.Meter?.includes(text)), parts)
       const panel = (await state(p)).inspector
@@ -56,14 +56,14 @@ test('decline, pause, resume and stop only the selected visit', {
       assert.match(panel.Progress, /\/2\.0 kWh/)
       assert.equal(panel.Meter.includes('Paused'), !!o.paused_session)
       if (o.paused_session) assert.equal(panel.Status, 'Suspended')
-    }
+    }))
   }
   async function activity(detail) {
-    for (const p of tabs) {
+    await Promise.all(tabs.map(async p => {
       await p.waitForFunction(detail => window.__kwtycoon_bridge.activity.some(e => e.detail === detail),
         detail, { timeout: 20_000 })
       assert.equal((await state(p)).activity.filter(e => e.detail === detail).length, 1)
-    }
+    }))
   }
   async function inspect(index) {
     site = index

@@ -85,5 +85,9 @@ function connectGame() {
     clearTimeout(timer)
     disconnect()
   }, { once: true })
-  update()
+  // The bindings can load well before the first playable frame. A custom
+  // page without the game launcher can start polling as soon as it attaches.
+  Promise.resolve(window.kwGameReady).then(() => {
+    if (!closed) update()
+  })
 }

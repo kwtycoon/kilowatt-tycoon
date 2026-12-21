@@ -4,7 +4,7 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 ## Current priorities
 
-**39 of 52 tasks done · 13 open · Hold the release.** Updated 2026-12-21 at 05:25 UTC.
+**39 of 52 tasks done · 13 open · Hold the release.** Updated 2026-12-21 at 06:13 UTC.
 
 **Verified branch build.** All 16 [CI jobs for `61242cf`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50731690305) passed. The game built in 10m 28s. The longest of the six browser jobs took 15m 40s. The [game and embedded host](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50731690305/artifacts/17408634405) passed 87 offline package checks. The host digest matches the four [workerd recovery checks](#ci-003-schedule-long-regression-checks). Both preview domains served the same revision. The 3D and classic launch pages passed at phone and tablet widths.
 
@@ -359,6 +359,7 @@ For [deferred features](#deferred-work), hide the action or disable it with a re
   - Evidence — `ece6958` · [Host tests](../tools/network/test-connected.mjs) passed. Joining, pressing a control, receiving a refusal and polling did not step the simulation. A three-second late wake advanced only the next 30 ticks. Crossed grants, raw station commands and expired retries were rejected.
   - Evidence — The [installed-page test](../v2/tests/embedded-3d.mjs) also passed against the extracted `ece6958` host. Only the observer received its refusal in local history. The dropped response and retry returned the same request number and outcome. Control transferred with a menu open, then the new controller released it.
   - Evidence — `f0b0904` · [Node applications](CONNECTED_PLAY.md#try-the-installed-host) can attach their own Company to the loopback page, keep their scheduler and restore player retries alongside protocol adapters. [Two game tabs](../v2/tests/interop-3d.mjs) on Chromium and Firefox showed the DC and AC meters during both independent OCPP and OCPI exercises.
+  - Evidence — 2026-12-21 · On `61242cf` a returning observer took 171 seconds to load on Mesa and lost a 120-second lease. The [installed page test](../tools/network/test-serve.mjs) caught the early join. The connector now waits for [engine readiness](CONNECTED_PLAY.md#page-integration) and skips closed tabs. The [browser check](../v2/tests/entry-3d.mjs) failed on the old page in Firefox. Chromium 149 and Firefox 151 passed with the updated launcher and host, including a failed download, retry, one join and control handoff. All 90 package tests passed on host `c832baff762225a3…`.
 
 ### NET-003 Verify two-tab control and recovery
 
@@ -556,7 +557,7 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 
 ### 3D-002 Verify rendering and interaction
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-20
+- [ ] **In progress** · Codex · `v2` · 2026-12-21
   - [x] Check the distant ground and road ends from high station views on all eight maps.
   - Evidence — Chromium 149, release WebAssembly. Compared four 1440 × 810 views per site and two 1600 × 900 night views on a saved First Street lot. First Street loads its parks and four sides of apartments after the shops. [Ground coverage](../v2/live/terrain/streets/outskirts.rs) and [Frostpeak approach](../v2/live/terrain/frostpeak/plaza.rs) tests check clearance around roads, water and the playable lot. The Dirtworks quarry already enclosed its lot. `cargo test --locked --features v2 --bin kilowatt_tycoon` passed 459 tests with one ignored. The separate native `sites` tour stopped at Scooter Alley on both unchanged `1ca4d85` and the scenery build. Visit-4-0 started charging at 0.9 kW and then entered `DepartingAngry`.
   - [x] Give Focus, Meter and Cable a dedicated row. Limit connector inspection to Plug & pinout and Fit test. Verify desktop and landscape touch controls, live readings and local-only changes.
@@ -594,7 +595,8 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
   - Evidence — The [`dea344c` game and host](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50723197489/artifacts/17405876797) passed all three [catalog scenarios](../v2/tests/catalog-3d.mjs), including an outage, a booster purchase and a reload in two tabs.
   - [x] Refresh the [RF booster](../v2/art/addons/rf-booster.png), [classic sprite](../assets/props/prop_rf_booster.png) and [build icon](../assets/ui/catalog/rf-booster.png). Reviewed the native catalog render and both smaller images. All nine catalog, equipment and placement preview tests passed, including the one-tile footprint check.
   - [ ] Exercise every production map, operator and equipment family. Check models, materials, lighting, character motion, cable contact, camera movement, occlusion, clipping and picking. Save comparable captures.
-  - [ ] Exercise keyboard, mouse and touch, resize, display scaling, focus, long labels, overlays and hidden HUD. Confirm one action per input and no click through a menu. Start with `v2/tools/verify-live.sh --list`.
+  - [x] Exercise keyboard, mouse and touch, resize, display scaling, focus, long labels, overlays and hidden HUD. Confirm one action per input and no click through a menu. Start with `v2/tools/verify-live.sh --list`.
+  - Evidence — `61242cf` and `8384df9` · [Connected input after a resize](evidence/tablet.md#connected-input-after-a-resize) passed in Chromium 149 at 1× and Firefox 151 at 2×. A touch and a mouse press across a focus change sent exactly two price changes. Tapping through photo mode only restored the HUD. Long IDs distinguished two Express sites at 844 × 390.
   - [x] Switch operator cards by touch, keyboard and mouse. Turn the selected operator automatically, preserve all three portraits while loading and let the player proceed during a download.
   - [x] Exercise both viewports for each role and check the report generator with a controlled visual change.
   - [x] Compare the three roles side by side at both sizes in Chromium and Firefox. Keep the approved reference comparison open until references are available.
@@ -741,6 +743,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
   - Evidence — Firefox 151 (Mesa on Linux) passed all nine cases in the production suite on `3b3bca7`, including the installed example with a lost reply and the two-tab network handoff. The expanded suite also runs pricing, charging and repair paths.
   - Evidence — The installed interface 5 pair from `e2330b2` passed all twelve production cases in both Chromium and Firefox on Linux with Mesa. The [runner](../tools/network/check_game.py) now adds a native Rust backend on pushes. The [offline host suite](../tools/network/test-package.sh) passed all 29 package regressions and its separate asynchronous server test.
   - Evidence — 2026-12-21 · [CI-004](#ci-004-provide-one-local-release-check) verified one matched pair from `f358145` in Chromium and Firefox. Both passed 41 of 41 production cases including the solo, controller and observer routes. Each browser saved 116 HUD images. These captures still need visual review.
+  - Branch check — [`8384df9`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50735170632) built both packages. The [downloaded pair](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50735170632/artifacts/17411135185) passed 89 package tests. Firefox reached the 20-minute limit on charging, so deployment stayed on `61242cf`. The [charging check](../v2/tests/charging-3d.mjs) now uses the standard 1280 × 720 desktop viewport and reads both tabs concurrently. Keep the six branch jobs and the 20-minute browser budget.
   - Handoff — Compare the [HUD captures](evidence/hud-review.md) with approved references by mode and viewport. Keep missing or changed references visible in the results.
 
 ### CI-003 Schedule long regression checks

@@ -510,6 +510,12 @@ async function launchGame(loadGame, siteOpening = false) {
   };
   window.addEventListener("error", onError);
   window.addEventListener("unhandledrejection", onError);
+  // A network tab can hold a live control grant only once it can poll.
+  // WebGL setup and loading the station can outlast the host's idle lease.
+  let readyForHost;
+  if (network) {
+    window.kwGameReady = new Promise(resolve => { readyForHost = resolve; });
+  }
   let started = false;
   try {
     // Resolving the bindings only means the engine has started. Stay above
@@ -538,6 +544,7 @@ async function launchGame(loadGame, siteOpening = false) {
       await new Promise(requestAnimationFrame);
     }
     if (failure) throw failure;
+    readyForHost?.();
     // Freeze the decision before handing it to the game. Keep the loader
     // above the canvas through restore so the picker cannot flash or accept
     // a second press. A rejected request reveals the normal game menu.

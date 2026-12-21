@@ -48,6 +48,17 @@ On 20 December, WebKit loaded the public `b3fbf76` build with `quality=low` at 1
 
 On the updated game, the [Chromium resize test](../../tests/e2e/specs/web-quality.spec.ts) verified a 1× buffer at both 1180 × 820 and 1024 × 720 and entered the tutorial by touch. WebKit restored the original dimensions and reopened Pricing. Two low graphics Chromium tabs exercised the [installed host flow](../../v2/tests/embedded-3d.mjs). The observer saw a private refusal, the controller's price change applied once after a lost reply, and control switched tabs.
 
+## Connected input after a resize
+
+On 21 December 2026 the [`61242cf` web bundle](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50731690305/artifacts/17408634405) passed this check on Linux with Mesa software rendering. Chromium 149 used 1× and Firefox 151 used 2×. Both used touch and mouse input in the same browser context. Firefox repeated the full sequence with the [`8384df9` bundle](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50735170632/artifacts/17411135185) and the longer labels in step 4.
+
+1. Open two Express stations in the [installed host](../../v2/tests/installed-company.mjs). Start at 1024 × 576 and open Manage station → Pricing. Resize to 844 × 390 while it stays open. All 28 visible controls fit. The drawing buffers were 844 × 390 and 1688 × 780 respectively.
+2. Tap the energy price plus sign once. Change focus to another tab, return, and click minus with the mouse. The host received one action per press, from 45 to 50 cents per kWh and back to 45. The other station stayed at 45.
+3. Dismiss the panel with Escape. Hide the HUD with F8 and tap where Manage station had been. Only the HUD returned. Resize to 1100 × 620 and reopen and close Manage station. The host still had exactly two commands.
+4. Repeat with station IDs `1000000024` and `1000000041`. At 844 × 390, the selector showed the complete IDs under the shared station name. Switch by touch and return by mouse. The correct station opened each time and the host received no extra commands.
+
+These checks cover input and layout. The [physical tablet recheck](#recheck-on-the-affected-tablet) is still open.
+
 ## Toolbar purchase
 
 The [branch run](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50645092068/job/156276357781) found $994,000 after a single $3,000 purchase from $1,000,000. The classic game read the last cursor position of a slow frame. A click on the Level 2 tool followed by movement onto the lot could buy a charger before the pad press.

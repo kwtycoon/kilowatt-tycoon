@@ -4,6 +4,43 @@ import { registerHooks } from 'node:module'
 import { test } from 'node:test'
 import { runInNewContext } from 'node:vm'
 
+// Acquiring a grant before the game can poll can exhaust the idle lease.
+test('a loading tab waits for the engine before joining and can leave without a seat', async () => {
+  const page = readFileSync(new URL('connect.js', import.meta.resolve('@kwt/host/serve')), 'utf8')
+  for (const leaveEarly of [true, false]) {
+    const ready = Promise.withResolvers()
+    const paths = []
+    const listeners = {}
+    const game = {
+      networkCompatibility: () => '{}', networkDisconnect() {}, networkControl() {},
+    }
+    const firstPoll = Promise.withResolvers()
+    runInNewContext(page, {
+      window: { wasmBindings: game, kwGameReady: ready.promise },
+      location: { search: '?network' }, URLSearchParams, AbortSignal,
+      addEventListener(name, fn) { listeners[name] = fn },
+      setTimeout: () => firstPoll.resolve(), clearTimeout() {},
+      async fetch(path) {
+        paths.push(path)
+        return path === '/join' ? Response.json({ token: 'current', replies: [] }) : new Response(null, { status: 204 })
+      },
+    })
+    await new Promise(resolve => setImmediate(resolve))
+    assert.deepEqual(paths, [])
+    if (leaveEarly) listeners.pagehide()
+    ready.resolve()
+    await new Promise(resolve => setImmediate(resolve))
+    if (leaveEarly) {
+      assert.deepEqual(paths, [])
+    } else {
+      await firstPoll.promise
+      assert.deepEqual(paths, ['/join'])
+      listeners.pagehide()
+      assert.deepEqual(paths, ['/join', '/leave'])
+    }
+  }
+})
+
 // Drive the installed page script one poll at a time. A slow first render
 // can outlast the HTTP deadline before there is any player input to send.
 test('a timed-out observation keeps its session for one retry', async () => {

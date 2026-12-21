@@ -163,9 +163,18 @@ async function embeddedTab(ctx, url, errors) {
       }
     }
   })
-  await p.goto(url + '/?network&mute=1', { waitUntil: 'domcontentloaded' })
+  // Time loading separately from applying the first snapshot. With another
+  // live view, Mesa can spend nearly three minutes starting WebGL. Once the
+  // host grants a seat the HUD should be ready well inside its idle lease.
+  const [join] = await Promise.all([
+    p.waitForResponse(r => r.url() === url + '/join' && r.request().method() === 'POST',
+      { timeout: mesa && ctx.pages().length > 1 ? 210_000 : undefined }),
+    p.goto(url + '/?network&mute=1', { waitUntil: 'domcontentloaded' }),
+  ])
+  assert.equal(join.status(), 200, 'host refused the initial join')
   await p.waitForFunction(() => window.__kwtycoon_bridge?.app_state === 'Playing' &&
-    window.__kwtycoon_bridge.perspective && document.getElementById('game-launch').hidden)
+    window.__kwtycoon_bridge.perspective && document.getElementById('game-launch').hidden,
+  null, { timeout: mesa ? 45_000 : 30_000 })
   return p
 }
 
