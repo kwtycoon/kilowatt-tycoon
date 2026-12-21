@@ -294,6 +294,17 @@ impl Station {
             .reduce(f32::min)
     }
 
+    /// What the outlet offers the car now: its rating under the OCPP limit
+    /// the company applied and every other limit. Wear and heat are not
+    /// counted.
+    pub(super) fn offered_kw(&self) -> f32 {
+        self.applied
+            .into_iter()
+            .chain(self.other_limit(self.clock.tick))
+            .fold(self.equipment.rating_kw, f32::min)
+            .max(0.)
+    }
+
     /// Only 2.0.1 has messages for this. Changes while the CSMS is away are
     /// reported once, as the value that applies when it returns.
     pub(super) fn report_other_limit(&mut self) {

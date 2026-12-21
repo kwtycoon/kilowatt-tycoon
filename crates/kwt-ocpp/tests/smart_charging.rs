@@ -220,6 +220,36 @@ impl Rig {
             })
             .collect()
     }
+    /// Value and unit of each measurand in the last periodic reading.
+    fn last_reading(&self) -> BTreeMap<String, (f64, String)> {
+        let reading = self
+            .calls
+            .iter()
+            .filter_map(|(_, p)| p["meterValue"].as_array())
+            .flatten()
+            .rfind(|m| m["sampledValue"][0]["context"] == "Sample.Periodic")
+            .unwrap();
+        reading["sampledValue"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|v| {
+                let value = &v["value"];
+                let value = value
+                    .as_f64()
+                    .unwrap_or_else(|| value.as_str().unwrap().parse().unwrap());
+                let unit = v["unit"].as_str().or(v["unitOfMeasure"]["unit"].as_str());
+                let name = v["measurand"].as_str().unwrap().to_string();
+                (name, (value, unit.unwrap().to_string()))
+            })
+            .collect()
+    }
+    fn reading(&mut self) -> BTreeMap<String, (f64, String)> {
+        self.calls.clear();
+        self.skip(3);
+        self.flush();
+        self.last_reading()
+    }
 }
 
 struct Profile {
@@ -511,5 +541,122 @@ fn plain_data_gives_the_same_frames_as_a_network() {
             }
         }
         assert_eq!(stops, 1, "{version:?}");
+    }
+}
+
+#[test]
+fn readings_show_what_the_charger_drew_and_offered() {
+    use kwt_ocpp::measurand::*;
+    for version in BOTH {
+        for (layout, unit, limit) in [
+            (Layout::FirstStreet, "A", 16.),
+            (Layout::Express, "W", 20_000.),
+        ] {
+            let case = format!("{version:?} {layout:?}");
+            let ac = unit == "A";
+            let (offer, other) = if ac {
+                (CURRENT_OFFERED, POWER_OFFERED)
+            } else {
+                (POWER_OFFERED, CURRENT_OFFERED)
+            };
+            let mut r = Rig::new(version, layout);
+            r.charge();
+            let rating = f64::from(r.outlet().rating) * 1000.;
+            let volts = if ac { 240. } else { 500. };
+            for expected in [if ac { rating / volts } else { rating }, limit] {
+                if expected == limit {
+                    assert_eq!(
+                        r.set(default(unit, limit as f32, None))["status"],
+                        "Accepted"
+                    );
+                }
+                let m = r.reading();
+                assert_eq!(m[VOLTAGE], (volts, "V".into()), "{case}");
+                let (amps, ref amp_unit) = m[CURRENT_IMPORT];
+                assert_eq!(amp_unit, "A", "{case}");
+                let watts = m[POWER_ACTIVE_IMPORT].0;
+                assert!(
+                    watts > 0. && (amps * volts - watts).abs() < 1.,
+                    "{case} {m:?}"
+                );
+                let (offered, ref offer_unit) = m[offer];
+                assert_eq!(offer_unit, unit, "{case}");
+                assert!((offered - expected).abs() < 1e-2, "{case} {m:?}");
+                assert!(!m.contains_key(other), "{case}");
+                let drawn = if ac { amps } else { watts };
+                assert!(drawn <= offered + 1e-2, "{case} {m:?}");
+                // The offer reads the same as the projection in its unit.
+                let projected = r.composite(1, unit)[0].1;
+                assert!((projected - offered).abs() < 0.1, "{case} {projected}");
+            }
+        }
+    }
+}
+
+#[test]
+fn the_csms_picks_the_measurands() {
+    for version in BOTH {
+        let mut r = Rig::new(version, Layout::FirstStreet);
+        let (component, variable) = ("SampledDataCtrlr", "TxUpdatedMeasurands");
+        let set = |r: &mut Rig, value: &str| {
+            if r.modern() {
+                let item = json!({"component":{"name":component},"variable":{"name":variable},"attributeValue":value});
+                r.ask("SetVariables", json!({"setVariableData":[item]}))["setVariableResult"][0]
+                    ["attributeStatus"]
+                    .clone()
+            } else {
+                r.ask(
+                    "ChangeConfiguration",
+                    json!({"key":"MeterValuesSampledData","value":value}),
+                )["status"]
+                    .clone()
+            }
+        };
+        let get = |r: &mut Rig| {
+            if r.modern() {
+                let item = json!({"component":{"name":component},"variable":{"name":variable}});
+                r.ask("GetVariables", json!({"getVariableData":[item]}))["getVariableResult"][0]
+                    ["attributeValue"]
+                    .clone()
+            } else {
+                r.ask(
+                    "GetConfiguration",
+                    json!({"key":["MeterValuesSampledData"]}),
+                )["configurationKey"][0]["value"]
+                    .clone()
+            }
+        };
+        assert_eq!(get(&mut r), kwt_ocpp::measurand::ALL.join(","));
+        assert_eq!(set(&mut r, "Voltage,Frequency"), "Rejected");
+        assert_eq!(
+            set(&mut r, "Current.Import, Energy.Active.Import.Register"),
+            "Accepted"
+        );
+        assert_eq!(get(&mut r), "Current.Import,Energy.Active.Import.Register");
+        r.charge();
+        let m = r.reading();
+        let names: Vec<_> = m.keys().map(String::as_str).collect();
+        assert_eq!(
+            names,
+            ["Current.Import", "Energy.Active.Import.Register"],
+            "{version:?}"
+        );
+        // With nothing selected a trigger still gets the energy register.
+        assert_eq!(set(&mut r, ""), "Accepted");
+        r.calls.clear();
+        let trigger = r.ask("TriggerMessage", json!({"requestedMessage":"MeterValues"}));
+        assert_eq!(trigger["status"], "Accepted");
+        let sent: Vec<_> = r
+            .calls
+            .iter()
+            .filter(|(action, _)| action == "MeterValues")
+            .map(|(_, p)| p["meterValue"][0]["sampledValue"].clone())
+            .collect();
+        assert_eq!(sent.len(), 1, "{version:?}");
+        assert_eq!(
+            sent[0][0]["measurand"], "Energy.Active.Import.Register",
+            "{version:?}"
+        );
+        assert_eq!(sent[0].as_array().unwrap().len(), 1, "{version:?}");
     }
 }

@@ -11,6 +11,11 @@ const VARIABLES: &[(&str, &str, &str)] = &[
         "TxUpdatedInterval",
         "MeterValueSampleInterval",
     ),
+    (
+        "SampledDataCtrlr",
+        "TxUpdatedMeasurands",
+        "MeterValuesSampledData",
+    ),
     ("AuthCacheCtrlr", "Enabled", "AuthorizationCacheEnabled"),
     ("LocalAuthListCtrlr", "Enabled", "LocalAuthListEnabled"),
     ("LocalAuthListCtrlr", "Entries", "LocalAuthListMaxLength"),
@@ -41,6 +46,9 @@ const VARIABLES: &[(&str, &str, &str)] = &[
 pub(super) struct Configuration {
     pub heartbeat: u32,
     pub sample: u32,
+    /// What each reading carries.
+    #[serde(default = "every_measurand")]
+    pub measurands: Vec<String>,
     pub remote_auth: bool,
     pub list_enabled: bool,
     pub preauthorize: bool,
@@ -56,6 +64,7 @@ impl Default for Configuration {
         Self {
             heartbeat: 60,
             sample: 1,
+            measurands: every_measurand(),
             remote_auth: false,
             list_enabled: true,
             preauthorize: false,
@@ -66,6 +75,20 @@ impl Default for Configuration {
             cache: BTreeMap::new(),
         }
     }
+}
+
+fn every_measurand() -> Vec<String> {
+    measurand::ALL.map(String::from).to_vec()
+}
+
+/// A comma-separated list of known measurands. Empty stops the readings.
+fn parse_measurands(input: &str) -> Option<Vec<String>> {
+    input
+        .split(',')
+        .map(str::trim)
+        .filter(|m| !m.is_empty())
+        .map(|m| measurand::ALL.contains(&m).then(|| m.to_string()))
+        .collect()
 }
 
 fn token_key(token: &Value) -> Option<String> {
@@ -179,7 +202,7 @@ impl Configuration {
             ("NumberOfConnectors",(true,connectors.to_string())),
             ("GetConfigurationMaxKeys",(true,"64".into())),
             ("LocalAuthorizeOffline",(true,"false".into())),
-            ("MeterValuesSampledData",(true,"Energy.Active.Import.Register,Power.Active.Import,SoC".into())),
+            ("MeterValuesSampledData",(false,self.measurands.join(","))),
             ("ReserveConnectorZeroSupported",(true,"true".into())),
             ("SupportedFeatureProfiles",(true,"Core,FirmwareManagement,LocalAuthListManagement,Reservation,SmartCharging,RemoteTrigger".into())),
             ("ChargeProfileMaxStackLevel",(true,MAX_STACK_LEVEL.to_string())),
@@ -195,11 +218,15 @@ impl Configuration {
             _ => None,
         };
         let interval = input.parse::<u32>().ok();
+        let measurands = parse_measurands(input);
         match key {
             "HeartbeatInterval" if interval.is_some_and(|v| v > 0) => {
                 self.heartbeat = interval.unwrap()
             }
             "MeterValueSampleInterval" if interval.is_some() => self.sample = interval.unwrap(),
+            "MeterValuesSampledData" if measurands.is_some() => {
+                self.measurands = measurands.unwrap()
+            }
             "AuthorizeRemoteTxRequests" if boolean.is_some() => self.remote_auth = boolean.unwrap(),
             "AuthorizationCacheEnabled" if boolean.is_some() => {
                 self.cache_enabled = boolean.unwrap()
@@ -324,7 +351,11 @@ impl Station {
                     let mut report = json!({"component":{"name":component},"variable":{"name":variable},
                         "variableAttribute":[{"type":"Actual","value":value,"mutability":if *read_only{"ReadOnly"}else{"ReadWrite"},"persistent":true}]});
                     if p["reportBase"] == "FullInventory" {
-                        report["variableCharacteristics"] = json!({"dataType":if value.parse::<bool>().is_ok(){"boolean"}else{"integer"},"supportsMonitoring":false});
+                        report["variableCharacteristics"] = if key == "MeterValuesSampledData" {
+                            json!({"dataType":"MemberList","valuesList":measurand::ALL.join(","),"supportsMonitoring":false})
+                        } else {
+                            json!({"dataType":if value.parse::<bool>().is_ok(){"boolean"}else{"integer"},"supportsMonitoring":false})
+                        };
                     }
                     data.push(report);
                 }

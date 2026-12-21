@@ -8,6 +8,44 @@ pub(super) fn register(wh: f64) -> i32 {
     wh.round() as i32
 }
 
+/// Measurand names in the readings. A central system picks among them
+/// with `MeterValuesSampledData` in 1.6 or
+/// `SampledDataCtrlr.TxUpdatedMeasurands` in 2.0.1.
+pub mod measurand {
+    pub const ENERGY_ACTIVE_IMPORT_REGISTER: &str = "Energy.Active.Import.Register";
+    pub const POWER_ACTIVE_IMPORT: &str = "Power.Active.Import";
+    pub const SOC: &str = "SoC";
+    /// What the car draws, in A at the outlet's nominal voltage.
+    pub const CURRENT_IMPORT: &str = "Current.Import";
+    /// The outlet's nominal voltage in V.
+    pub const VOLTAGE: &str = "Voltage";
+    /// What an AC outlet offers the car right now, in A.
+    pub const CURRENT_OFFERED: &str = "Current.Offered";
+    /// What a DC outlet offers the car right now, in W.
+    pub const POWER_OFFERED: &str = "Power.Offered";
+    /// Every measurand a reading can carry, in that order. Selected by default.
+    pub const ALL: [&str; 7] = [
+        ENERGY_ACTIVE_IMPORT_REGISTER,
+        POWER_ACTIVE_IMPORT,
+        SOC,
+        CURRENT_IMPORT,
+        VOLTAGE,
+        CURRENT_OFFERED,
+        POWER_OFFERED,
+    ];
+}
+
+fn measurement(version: Version, value: f64, measurand: &str, unit: &str, context: &str) -> Value {
+    match version {
+        Version::V16 => {
+            json!({"value":format!("{value:.3}"),"context":context,"measurand":measurand,"unit":unit})
+        }
+        Version::V201 => {
+            json!({"value":(value*1000.).round()/1000.,"context":context,"measurand":measurand,"unitOfMeasure":{"unit":unit}})
+        }
+    }
+}
+
 pub(super) fn sample(
     version: Version,
     at: &str,
@@ -16,19 +54,17 @@ pub(super) fn sample(
     soc_percent: Option<u8>,
     context: &str,
 ) -> Value {
-    let measurement = |value: f64, measurand: &str, unit: &str| match version {
-        Version::V16 => {
-            json!({"value":format!("{value:.3}"),"context":context,"measurand":measurand,"unit":unit})
-        }
-        Version::V201 => {
-            json!({"value":(value*1000.).round()/1000.,"context":context,"measurand":measurand,"unitOfMeasure":{"unit":unit}})
-        }
-    };
-    let mut samples = vec![measurement(wh, "Energy.Active.Import.Register", "Wh")];
+    let measurement =
+        |value, measurand, unit| measurement(version, value, measurand, unit, context);
+    let mut samples = vec![measurement(
+        wh,
+        measurand::ENERGY_ACTIVE_IMPORT_REGISTER,
+        "Wh",
+    )];
     if let Some(kw) = power_kw {
         samples.push(measurement(
             f64::from(kw) * 1000.,
-            "Power.Active.Import",
+            measurand::POWER_ACTIVE_IMPORT,
             "W",
         ));
     }
@@ -38,11 +74,43 @@ pub(super) fn sample(
             Version::V201 => json!({"value":percent,"unitOfMeasure":{"unit":"Percent"}}),
         };
         charge["context"] = json!(context);
-        charge["measurand"] = json!("SoC");
+        charge["measurand"] = json!(measurand::SOC);
         charge["location"] = json!("EV");
         samples.push(charge);
     }
     json!({"timestamp":at,"sampledValue":samples})
+}
+
+/// The outlet's electrical state at a reading. Current follows from power
+/// at the nominal voltage, the same rule that converts a limit in amps.
+#[derive(Clone, Copy)]
+struct Flow {
+    kw: f32,
+    offered_kw: f32,
+    volts: f32,
+    dc: bool,
+}
+
+/// Current and voltage, and the offer: in A on AC, in W on DC.
+fn electrical(version: Version, flow: Flow, context: &str) -> Vec<Value> {
+    let measurement =
+        |value, measurand, unit| measurement(version, value, measurand, unit, context);
+    let volts = f64::from(flow.volts);
+    let watts = |kw: f32| f64::from(kw) * 1000.;
+    let offer = if flow.dc {
+        measurement(watts(flow.offered_kw), measurand::POWER_OFFERED, "W")
+    } else {
+        measurement(
+            watts(flow.offered_kw) / volts,
+            measurand::CURRENT_OFFERED,
+            "A",
+        )
+    };
+    vec![
+        measurement(watts(flow.kw) / volts, measurand::CURRENT_IMPORT, "A"),
+        measurement(volts, measurand::VOLTAGE, "V"),
+        offer,
+    ]
 }
 
 impl Call {
@@ -120,6 +188,12 @@ impl Station {
 
     pub(super) fn sample(&mut self, context: &str, lead: Option<u32>) {
         let at = self.time();
+        let flow = Flow {
+            kw: self.power_kw,
+            offered_kw: self.offered_kw(),
+            volts: self.voltage(),
+            dc: self.equipment.charger_type() == ChargerType::DcFast,
+        };
         let tx = self
             .plug
             .as_ref()
@@ -129,7 +203,7 @@ impl Station {
             });
         // The car only reports its battery while it charges.
         let soc_percent = tx.as_ref().and_then(|_| self.plug.as_ref()?.soc_percent);
-        let reading = sample(
+        let mut reading = sample(
             self.version,
             &at,
             self.meter_wh,
@@ -137,6 +211,19 @@ impl Station {
             soc_percent,
             context,
         );
+        let values = reading["sampledValue"].as_array_mut().unwrap();
+        if tx.is_some() {
+            values.extend(electrical(self.version, flow, context));
+        }
+        let register = values[0].clone();
+        values.retain(|v| self.config.measurands.iter().any(|m| v["measurand"] == **m));
+        if values.is_empty() {
+            // An accepted trigger still owes a reading, which needs a value.
+            if context != "Trigger" {
+                return;
+            }
+            values.push(register);
+        }
         let origin = tx
             .as_ref()
             .map_or(Origin::Notify, |tx| Origin::Update(tx.attempt.number));

@@ -51,7 +51,7 @@ The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtri
 | Both | Heartbeat | Station | Simulated | Station clock and negotiated interval | Correlate to outstanding call, reject an unknown response ID. Never stored while offline | Boot |
 | 2.0.1 | InstallCertificate | Central | Host | Certificate type and certificate | Host reply or NotSupported | Device |
 | 2.0.1 | LogStatusNotification | Station | Host | Log transfer status and request ID, also triggerable | Host sends valid data or the call is rejected | Wire |
-| Both | MeterValues | Station | Simulated | Selected lead or EVSE, energy register, power and the car's state of charge | Reporting only, no independent meter writes. [Stored while offline](PROTOCOL_INTEGRATION.md#lost-radio-links), with fewer readings after a long outage | Visit |
+| Both | MeterValues | Station | Simulated | Selected lead or EVSE, energy register, power and the car's state of charge. During a charge also `Current.Import` and `Voltage`, with `Current.Offered` in A on AC or `Power.Offered` in W on DC. `MeterValuesSampledData` in 1.6 or `SampledDataCtrlr.TxUpdatedMeasurands` in 2.0.1 picks among them | Reporting only, no independent meter writes. [Stored while offline](PROTOCOL_INTEGRATION.md#lost-radio-links), with fewer readings after a long outage | Visit, Limit |
 | 2.0.1 | NotifyChargingLimit | Station | Simulated | Source Other and the lowest limit in W set by anyone except the CSMS | Changes while offline are sent once, as the current value. The host may also send valid data | Limit |
 | 2.0.1 | NotifyCustomerInformation | Station | Host | Request ID, timestamp, sequence and data | Host sends valid data or the call is rejected | Wire |
 | 2.0.1 | NotifyDisplayMessages | Station | Host | Request ID and message list | Host sends valid data or the call is rejected | Wire |
@@ -145,6 +145,7 @@ All other OCPI modules and endpoint roles are unsupported. This covers one CPO n
 - **Limits are measured at the car.** Grid draw includes conversion losses, so three DC chargers limited to 50 kW each draw about 163 kW from the grid.
 - **Over-allocation cuts the latest cars.** If the CSMS allows more than the site can supply, the engine serves cars in the order they started charging. A CSMS that shares power properly never reaches that point.
 - **Current limits use a fixed nominal voltage.** OCPP limits in amps, composite schedules and the OCPI connector's `max_voltage` and `max_amperage` use 1000 V for any charger with an MCS connector, 500 V for other DC chargers and 240 V for AC, single-phase. The car's pack voltage is not used. See `nominal_voltage` in [identity.rs](../crates/kwt-server/src/identity.rs).
+- **Meter current follows from power at that voltage.** `Voltage` is the nominal voltage and `Current.Import` is the delivered power divided by it, with no phase. The offer is the charger's rating under the OCPP limit and every other KWT limit, so a profile of N A reads `Current.Offered` N. Wear and heat are not counted in it. Transaction start and end readings carry only the energy register and state of charge. An empty selection stops periodic readings, and a triggered reading then carries only the energy register. See the [measurand names](../crates/kwt-ocpp/src/metering.rs).
 
 ## Attack signatures
 
