@@ -74,7 +74,14 @@ fn sample(x: f32, z: f32) -> (f32, f32) {
         + 0.61 * noise(f * 12.);
     let flank = far * (h + 7. + 0.69 * texture + 4. * noise(p * 0.01)).max(0.);
     let shoulder = approach * (base + 1.56 + noise(q * 0.08) * 1.05 + noise(p * 0.24) * 0.15);
-    let level = shoulder.max(flank);
+    // Snow rises over the avalanche galleries only beyond their dark
+    // interiors. Keep the approach level at either terrain resolution.
+    let cover = ramp(96., 108., x.abs())
+        * (1. - ramp(115., 149., x.abs()))
+        * (1. - ramp(7., 27., (z - 24.).abs()));
+    let level = shoulder
+        .max(flank)
+        .max(cover * (9.6 + 1.2 * noise(p * 0.07)));
     // Taper the foot of the ski run into the track-free lodge apron.
     let y = level.lerp(smooth, groomed);
     (village::grade(p, y) - 0.042, groomed)

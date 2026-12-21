@@ -221,7 +221,13 @@ fn quay(b: &mut Block, w: f32, near: f32) {
 
 // Fold the land into the flat verge before the road. Use the same vertex
 // samples for the tree roots and the soil, including on the steep side.
-fn wooded_bank(b: &mut Block, rng: &mut StdRng, center: Vec3, radii: Vec3, count: usize) {
+pub(super) fn wooded_bank(
+    b: &mut Block,
+    rng: &mut StdRng,
+    center: Vec3,
+    radii: Vec3,
+    count: usize,
+) {
     const STEPS: u32 = 32;
     let grass = Color::srgb_u8(0x68, 0x73, 0x44).to_linear();
     let point = |x: f32, z: f32| {
@@ -229,7 +235,7 @@ fn wooded_bank(b: &mut Block, rng: &mut StdRng, center: Vec3, radii: Vec3, count
         let pz = center.z + z * radii.z;
         let swale = (0.189 * px + 0.093 * pz).sin();
         let fold = (0.277 * pz - 0.11 * px).cos();
-        let cover = (1. - x * x) * (1. - z * z);
+        let cover = (1. - x * x - z * z).max(0.);
         let y = center.y + radii.y * cover * (0.89 + 0.21 * swale + 0.11 * fold);
         vec3(px, y, pz)
     };
@@ -248,7 +254,9 @@ fn wooded_bank(b: &mut Block, rng: &mut StdRng, center: Vec3, radii: Vec3, count
         .map(|&[x, _, z]| {
             let p = point(x, z);
             let leaf_litter = (0.62 * p.x - 0.93 * p.z).sin() * (0.78 * p.z).cos();
-            let shade = 1. - (p.y * 0.38).clamp(0., 1.) * (0.51 + 0.164 * leaf_litter);
+            // Match the surrounding turf at the foot of the hill. Darken the
+            // interior below the canopy without leaving a bright rim.
+            let shade = 0.57 - (p.y * 0.38).clamp(0., 1.) * (0.12 + 0.164 * leaf_litter);
             colors.push([
                 grass.red * shade,
                 grass.green * shade,

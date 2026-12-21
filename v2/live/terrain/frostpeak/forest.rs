@@ -86,7 +86,7 @@ pub(super) fn build(set: &mut Resort, grid: &SiteGrid, center: impl Fn(i32, i32)
             let z = -229. + (j as f32 + rng.random_range(0.09..0.91)) * spacing;
             let n = mountain::noise(vec2(x, z) * 0.045);
             if (x.abs() < 48. && (-58.0..39.).contains(&z))
-                || ((10.0..34.).contains(&z) && x.abs() < 172.)
+                || ((14.0..34.).contains(&z) && x.abs() < 111.)
                 || (z > 35. && z < 80. && x.abs() < 31.)
                 || trail::clearance(x, z) < 5.2
                 || village::in_town(x, z)

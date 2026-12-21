@@ -104,8 +104,6 @@ fn paving(b: &mut Block) {
             0x918373,
         );
     }
-    b.walls
-        .block([0., -0.061, 157.23], [395., 0.236, 184.75], 0x596c3f);
 }
 
 fn slipway(b: &mut Block) {

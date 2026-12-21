@@ -71,7 +71,11 @@ fn landscape(kind: SiteArchetype, w: f32, d: f32) -> Mesh {
     };
     let [near, middle, far] = colors.map(linear);
     let asphalt = linear(0x5e5954);
-    let pasture = linear(0x687344);
+    let shoulder = linear(if kind == SiteArchetype::FleetDepot {
+        0xaf8058
+    } else {
+        0x687344
+    });
     let river = linear(0x2a5960);
     let desert = kind == SiteArchetype::FleetDepot;
     let flat = kind == SiteArchetype::ScooterHub;
@@ -110,20 +114,32 @@ fn landscape(kind: SiteArchetype, w: f32, d: f32) -> Mesh {
             } else {
                 0.
             };
-        // The far bank is grass, with two narrow asphalt approaches.
-        // Continue those colours into the foothills to avoid a square
-        // brown rim behind the valley from a high orbit facing north.
-        let meadow = if forest {
-            let away = (-dz * perimeter - d - 8. - water::WIDTH) * 0.09;
-            let shoulder = ((dx * perimeter).abs() - w - 8.35).abs() - 4.55;
-            away.min(shoulder * 0.51).clamp(0., 1.)
-        } else {
+        // Let the hills overlap the planted parcels and gravel shoulders.
+        // Keep the open water below the surface and the quarry rim intact.
+        let land = if kind == SiteArchetype::Dirtworks {
             0.
+        } else {
+            1. - stream
         };
-        let ground = asphalt.lerp(pasture, meadow).lerp(river, stream);
+        let ground = asphalt
+            .lerp(shoulder * (0.68 + noise(u, 127, 55) * 0.35), land)
+            .lerp(river, stream);
+        let relief = if flat {
+            0.
+        } else {
+            land * noise(u, 67, 48) * 1.9
+        };
         vertex(verge - 5., -1.9, ground);
-        vertex(verge, -0.28 + (water::LEVEL - 0.12) * stream, ground);
-        vertex(perimeter + 1., 0.33 - 1.54 * stream, ground);
+        vertex(
+            verge,
+            -0.28 + 0.54 * land + (water::LEVEL - 0.12) * stream,
+            ground,
+        );
+        vertex(
+            perimeter + 1.,
+            0.33 - 1.54 * stream + relief,
+            ground.lerp(near, 0.55 * land),
+        );
         if flat {
             vertex(555., 0.2, near);
             continue;

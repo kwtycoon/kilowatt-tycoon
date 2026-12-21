@@ -162,6 +162,39 @@ pub(in crate::live) fn shelters(center: impl Fn(i32, i32) -> Vec3) -> [Shelter; 
     })
 }
 
+// Short snow sheds take the two approaches into the mountainside.
+// The rising terrain overlaps the roof behind the last timber bent.
+fn gallery(b: &mut Block, side: f32) {
+    let x = |distance| side * distance;
+    b.walls
+        .block([x(96.), 2.59, 24.], [0.3, 5.26, 8.6], 0x080d15);
+    b.stone
+        .block([x(98.), 5.61, 24.], [20., 0.84, 12.], 0x838782);
+    b.walls.block([x(98.), 6.18, 24.], [20.3, 0.4, 12.3], SNOW);
+    for edge in [-1., 1.] {
+        let z = 24. + edge * 5.05;
+        b.stone
+            .block([x(98.), 2.55, z], [20., 5.28, 1.56], 0x717479);
+        for u in [88., 91.6, 95.2] {
+            b.timber.block([x(u), 2.56, z], [0.82, 5.24, 1.91], BARK);
+            b.timber
+                .block([x(u), 4.99, 24. + edge * 2.5], [0.86, 0.44, 5.], TIMBER);
+            b.lights.block(
+                [x(u), 4.68, 24. + edge * 3.76],
+                [0.74, 0.16, 0.21],
+                0xffce79,
+            );
+        }
+        for i in 0..4 {
+            b.paint.block(
+                [x(87.56), 0.47 + i as f32 * 0.48, z],
+                [0.08, 0.24, 1.35],
+                0xffb326,
+            );
+        }
+    }
+}
+
 pub(super) fn build(
     set: &mut Resort,
     b: &mut Block,
@@ -174,10 +207,11 @@ pub(super) fn build(
         .paving
         .block([0., -0.13, 16.], [88., 0.26, 24.], 0xe2e2ea);
     for s in [-1., 1.] {
+        gallery(b, s);
         asphalt
             .paving
-            .block([s * 98., -0.13, 24.], [108., 0.26, 8.], 0xd3d1d1);
-        for i in 0..27 {
+            .block([s * 70., -0.13, 24.], [52., 0.26, 8.], 0xd3d1d1);
+        for i in 0..13 {
             b.paint.block(
                 [s * (46. + 4. * i as f32), 0.007, 24.],
                 [2.15, 0.012, 0.112],
@@ -187,13 +221,13 @@ pub(super) fn build(
         bank(
             snow,
             vec3(s * 45., 0., 19.36),
-            vec3(s * 128., 0., 19.36),
+            vec3(s * 87.8, 0., 19.36),
             1.08,
             0.96,
         );
         for z in [20.32, 27.68] {
             b.paint
-                .block([s * 96., 0.004, z], [102., 0.007, 0.108], IVORY);
+                .block([s * 70., 0.004, z], [51.8, 0.007, 0.108], IVORY);
         }
     }
     set.bake(asphalt);
@@ -590,4 +624,30 @@ fn snow_stays_out_of_the_shelters_and_reaches_the_crossing() {
         assert!(!under(center(x, 12) + Vec3::Y * 5.5));
     }
     assert!(!under(center(11, 6)) && !under(center(10, 10)));
+}
+
+#[test]
+fn snow_sheds_clear_the_approaches_and_meet_the_mountain() {
+    for side in [-1., 1.] {
+        let mut block = Block::default();
+        gallery(&mut block, side);
+        for batch in [
+            block.walls,
+            block.stone,
+            block.timber,
+            block.paint,
+            block.lights,
+        ] {
+            for triangle in batch.0.unwrap().triangles().unwrap() {
+                let [a, b, c] = triangle.vertices;
+                let lo = a.min(b).min(c);
+                let hi = a.max(b).max(c);
+                assert!(lo.y > 4.5 || hi.z <= 20. || lo.z >= 28. || lo.x >= 95. || hi.x <= -95.);
+            }
+        }
+        for z in 18..=30 {
+            assert!(mountain::ground(side * 94., z as f32) < 0.);
+            assert!(mountain::ground(side * 108., z as f32) > 6.4);
+        }
+    }
 }

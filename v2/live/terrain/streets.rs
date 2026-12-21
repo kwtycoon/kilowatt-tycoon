@@ -11,6 +11,7 @@ mod industrial;
 pub(super) mod lettering;
 mod northeast;
 mod outfitter;
+pub(super) mod outskirts;
 mod palms;
 mod retail;
 mod saigon;
@@ -581,22 +582,6 @@ fn storefront(
     clock
 }
 
-// Continue the green space past the sidewalks without covering either
-// traffic lane. Use the station's existing textured lawn mesh.
-pub(super) fn verges(lawn: &mut Batch, w: f32, d: f32, road: f32) {
-    for sign in [-1., 1.] {
-        for (start, end) in [(-d - 8., road - 4.), (road + 4., d + 4.)] {
-            if end > start {
-                lawn.block(
-                    [sign * (w + 49.5), 0., (start + end) / 2.],
-                    [60., 0.098, end - start],
-                    0xbecaba,
-                );
-            }
-        }
-    }
-}
-
 // Nearer apartments have lintels and recessed double sashes. Keep their
 // accents flat on the two visible faces and leave the far row simple.
 fn skyline_windows(
@@ -736,121 +721,149 @@ fn distant_tree(b: &mut Block, rng: &mut StdRng, base: Vec3, height: f32, kind: 
     }
 }
 
-fn downtown(b: &mut Block, w: f32, d: f32, road: f32, kind: SiteArchetype) {
-    let mut rng = StdRng::seed_from_u64(17235);
+#[derive(Clone, Copy, PartialEq)]
+pub(super) enum Downtown {
+    Parks,
+    Skyline(usize),
+}
+
+const SIDES: [Vec3; 4] = [Vec3::Z, Vec3::X, Vec3::NEG_Z, Vec3::NEG_X];
+
+impl Downtown {
+    pub(super) fn start(kind: SiteArchetype) -> Option<Self> {
+        (kind == SiteArchetype::ParkingLot).then_some(Self::Parks)
+    }
+
+    pub(super) fn build(self, b: &mut Block, w: f32, d: f32, road: f32) -> Option<Self> {
+        match self {
+            Self::Parks => {
+                first::park(b, w, d, road);
+                Some(Self::Skyline(0))
+            }
+            Self::Skyline(side) => {
+                downtown(b, w, d, road, side);
+                (side + 1 < SIDES.len()).then_some(Self::Skyline(side + 1))
+            }
+        }
+    }
+}
+
+fn downtown(b: &mut Block, w: f32, d: f32, road: f32, side: usize) {
+    let mut rng = StdRng::seed_from_u64(17235 + side as u64);
     // Distinct streets give sight lines to the second block. Larger maps
     // push the nearest walls out to keep the lowest camera orbit clear.
-    for normal in [Vec3::Z, Vec3::X, Vec3::NEG_Z, Vec3::NEG_X] {
-        let (along, depth, flank, roads) = if normal.x == 0. {
-            (Vec3::X, d, w, [-w - 8.35, w + 8.35])
+    let normal = SIDES[side];
+    let (along, depth, flank, roads) = if normal.x == 0. {
+        (Vec3::X, d, w, [-w - 8.35, w + 8.35])
+    } else {
+        (Vec3::Z, w, d, [road, d + 8.35])
+    };
+    let size = |width, height, length| {
+        if normal.x == 0. {
+            [width, height, length]
         } else {
-            (Vec3::Z, w, d, [road, d + 8.35])
+            [length, height, width]
+        }
+    };
+    for (far, radius, gap) in [(false, 82_f32, 53.), (true, 124., 76.)] {
+        let start = depth + gap;
+        let set_back = start.max(radius);
+        let span = (flank + gap).max(radius);
+        let streets = if far {
+            vec![(-span, span)]
+        } else {
+            vec![
+                (-span, roads[0] - 4.85),
+                (roads[0] + 4.85, roads[1] - 4.85),
+                (roads[1] + 4.85, span),
+            ]
         };
-        let size = |width, height, length| {
-            if normal.x == 0. {
-                [width, height, length]
-            } else {
-                [length, height, width]
+        for (mut left, right) in streets {
+            if right - left < 7. {
+                continue;
             }
-        };
-        for (far, radius, gap) in [(false, 82_f32, 53.), (true, 124., 76.)] {
-            let start = depth + gap;
-            let set_back = start.max(radius);
-            let span = (flank + gap).max(radius);
-            let streets = if far {
-                vec![(-span, span)]
-            } else {
-                vec![
-                    (-span, roads[0] - 4.85),
-                    (roads[0] + 4.85, roads[1] - 4.85),
-                    (roads[1] + 4.85, span),
-                ]
-            };
-            for (mut left, right) in streets {
-                if right - left < 7. {
-                    continue;
-                }
-                let middle = (left + right) * 0.5;
-                let center = along * middle - normal * set_back;
-                b.stone
-                    .block(center.to_array(), size(right - left, 0.23, 27.), 0x86817b);
-                while left + 6. < right {
-                    let width = if right - left < 28. {
-                        right - left
-                    } else {
-                        rng.random_range(12.5..21.)
-                    };
-                    let u = left + 0.5 * width;
-                    let length = rng.random_range(8.1..12.6);
-                    let distance = set_back + rng.random_range(0.1..7.8);
-                    let origin = along * u - normal * (distance + length * 0.5);
-                    // At the minimum pitch, the view rises ~22 cm per metre
-                    // outside the lot. Leave room below that line for vents.
-                    let max_floors = (((distance - depth) * 0.217 - 1.9) / 3.07).floor() as i32;
-                    let floors = rng.random_range(if far { 4 } else { 2 }..=max_floors);
-                    let h = 0.94 + 3.07 * floors as f32;
-                    let wall = [0x976350, 0x765040, 0x8b7870, 0x847370, 0x776455, 0x625c5c]
-                        [rng.random_range(0..6)];
-                    b.walls.block(
-                        (origin + Vec3::Y * (h * 0.5)).to_array(),
-                        size(width, h, length),
-                        wall,
-                    );
+            let middle = (left + right) * 0.5;
+            let center = along * middle - normal * set_back;
+            b.stone
+                .block(center.to_array(), size(right - left, 0.23, 27.), 0x86817b);
+            while left + 6. < right {
+                let width = if right - left < 28. {
+                    right - left
+                } else {
+                    rng.random_range(12.5..21.)
+                };
+                let u = left + 0.5 * width;
+                let length = rng.random_range(8.1..12.6);
+                let distance = set_back + rng.random_range(0.1..7.8);
+                let origin = along * u - normal * (distance + length * 0.5);
+                // At the minimum pitch, the view rises ~22 cm per metre
+                // outside the lot. Leave room below that line for vents.
+                let max_floors = (((distance - depth) * 0.217 - 1.9) / 3.07).floor() as i32;
+                let floors = rng.random_range(if far { 4 } else { 2 }..=max_floors);
+                let h = 0.94 + 3.07 * floors as f32;
+                let wall = [0x976350, 0x765040, 0x8b7870, 0x847370, 0x776455, 0x625c5c]
+                    [rng.random_range(0..6)];
+                b.walls.block(
+                    (origin + Vec3::Y * (h * 0.5)).to_array(),
+                    size(width, h, length),
+                    wall,
+                );
+                b.fixtures.block(
+                    (origin + Vec3::Y * h).to_array(),
+                    size(width + 0.31, 0.32, length + 0.31),
+                    0x665d56,
+                );
+                b.walls.block(
+                    (origin + Vec3::Y * (h + 0.18)).to_array(),
+                    size(width + 0.11, 0.118, length + 0.11),
+                    0xb4a398,
+                );
+                if rng.random_bool(0.72) {
+                    let plant = origin + along * width * 0.19 + Vec3::Y * (h + 0.88);
+                    b.walls
+                        .block(plant.to_array(), size(4.1, 1.31, 3.35), 0x756966);
                     b.fixtures.block(
-                        (origin + Vec3::Y * h).to_array(),
-                        size(width + 0.31, 0.32, length + 0.31),
-                        0x665d56,
+                        (plant + Vec3::Y * 0.734).to_array(),
+                        size(4.32, 0.2, 3.56),
+                        0x534d49,
                     );
-                    b.walls.block(
-                        (origin + Vec3::Y * (h + 0.18)).to_array(),
-                        size(width + 0.11, 0.118, length + 0.11),
-                        0xb4a398,
-                    );
-                    if rng.random_bool(0.72) {
-                        let plant = origin + along * width * 0.19 + Vec3::Y * (h + 0.88);
-                        b.walls
-                            .block(plant.to_array(), size(4.1, 1.31, 3.35), 0x756966);
-                        b.fixtures.block(
-                            (plant + Vec3::Y * 0.734).to_array(),
-                            size(4.32, 0.2, 3.56),
-                            0x534d49,
-                        );
-                    }
+                }
+                // On WebGL retain the light pattern without individual sash trim.
+                let trim = !far && !cfg!(target_arch = "wasm32");
+                skyline_windows(
+                    b,
+                    &mut rng,
+                    origin + normal * length * 0.5,
+                    normal,
+                    width,
+                    (floors, 3.07),
+                    trim,
+                );
+                if u.abs() > 18. {
+                    let side = along * -u.signum();
                     skyline_windows(
                         b,
                         &mut rng,
-                        origin + normal * length * 0.5,
-                        normal,
-                        width,
+                        origin + side * width * 0.5,
+                        side,
+                        length,
                         (floors, 3.07),
-                        !far,
+                        trim,
                     );
-                    if u.abs() > 18. {
-                        let side = along * -u.signum();
-                        skyline_windows(
-                            b,
-                            &mut rng,
-                            origin + side * width * 0.5,
-                            side,
-                            length,
-                            (floors, 3.07),
-                            !far,
-                        );
-                    }
-                    let clearance = (distance - depth) * 0.212 - h;
-                    if clearance > 4.72 && (u * 0.23).sin() > 0.58 {
-                        first::cistern(b, origin - along * width * 0.233 + Vec3::Y * (h + 0.24));
-                    }
-                    if !far {
-                        for i in [-1., 0., 1.] {
-                            let p = along * (u + i * width * 0.31)
-                                - normal * (set_back - rng.random_range(6.6..11.));
-                            let h = rng.random_range(4.8..8.45);
-                            distant_tree(b, &mut rng, p, h, kind);
-                        }
-                    }
-                    left += width + rng.random_range(0.5..4.8);
                 }
+                let clearance = (distance - depth) * 0.212 - h;
+                if clearance > 4.72 && (u * 0.23).sin() > 0.58 {
+                    first::cistern(b, origin - along * width * 0.233 + Vec3::Y * (h + 0.24));
+                }
+                if !far {
+                    for i in [-1., 0., 1.] {
+                        let p = along * (u + i * width * 0.31)
+                            - normal * (set_back - rng.random_range(6.6..11.));
+                        let h = rng.random_range(4.8..8.45);
+                        distant_tree(b, &mut rng, p, h, SiteArchetype::ParkingLot);
+                    }
+                }
+                left += width + rng.random_range(0.5..4.8);
             }
         }
     }
@@ -888,14 +901,7 @@ pub(super) fn layout(
         }
         SiteArchetype::GasStation => waterfront::district(b, lamps, w, d, road),
         SiteArchetype::Curbside => waterfront::channel(b, lamps, w, d),
-        SiteArchetype::ParkingLot => {
-            // Preserve the shop rows and clock. Skip the distant city and
-            // side parks on WebGL, where this geometry is built in one tick.
-            if !cfg!(target_arch = "wasm32") {
-                downtown(b, w, d, road, kind);
-                first::park(b, w, d, road);
-            }
-        }
+        SiteArchetype::ParkingLot => {} // Parks and skyline follow the storefronts.
     }
     let front = d + 4.;
     let rear = -d - 8.;
@@ -931,8 +937,18 @@ pub(super) fn layout(
         }
         // North-south streets align with the cross street on the active map.
         let lane = sign * (w + 8.35);
-        for k in -16..=16 {
+        let downtown = kind == SiteArchetype::ParkingLot;
+        let reach = if downtown { 110.0_f32.max(d + 62.) } else { 0. };
+        let segments = if downtown {
+            ((reach + road.abs()) / 5.2).ceil() as i32
+        } else {
+            16
+        };
+        for k in -segments..=segments {
             let z = road + k as f32 * 5.2;
+            if downtown && z.abs() + 2.6 > reach {
+                continue;
+            }
             if (z - road).abs() < 7. || (z - front - 4.35).abs() < 7. {
                 continue;
             }
@@ -948,6 +964,13 @@ pub(super) fn layout(
         }
         for k in 0..20 {
             let x = sign * (w + 14.67 + 4. * k as f32);
+            if downtown {
+                if x.abs() > 108_f32.max(w + 60.) {
+                    break;
+                }
+                b.paint
+                    .block([x, -0.018, front + 4.35], [2.32, 0.013, 0.127], 0xe9be4d);
+            }
             b.paint
                 .block([x, -0.018, road], [2.32, 0.013, 0.127], 0xe9be4d);
         }
@@ -1314,4 +1337,36 @@ fn storefronts_leave_two_unbroken_walking_lanes() {
             }
         }
     }
+}
+
+#[test]
+fn first_street_builds_the_parks_and_both_city_rows_on_every_side() {
+    let first = Downtown::start(SiteArchetype::ParkingLot).unwrap();
+    let mut parks = Block::default();
+    let mut next = first.build(&mut parks, 32., 26., -22.);
+    assert!(parks.paint.0.is_some() && parks.brick.0.is_some());
+    for normal in SIDES {
+        let pass = next.unwrap();
+        let mut block = Block::default();
+        next = pass.build(&mut block, 32., 26., -22.);
+        let mut near = false;
+        let mut far = false;
+        for &p in block
+            .windows
+            .0
+            .unwrap()
+            .attribute(Mesh::ATTRIBUTE_POSITION)
+            .unwrap()
+            .as_float3()
+            .unwrap()
+        {
+            let depth = -Vec3::from_array(p).dot(normal);
+            assert!(depth > 80., "apartment intrudes on foreground {p:?}");
+            near |= depth < 110.;
+            far |= depth > 120.;
+        }
+        assert!(near && far, "missing lit windows facing {normal:?}");
+    }
+    assert!(next.is_none());
+    assert!(Downtown::start(SiteArchetype::GasStation).is_none());
 }

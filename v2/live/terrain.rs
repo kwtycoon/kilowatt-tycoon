@@ -83,6 +83,8 @@ enum DistrictPass {
     Street,
     FarShops,
     NearShops,
+    Outskirts,
+    Downtown(streets::Downtown),
     Done,
 }
 
@@ -305,9 +307,30 @@ pub(super) fn draw(
                 }
                 if job.next == FarShops {
                     NearShops
-                } else {
+                } else if site.archetype == SiteArchetype::Dirtworks {
                     Done
+                } else {
+                    Outskirts
                 }
+            }
+            Outskirts => {
+                let mut block = Block::default();
+                let ground = streets::outskirts::ground(&mut block, site.archetype, w, d, road);
+                commands.entity(job.root).with_children(|parent| {
+                    pavement.ground(ground, site.archetype, parent, &mut meshes);
+                    bake(block, parent, &mut meshes, &mut materials, &server);
+                });
+                streets::Downtown::start(site.archetype).map_or(Done, Downtown)
+            }
+            // One batch per frame on WebGL. Buildings behind the camera
+            // can also be culled independently of the opposite skyline.
+            Downtown(pass) => {
+                let mut block = Block::default();
+                let next = pass.build(&mut block, w, d, road);
+                commands.entity(job.root).with_children(|parent| {
+                    bake(block, parent, &mut meshes, &mut materials, &server);
+                });
+                next.map_or(Done, Downtown)
             }
         };
         if web {
@@ -322,14 +345,6 @@ pub(super) fn draw(
     let mut berths = Batch::default();
     let mut tileset = Batch::default();
     let mut service_lights = Vec::new();
-    if !curbside
-        && matches!(
-            site.archetype,
-            SiteArchetype::ParkingLot | SiteArchetype::GasStation
-        )
-    {
-        streets::verges(&mut lawn, w, d, road);
-    }
     // The shore ends one tile inland from the quay edge. The water below
     // the fingers must stay open all the way to the boats' keels.
     let back = if site.archetype == SiteArchetype::Marina {

@@ -288,8 +288,7 @@ impl Gardens {
                 (inner, -outer, far - 17., 5.2),
                 (bank, far - 17., far - 0.4, 2.6),
                 (bank, -d - 7.6, -d - 4., 2.6),
-                (w + 47.5, d + 12.7, d + 42., 3.8),
-                (inner, d + 42., outer, 5.2),
+                (inner, d + 12.7, outer, 5.2),
             ] {
                 if inset < outer {
                     let (a, c) = strip(inset, north, south);
