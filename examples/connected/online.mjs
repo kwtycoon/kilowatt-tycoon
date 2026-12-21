@@ -317,8 +317,8 @@ async function main() {
   const { KWT_CSMS_URL, KWT_CSMS_BEARER, KWT_OCPI_TOKEN, KWT_VTN_URL, KWT_VTN_TOKEN, KWT_PROGRAM_ID } = process.env
   if (KWT_VTN_URL && !KWT_PROGRAM_ID) throw new Error('Set KWT_PROGRAM_ID to the VTN program')
   const sites = values.sites ? JSON.parse(readFileSync(values.sites, 'utf8')) : [
-    { site: 1, layout: Layout.Express, utc_offset_seconds: -28800 },
-    { site: 2, layout: Layout.FirstStreet, utc_offset_seconds: -28800 },
+    { site: 1, layout: Layout.Express, utc_offset_seconds: -28800, random_faults: true },
+    { site: 2, layout: Layout.FirstStreet, utc_offset_seconds: -28800, random_faults: true },
   ]
   mkdirSync(values.state, { recursive: true, mode: 0o700 })
   const file = join(values.state, 'network.json')

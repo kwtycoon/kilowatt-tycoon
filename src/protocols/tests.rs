@@ -378,7 +378,8 @@ fn a_charger_reports_faults_limits_attacks_and_restarts() {
     charger(&mut app, unit).current_fault = Some(FaultType::PaymentError);
     run_to(&mut app, 60.);
     let status = calls(&app, "chg_01", "StatusNotification").pop().unwrap();
-    assert_eq!(status["status"], "Faulted");
+    // The failed payment terminal still allows authorized token starts.
+    assert_eq!(status["status"], "Available");
     assert_eq!(status["errorCode"], "ReaderFailure");
     charger(&mut app, unit).current_fault = None;
     let site_id = HOME;

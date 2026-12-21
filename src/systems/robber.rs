@@ -45,6 +45,24 @@ pub fn theft_probability(challenge: u8, hour: u32, hours: f32) -> f32 {
     weight * hours / ((17. + 7. * NIGHT_MULTIPLIER) * interval_days)
 }
 
+fn theft_grace(clock: &GameClock, site: crate::resources::SiteArchetype) -> bool {
+    clock.campaign_day() <= 3 && site == crate::resources::SiteArchetype::ParkingLot
+}
+
+#[test]
+fn opening_grace_is_once_per_company_and_only_on_first_street() {
+    use crate::resources::SiteArchetype::{GasStation, ParkingLot};
+    let mut clock = GameClock::default();
+    assert!(!theft_grace(&clock, GasStation));
+    for day in 1..=4 {
+        clock.day = day;
+        assert_eq!(theft_grace(&clock, ParkingLot), day <= 3);
+    }
+    clock.month = 2;
+    clock.day = 1;
+    assert!(!theft_grace(&clock, ParkingLot));
+}
+
 /// Periodically checks whether a robber should spawn at each site.
 /// Spawn chance scales with site challenge level and is reduced by security
 /// systems and full anti-theft cable coverage.
@@ -89,9 +107,7 @@ pub fn cable_theft_system(
         return;
     }
 
-    if game_clock.campaign_day() <= 3
-        && site_state.archetype == crate::resources::SiteArchetype::ParkingLot
-    {
+    if theft_grace(&game_clock, site_state.archetype) {
         return;
     }
     let mut site_chance =

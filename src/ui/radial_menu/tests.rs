@@ -145,7 +145,14 @@ fn send_again_targets_the_displayed_incident_and_requires_control() {
     assert!(!session.awaiting_repair_approval(pad));
     // The Company test exercises failure and billing. Present the failed
     // order here so the real inspector input path sees a return visit.
-    frame.calendar.orders.values_mut().next().unwrap().status = Status::NeedsRetry;
+    let job = frame.calendar.orders.values_mut().next().unwrap();
+    job.status = Status::NeedsRetry;
+    let visit = crate::network::ReturnVisit {
+        incident,
+        revision: job.revision,
+        estimated_cents: 1969,
+    };
+    frame.sites[0].property.return_visits.push(visit);
     session.resync(frame.clone()).unwrap();
     assert!(session.awaiting_repair_approval(pad));
     assert!(!session.awaiting_repair_approval(Some(frame.sites[0].outlets[1].pad)));
@@ -198,9 +205,10 @@ fn send_again_targets_the_displayed_incident_and_requires_control() {
         };
         assert_eq!(command.charger_id, Some(charger));
         assert!(
-            matches!(command.action, Action::Dispatch { outlet: 0, incident: id } if id == incident)
+            matches!(command.action, Action::Retry { outlet: 0, visit: sent } if sent == visit)
         );
     }
+    frame.sites[0].property.return_visits.clear();
     frame.sites[0].incidents[0] = Some(incident + 1);
     let mut session = app.world_mut().resource_mut::<Session>();
     session.resync(frame).unwrap();

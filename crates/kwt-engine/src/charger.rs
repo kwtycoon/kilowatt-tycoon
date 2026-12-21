@@ -270,7 +270,7 @@ impl RemoteAction {
             RemoteAction::HardReboot => 120.0,
             RemoteAction::ReleaseConnector => 10.0,
             RemoteAction::Disable => 0.0,
-            RemoteAction::Enable => 5.0,
+            RemoteAction::Enable => 0.0,
         }
     }
 

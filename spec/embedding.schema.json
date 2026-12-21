@@ -199,6 +199,29 @@
           "additionalProperties": false,
           "properties": {
             "kind": {
+              "const": "retry",
+              "type": "string"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "visit": {
+              "$ref": "#/definitions/ReturnVisit"
+            }
+          },
+          "required": [
+            "kind",
+            "outlet",
+            "visit"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
               "const": "service_rack",
               "type": "string"
             },
@@ -3508,6 +3531,32 @@
         "evse_on_idle"
       ],
       "type": "string"
+    },
+    "ReturnVisit": {
+      "additionalProperties": false,
+      "description": "Approval of a specific failed visit. A future failure on the same\nincident needs a new decision, even if its price is unchanged.",
+      "properties": {
+        "estimated_cents": {
+          "format": "int64",
+          "type": "integer"
+        },
+        "incident": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "incident",
+        "revision",
+        "estimated_cents"
+      ],
+      "type": "object"
     },
     "Scenario": {
       "additionalProperties": false,

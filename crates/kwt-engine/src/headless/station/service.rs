@@ -146,27 +146,24 @@ fn work(
     service.dispatch(&*site, &mut bill, tick.now);
     // The network has already moved the worker to this lot. Include the
     // actual transfer in the bill once, without making them travel twice.
-    if site.fixed_repair_ticks.is_none()
-        && site.repair_travel_ticks > 0
-        && service.tech.active_request_id().is_some()
-    {
+    if site.repair_travel_ticks > 0 && service.tech.active_request_id().is_some() {
         service.tech.job_time_elapsed +=
             std::mem::take(&mut site.repair_travel_ticks) as f32 / crate::period::HZ as f32;
     }
     if let Some(dest) = service.travel(&*site, &mut bill, &access, tick) {
         dest.spawn(&mut commands, access.on_foot());
     }
-    // Keep scripted work on the fixed-step grid. Repeated f32 subtraction
+    // Keep all work on the fixed-step grid. Repeated f32 subtraction
     // over a multi-hour visit would otherwise accumulate several seconds.
     let mut tick = tick;
-    if let (Some(work), Some(left)) = (site.fixed_repair_ticks, service.tech.repair_remaining()) {
+    if let Some(left) = service.tech.repair_remaining() {
         let hz = crate::period::HZ as f32;
         let remaining = (left * hz).round();
         let next = (remaining - 1.).max(0.) / hz;
-        // Bill the actual transfer once. Recompute from integral ticks so
-        // long jobs never drift by cents through accumulated f32 time.
-        service.tech.job_time_elapsed =
-            (site.repair_travel_ticks as f32 + work as f32 - remaining) / hz;
+        // Round the metered time too. Seconds already paid for travel can
+        // be much larger than a single step of hands-on work.
+        let elapsed = service.tech.job_time_elapsed;
+        service.tech.job_time_elapsed = (elapsed * hz).round() / hz;
         tick.seconds = (left - next).max(0.);
         tick.hands_on_seconds = tick.seconds;
     }

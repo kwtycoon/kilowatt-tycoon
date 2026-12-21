@@ -1,6 +1,8 @@
 //! Correlation for this game's input. IDs stay in the tab, outside the game
 //! commands and the company checkpoint. The host can reply in any order.
-use super::{Action, Batch, Intent, Operation, Order, Session, Snapshot, Submission, Transition};
+use super::{
+    Action, Batch, Intent, Operation, Order, ReturnVisit, Session, Snapshot, Submission, Transition,
+};
 use crate::resources::SiteId;
 use crate::ui::feedback::{Phase, Response};
 use kwt_server::{AttemptId, ChargerId, CommandOutcome, CommandStatus, Input, SessionId};
@@ -42,6 +44,7 @@ impl Target {
             } => Some(Self::Visit(id, *attempt)),
             Action::Reboot { fault_revision, .. } => Some(Self::Fault(id, *fault_revision)),
             Action::Dispatch { .. }
+            | Action::Retry { .. }
             | Action::Hero {
                 order: Order::Repair { .. } | Order::Restart { .. },
             } => Some(Self::Fault(id, outlet(frame, id)?.fault_revision)),
@@ -199,7 +202,7 @@ pub(crate) fn action_label(action: &Action) -> &'static str {
             Input::MainBreaker { open: false } => "Close main breaker",
             _ => "Station",
         },
-        Action::Dispatch { .. } => "Technician",
+        Action::Dispatch { .. } | Action::Retry { .. } => "Technician",
         Action::ServiceRack { offer, .. } => crate::ui::fault_text::rack_action(offer.work),
         Action::Reboot { .. } => "Reboot",
         Action::CableProtection { .. } => "Cable protection",
@@ -275,17 +278,19 @@ impl Request {
                             Completion::Rack(id, prior)
                         })
                     }
-                    Action::Dispatch { incident, .. } => {
-                        c.charger_id.map_or(Completion::Immediate, |id| {
-                            let attempt = frame
-                                .calendar
-                                .orders
-                                .values()
-                                .find(|job| job.charger_id == id && job.incident == *incident)
-                                .map_or(1, |o| o.attempt.saturating_add(1));
-                            Completion::Repair(id, *incident, attempt)
-                        })
-                    }
+                    Action::Dispatch { incident, .. }
+                    | Action::Retry {
+                        visit: ReturnVisit { incident, .. },
+                        ..
+                    } => c.charger_id.map_or(Completion::Immediate, |id| {
+                        let attempt = frame
+                            .calendar
+                            .orders
+                            .values()
+                            .find(|job| job.charger_id == id && job.incident == *incident)
+                            .map_or(1, |o| o.attempt.saturating_add(1));
+                        Completion::Repair(id, *incident, attempt)
+                    }),
                     _ => Completion::Immediate,
                 };
                 (Some(SiteId(c.site)), action_label(&c.action), effect)

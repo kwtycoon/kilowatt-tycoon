@@ -68,6 +68,11 @@ test('rack offers require the installation, work, quoted ceiling and revision', 
     const action = { kind: ActionKind.ServiceRack, outlet: 0, offer }
     const request = { ...command, charger_id: readEquipment(company)[0].id, action }
     check('GameCommand', request)
+    const visit = { incident: 1, revision: 3, estimated_cents: 1969 }
+    const retry = { ...request, action: { kind: ActionKind.Retry, outlet: 0, visit } }
+    check('GameCommand', retry)
+    check('GameCommand', { ...retry, action: { ...retry.action, visit: { incident: 1 } } }, false)
+    assert.equal(executeGame(company, retry).status, CommandStatus.Rejected)
     check('GameCommand', { ...request, action: { ...action, offer: { ...offer, work: 'replace_everything' } } }, false)
     check('GameCommand', { ...request, action: { ...action, offer: { work: offer.work } } }, false)
     // A valid shape cannot authorize work on a healthy cabinet.

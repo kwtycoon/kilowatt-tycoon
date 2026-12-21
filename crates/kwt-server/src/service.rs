@@ -96,6 +96,7 @@ impl Station {
             && c.connectors.callout == Some(id)
         {
             c.connectors.callout = None;
+            c.rack.revision = c.rack.revision.wrapping_add(1);
         }
         if let Some(index) =
             (0..self.observations().outlets.len()).find(|&index| self.entity(index) == Ok(entity))

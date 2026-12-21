@@ -977,7 +977,15 @@ pub fn handle_radial_menu_buttons(
                             if s.property.hero.covering_jam(&s.outlets[outlet], incident) {
                                 continue;
                             }
-                            Action::Dispatch { outlet, incident }
+                            match s
+                                .property
+                                .return_visits
+                                .iter()
+                                .find(|v| v.incident == incident)
+                            {
+                                Some(&visit) => Action::Retry { outlet, visit },
+                                None => Action::Dispatch { outlet, incident },
+                            }
                         }
                         RadialMenuAction::Rack(offer) => {
                             if s.property.rack_offers.get(outlet) != Some(&Some(offer)) {

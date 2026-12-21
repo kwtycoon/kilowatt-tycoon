@@ -88,6 +88,10 @@ const rack = { kind: ActionKind.ServiceRack, outlet: 0, offer: { work: RackWork.
 executeGame(company, { ...command, charger_id: readEquipment(company)[0]!.id, action: rack })
 // @ts-expect-error a reset cannot omit the displayed rack revision
 executeGame(company, { ...command, action: { ...rack, offer: { work: RackWork.Reset, max_cents: 0 } } })
+const visit = { incident: 7, revision: 4, estimated_cents: 1969 }
+executeGame(company, { ...command, action: { kind: ActionKind.Retry, outlet: 0, visit } })
+// @ts-expect-error a return visit needs the failed order's revision
+executeGame(company, { ...command, action: { kind: ActionKind.Retry, outlet: 0, visit: { incident: 7, estimated_cents: 1969 } } })
 const reply: CommandOutcome = executeGame(company, command)
 const result: CommandStatus = reply.status
 const update: PollRequest = {

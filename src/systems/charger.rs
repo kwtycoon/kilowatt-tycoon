@@ -479,6 +479,118 @@ mod tests {
     use crate::resources::{PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER, TileContent};
     use kwt_engine::faults::charger_canopy_fault_multiplier;
 
+    fn first_street() -> (App, Entity, Entity) {
+        use crate::components::BelongsToSite;
+        use crate::resources::{SiteArchetype, SiteId, SiteState};
+        let id = SiteId(1);
+        let mut sites = MultiSiteManager::default();
+        let site = SiteState::new(
+            id,
+            SiteArchetype::ParkingLot,
+            String::new(),
+            500.,
+            1.,
+            1,
+            (16, 12),
+        );
+        sites.owned_sites.insert(id, site);
+        let mut app = App::new();
+        app.insert_resource(sites)
+            .init_resource::<GameClock>()
+            .init_resource::<Time>()
+            .init_resource::<GameState>()
+            .init_resource::<TutorialState>()
+            .add_message::<ChargerFaultEvent>()
+            .add_systems(
+                Update,
+                (
+                    stochastic_fault_system,
+                    guaranteed_day1_technician_fault_system,
+                )
+                    .chain(),
+            );
+        let units = ["A", "B"].map(|name| {
+            app.world_mut()
+                .spawn((
+                    Charger {
+                        id: name.into(),
+                        ..default()
+                    },
+                    BelongsToSite::new(id),
+                ))
+                .id()
+        });
+        (app, units[0], units[1])
+    }
+
+    #[test]
+    fn opening_day_waits_for_the_tutorial_then_reports_one_ground_fault_on_a_busy_bay() {
+        let (mut app, idle, busy) = first_street();
+        let world = app.world_mut();
+        world.get_mut::<Charger>(busy).unwrap().is_charging = true;
+        world.resource_mut::<GameState>().sessions_completed = 10;
+        world.resource_mut::<GameClock>().total_real_time = 16.;
+        world
+            .resource_mut::<TutorialState>()
+            .advance_to(TutorialStep::FixCharger);
+        app.update();
+        assert!(
+            app.world()
+                .get::<Charger>(busy)
+                .unwrap()
+                .current_fault
+                .is_none()
+        );
+        app.world_mut().resource_mut::<TutorialState>().complete();
+        app.update();
+        let unit = app.world().get::<Charger>(busy).unwrap();
+        assert_eq!(unit.current_fault, Some(FaultType::GroundFault));
+        assert!(unit.fault_discovered && unit.self_test.is_none());
+        assert!(unit.next_connection_roll.is_none());
+        app.world_mut().resource_mut::<GameClock>().game_time = DAY_LENGTH_SECONDS - 1.;
+        app.update();
+        assert!(
+            app.world()
+                .get::<Charger>(idle)
+                .unwrap()
+                .current_fault
+                .is_none()
+        );
+        assert_eq!(
+            app.world().resource::<Messages<ChargerFaultEvent>>().len(),
+            1
+        );
+    }
+
+    #[test]
+    fn slow_opening_gets_the_lesson_but_the_next_month_gets_ordinary_rolls() {
+        for month in [1, 2] {
+            let (mut app, a, b) = first_street();
+            app.world_mut().resource_mut::<GameClock>().month = month;
+            app.update();
+            assert!(
+                !app.world()
+                    .resource::<GameState>()
+                    .first_technician_fault_injected
+            );
+            app.world_mut().resource_mut::<GameClock>().game_time = DAY_LENGTH_SECONDS * 0.75;
+            app.update();
+            let cabinets = [a, b].map(|id| app.world().get::<Charger>(id).unwrap());
+            assert_eq!(
+                cabinets
+                    .iter()
+                    .filter(|c| c.current_fault.is_some())
+                    .count(),
+                usize::from(month == 1)
+            );
+            assert!(
+                cabinets
+                    .iter()
+                    .all(|c| c.next_connection_roll.is_some() == (month == 2))
+            );
+        }
+    }
+
     #[test]
     fn radio_scan_covers_every_lot_and_spares_the_tutorial_from_outages() {
         use crate::components::{BelongsToSite, VehicleMovement, VehicleType};

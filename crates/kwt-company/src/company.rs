@@ -23,7 +23,7 @@ mod construction;
 pub use activity::{Activity, Fact, HISTORY};
 mod hero;
 mod service;
-pub use service::{RackOffer, RackWork};
+pub use service::{RackOffer, RackWork, ReturnVisit};
 #[cfg(test)]
 mod tests;
 mod thermal;
@@ -84,6 +84,10 @@ pub enum Action {
         outlet: usize,
         incident: u64,
     },
+    Retry {
+        outlet: usize,
+        visit: ReturnVisit,
+    },
     ServiceRack {
         outlet: usize,
         offer: RackOffer,
@@ -126,6 +130,7 @@ impl Action {
     fn charger_id(&self, outlets: &[Outlet]) -> Result<Option<ChargerId>, &'static str> {
         let i = match *self {
             Action::Dispatch { outlet, .. }
+            | Action::Retry { outlet, .. }
             | Action::ServiceRack { outlet, .. }
             | Action::Reboot { outlet, .. }
             | Action::CableProtection { outlet, .. }
@@ -165,6 +170,7 @@ pub struct CompanyFrame {
 pub struct Property<O = CharacterKind> {
     pub cabinets: Vec<Charger<O>>,
     pub rack_offers: Vec<Option<RackOffer>>,
+    pub return_visits: Vec<ReturnVisit>,
     /// Active incidents whose parts have already been paid for.
     pub prepaid_parts: Vec<u64>,
     pub upgrades: SiteUpgrades,
@@ -553,7 +559,20 @@ impl Company {
                 })?;
                 state.game.record_reputation(ReputationSource::Repair);
             }
+            Action::Retry { visit, .. } => {
+                if self.return_visit(id, visit.incident) != Some(*visit) {
+                    return Err("return visit changed");
+                }
+                return self.dispatch_checked(
+                    command.charger_id.ok_or("missing charger")?,
+                    visit.incident,
+                    1,
+                );
+            }
             Action::Dispatch { incident, .. } => {
+                if self.return_visit(id, *incident).is_some() {
+                    return Err("return visit needs approval");
+                }
                 return self.dispatch_checked(
                     command.charger_id.ok_or("missing charger")?,
                     *incident,
@@ -698,6 +717,10 @@ impl Company {
                 cabinets: station.cabinet_readings(),
                 rack_offers: (0..station.observations().outlets.len())
                     .map(|outlet| self.rack_offer(id, outlet).map(|(offer, _)| offer))
+                    .collect(),
+                return_visits: (0..physical.pads.len())
+                    .filter_map(|i| station.incident(i))
+                    .filter_map(|incident| self.return_visit(id, incident))
                     .collect(),
                 prepaid_parts: (0..physical.pads.len())
                     .filter_map(|i| station.incident(i))

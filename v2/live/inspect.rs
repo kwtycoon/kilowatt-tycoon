@@ -601,7 +601,14 @@ fn mount(
                                     ))
                                     .with_children(|button| {
                                         ButtonIcon::Lock.spawn(button, &assets);
-                                        button.spawn(label(font, "", 14., PAPER));
+                                        button.spawn((
+                                            label(font, "", 14., PAPER),
+                                            Name::new(if action == Action::Reboot {
+                                                "Inspector/Restart"
+                                            } else {
+                                                "Inspector/Service"
+                                            }),
+                                        ));
                                     });
                                 }
                             });
@@ -1357,6 +1364,25 @@ fn refresh(
             }
             Field::Tech if tech.is_available() => (tech.eta_string(), MINT),
             Field::Tech => ("Busy on another job".to_string(), DIM),
+            Field::Guidance
+                if retry
+                    && let Some(s) = displayed.as_ref()
+                    && let Some(index) = cabinet
+                    && let Some(incident) = s.0.incidents[index.0]
+                    && let Some(visit) =
+                        s.0.property
+                            .return_visits
+                            .iter()
+                            .find(|v| v.incident == incident) =>
+            {
+                (
+                    format!(
+                        "Send again? About ${:.2} for labor. Parts already paid.",
+                        visit.estimated_cents as f64 / 100.
+                    ),
+                    WARNING,
+                )
+            }
             Field::Guidance if retry && let Some(fault) = c.current_fault => (
                 format!(
                     "{}. Technician could not finish. Send again? Nothing is charged until you approve.",

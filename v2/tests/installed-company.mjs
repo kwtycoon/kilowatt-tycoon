@@ -127,6 +127,15 @@ export async function installedCompany(t, {
     reportSave(revision, state) {
       saveStatus = { network_id: networkId, revision, state }
     },
+    // A test may start from a prepared installation. After a player joins,
+    // every change must go through the installed host and its normal clock.
+    loadFixture(checkpoint) {
+      assert.equal(tabs.length, 0)
+      const old = host
+      host = new Host(sdk.GameCompany.restore(checkpoint))
+      old.company.free()
+      return step()
+    },
     restart() {
       const old = host
       host = Host.restore(old.checkpoint())

@@ -999,19 +999,18 @@ fn test_auto_dispatch_only_for_technician_faults() {
         game_clock.total_game_time = 20.0;
     }
 
-    // Second update: fault detected and auto-remediated (software fault)
+    // Detection starts a real restart, which can still fail.
     app.update();
+    let charger = app.world().get::<Charger>(charger_entity).unwrap();
+    assert_eq!(charger.current_fault, Some(FaultType::CommunicationError));
+    let restart = charger.restart.expect("O&M should start a restart");
+    assert!(restart.automatic);
+    assert_eq!(
+        restart.remaining_secs,
+        kwt_engine::faults::VISIBLE_RESTART_SECS
+    );
 
-    // CommunicationError should be auto-remediated (cleared) since it doesn't require technician
-    {
-        let charger = app.world().get::<Charger>(charger_entity).unwrap();
-        assert_eq!(
-            charger.current_fault, None,
-            "Software fault should be auto-remediated"
-        );
-    }
-
-    // Verify NO technician was dispatched (communication error was auto-remediated)
+    // No technician should be dispatched for the software fault.
     {
         let tech_state = app.world().resource::<TechnicianState>();
         assert_eq!(

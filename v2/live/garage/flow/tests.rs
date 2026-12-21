@@ -172,9 +172,7 @@ fn enabling_a_repaired_bay_requires_a_current_explicit_request() {
             "only the normal remote action can change the unit"
         );
         c.start_cooldown(RemoteAction::Enable);
-        flow.update(desk, mode, true, 1., None);
-        assert_eq!(flow.notice.as_ref().unwrap().primary, None);
-        desk.units.get_mut(id).unwrap().1.update_cooldowns(10.);
+        assert!(!c.is_on_cooldown(RemoteAction::Enable));
         flow.update(desk, mode, true, 1., None);
         assert_eq!(flow.notice.as_ref().unwrap().primary, click);
         desk.units.get_mut(id).unwrap().1.current_fault = Some(FaultType::CableDamage);

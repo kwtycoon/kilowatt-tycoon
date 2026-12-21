@@ -4,8 +4,11 @@ use super::*;
 use kwt_engine::{
     charger::ServiceTask,
     faults::Inspection,
-    headless::{LabourPercent, StationRepairs},
-    technician::{Estimate, FieldQuote, RepairRequestId, ServiceCall, ServiceSites},
+    headless::{LabourPercent, RepairBill, StationRepairs},
+    technician::{
+        Estimate, FieldQuote, LabourRate, RepairRequestId, RepairRequestStatus, ServiceCall,
+        ServiceSites, labour_bill,
+    },
 };
 
 pub use kwt_engine::charger::RackWork;
@@ -21,6 +24,17 @@ pub struct RackOffer {
     pub max_cents: u32,
 }
 
+/// Approval of a specific failed visit. A future failure on the same
+/// incident needs a new decision, even if its price is unchanged.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReturnVisit {
+    pub incident: u64,
+    pub revision: u64,
+    pub estimated_cents: i64,
+}
+
 fn labour_rate(hero: &Hero, station: &Station, outlet: usize, charger: ChargerId) -> LabourPercent {
     let previous = hero.has_serviced(charger.serial).then_some(hero.kind);
     let watching = station
@@ -31,6 +45,41 @@ fn labour_rate(hero: &Hero, station: &Station, outlet: usize, charger: ChargerId
 }
 
 impl Company {
+    pub(super) fn return_visit(&self, site: u32, incident: u64) -> Option<ReturnVisit> {
+        let station = self.network.sites.get(&site)?;
+        let request = station
+            .world()
+            .resource::<StationRepairs>()
+            .get(RepairRequestId(incident))?;
+        if request.status != RepairRequestStatus::NeedsRetry || !request.dispatch_costs_recorded {
+            return None;
+        }
+        let job = self.network.calendar.orders.values().find(|o| {
+            o.site == site
+                && o.incident == incident
+                && o.status == kwt_server::operations::Status::NeedsRetry
+        })?;
+        let fault = request.fault_type?;
+        let quote = request.field_quote?;
+        let work = station
+            .site()
+            .policy(SiteId(site))
+            .duration(fault.repair_duration_secs());
+        let trip = self.network.technician_travel_seconds(site)?;
+        let mut estimate = RepairBill::default();
+        labour_bill(
+            &mut estimate,
+            fault == kwt_engine::charger::FaultType::CableTheft,
+            (work + trip) / 3600. * quote.rate.hourly(),
+            quote.warranty,
+        );
+        Some(ReturnVisit {
+            incident,
+            revision: job.revision,
+            estimated_cents: estimate.net_cents(),
+        })
+    }
+
     pub(super) fn rack_offer(
         &self,
         site: u32,

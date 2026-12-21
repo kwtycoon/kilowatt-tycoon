@@ -6,6 +6,7 @@ use kwt_server::{Layout, NetworkId, Operation, Transition};
 
 pub use company::{
     Action, Company, CompanyFrame, GameCommand, Hero, Order, Property, RackOffer, RackWork,
+    ReturnVisit,
 };
 use kwt_company::company;
 mod feedback;

@@ -57,6 +57,10 @@ pub(super) fn validate(s: &Site, plan: &Plan) -> Result<(), &'static str> {
                 .map(|o| o.pad)
                 .eq(plan.units.iter().map(|u| u.0)))
         || p.rack_offers.len() != s.outlets.len()
+        || p.return_visits.len() > s.incidents.len()
+        || p.return_visits
+            .iter()
+            .any(|v| v.estimated_cents < 0 || !s.incidents.contains(&Some(v.incident)))
         || p.prepaid_parts.len() > s.incidents.len()
         || p.prepaid_parts
             .iter()

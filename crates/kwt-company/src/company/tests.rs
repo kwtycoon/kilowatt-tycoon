@@ -1697,7 +1697,7 @@ fn connected_dispatch_approves_one_failed_visit_after_restore() {
     }
     assert_eq!(job(&host), (Status::NeedsRetry, 1));
     assert_eq!(host.business_report().repair_cost_cents, first);
-    let command = GameCommand::bind(
+    let mut command = GameCommand::bind(
         host.network.id().clone(),
         1,
         0,
@@ -1708,6 +1708,18 @@ fn connected_dispatch_approves_one_failed_visit_after_restore() {
         },
     )
     .unwrap();
+    assert_eq!(host.execute_game(&command).status, CommandStatus::Rejected);
+    let visit = frame(&mut host).sites[0].property.return_visits[0];
+    assert_eq!(visit.incident, incident);
+    command.action = Action::Retry {
+        outlet: 0,
+        visit: ReturnVisit {
+            revision: visit.revision - 1,
+            ..visit
+        },
+    };
+    assert_eq!(host.execute_game(&command).status, CommandStatus::Rejected);
+    command.action = Action::Retry { outlet: 0, visit };
     assert_eq!(host.execute_game(&command).status, CommandStatus::Pending);
     assert_eq!(host.execute_game(&command).status, CommandStatus::Rejected);
     for _ in 0..90 * HZ {
@@ -1730,6 +1742,7 @@ fn connected_dispatch_approves_one_failed_visit_after_restore() {
         .invoice_cents
         .unwrap();
     assert!(second > 0);
+    assert_eq!(second, visit.estimated_cents);
     let bill = &host.network.sites[&1].site().repair_bill;
     assert!(matches!(bill.expenses(), [(Expense::Labour, ..)]));
     assert_eq!(host.business_report().repair_cost_cents, first + second);
