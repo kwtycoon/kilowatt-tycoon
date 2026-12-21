@@ -234,7 +234,9 @@ impl Company {
                     | ChargerStatusChanged { .. }
                     | FaultRaised { .. }
                     | FaultCleared {
-                        reported: false, automatic: false, ..
+                        reported: false,
+                        automatic: false,
+                        ..
                     } => continue,
                     _ => log.record(
                         n,

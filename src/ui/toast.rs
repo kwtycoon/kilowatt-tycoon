@@ -270,7 +270,9 @@ pub fn spawn_fault_toasts(
                 format!("{} cleared automatically", event.fault_type.display_name()),
             );
             msg.site = site;
-            let name = site.and_then(|id| sites.get_site(id)).map(|s| s.name.clone());
+            let name = site
+                .and_then(|id| sites.get_site(id))
+                .map(|s| s.name.clone());
             container.1.record(&msg, &clock, name, true);
             continue;
         }

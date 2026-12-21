@@ -2,9 +2,9 @@
 //! Quotes belong to physical repair requests and survive travel and retries.
 use super::*;
 use kwt_engine::{
+    charger::ServiceTask,
     faults::Inspection,
     headless::{LabourPercent, StationRepairs},
-    charger::ServiceTask,
     technician::{Estimate, FieldQuote, RepairRequestId, ServiceCall, ServiceSites},
 };
 
@@ -23,51 +23,92 @@ pub struct RackOffer {
 
 fn labour_rate(hero: &Hero, station: &Station, outlet: usize, charger: ChargerId) -> LabourPercent {
     let previous = hero.has_serviced(charger.serial).then_some(hero.kind);
-    let watching = station.entity(outlet)
+    let watching = station
+        .entity(outlet)
         .is_ok_and(|entity| hero.assignment.guards(charger.location, entity));
     let quote = TechnicianRate::for_service(previous, Some(hero.kind), watching);
     LabourPercent((quote.multiplier() * 100.).round() as u16)
 }
 
 impl Company {
-    pub(super) fn rack_offer(&self, site: u32, outlet: usize) -> Option<(RackOffer, Option<ServiceCall<LabourPercent>>)> {
+    pub(super) fn rack_offer(
+        &self,
+        site: u32,
+        outlet: usize,
+    ) -> Option<(RackOffer, Option<ServiceCall<LabourPercent>>)> {
         let station = self.network.sites.get(&site)?;
-        let c = station.world().get::<Charger>(station.entity(outlet).ok()?)?;
+        let c = station
+            .world()
+            .get::<Charger>(station.entity(outlet).ok()?)?;
         let work = c.rack_work()?;
         let revision = c.rack.revision;
         if work == RackWork::Reset {
-            return Some((RackOffer { work, revision, max_cents: 0 }, None));
+            return Some((
+                RackOffer {
+                    work,
+                    revision,
+                    max_cents: 0,
+                },
+                None,
+            ));
         }
         let view = station.observations().outlets.get(outlet)?;
         if view.contact.is_some() || view.reservation.is_some() || view.withdrawing {
             return None;
         }
         let policy = station.site().policy(SiteId(site));
-        let estimate = ServiceCall::quote(c, Estimate {
-            task: if work == RackWork::ServiceModules { ServiceTask::Power } else { ServiceTask::Filter },
-            head: c.inspection_head(),
-            add_guide: false,
-            guide_price: 0.,
-            cable_parts: 0.,
-            warranty: policy.warranty,
-            rate: labour_rate(self.campaign.heroes.get(&site)?, station, outlet, view.charger_id),
-            travel: self.network.technician_travel_seconds(site)?,
-        }, |seconds| policy.duration(seconds));
+        let estimate = ServiceCall::quote(
+            c,
+            Estimate {
+                task: if work == RackWork::ServiceModules {
+                    ServiceTask::Power
+                } else {
+                    ServiceTask::Filter
+                },
+                head: c.inspection_head(),
+                add_guide: false,
+                guide_price: 0.,
+                cable_parts: 0.,
+                warranty: policy.warranty,
+                rate: labour_rate(
+                    self.campaign.heroes.get(&site)?,
+                    station,
+                    outlet,
+                    view.charger_id,
+                ),
+                travel: self.network.technician_travel_seconds(site)?,
+            },
+            |seconds| policy.duration(seconds),
+        );
         let max_cents = (estimate.total() * 100.).ceil() as u32;
-        Some((RackOffer { work, revision, max_cents }, Some(estimate)))
+        Some((
+            RackOffer {
+                work,
+                revision,
+                max_cents,
+            },
+            Some(estimate),
+        ))
     }
 
-    pub(super) fn service_rack(&mut self, charger: ChargerId, outlet: usize, offer: RackOffer)
-        -> Result<CommandStatus, &'static str>
-    {
+    pub(super) fn service_rack(
+        &mut self,
+        charger: ChargerId,
+        outlet: usize,
+        offer: RackOffer,
+    ) -> Result<CommandStatus, &'static str> {
         let site = charger.location.0;
-        let (_, estimate) = self.rack_offer(site, outlet)
+        let (_, estimate) = self
+            .rack_offer(site, outlet)
             .filter(|(current, _)| *current == offer)
             .ok_or("rack service changed")?;
         if let Some(call) = estimate {
-            let committed: f32 = self.network.sites.values().map(|s| {
-                s.world().resource::<StationRepairs>().committed_cost()
-            }).sum();
+            let committed: f32 = self
+                .network
+                .sites
+                .values()
+                .map(|s| s.world().resource::<StationRepairs>().committed_cost())
+                .sum();
             if self.campaign.game.cash < committed + call.total() {
                 return Err("insufficient funds");
             }
@@ -79,13 +120,16 @@ impl Company {
         } else {
             let station = self.network.sites.get_mut(&site).ok_or("unknown site")?;
             let entity = station.entity(outlet)?;
-            station.world_mut().get_mut::<Charger>(entity).ok_or("missing charger")?.reset_modules()?;
+            station
+                .world_mut()
+                .get_mut::<Charger>(entity)
+                .ok_or("missing charger")?
+                .reset_modules()?;
             self.network.refresh_charger(charger)?;
             self.record(Some(site), Fact::RackReset(charger));
             Ok(CommandStatus::Applied)
         }
     }
-
 
     pub(super) fn quote_repair(&mut self, site: u32, incident: u64) {
         let Some(station) = self.network.sites.get_mut(&site) else {
@@ -105,10 +149,9 @@ impl Company {
         let warranty = station.site().policy.repair.warranty;
         let mut registry = station.world_mut().resource_mut::<StationRepairs>();
         if let Some(request) = registry.get_mut(RepairRequestId(incident)) {
-            request.field_quote.get_or_insert(FieldQuote {
-                rate,
-                warranty,
-            });
+            request
+                .field_quote
+                .get_or_insert(FieldQuote { rate, warranty });
         }
     }
 

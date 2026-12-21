@@ -71,8 +71,7 @@ impl<R: LabourRate> ServiceCall<R> {
         } = estimate;
         let swivel = task == ServiceTask::Cable && add_guide;
         let spec = c.rack_spec();
-        let replace_filter =
-            task == ServiceTask::Filter && c.rack.filter_needs_replacement();
+        let replace_filter = task == ServiceTask::Filter && c.rack.filter_needs_replacement();
         let modules = std::array::from_fn(|i| {
             task == ServiceTask::Power && i < spec.count && c.rack.modules[i].worn()
         });

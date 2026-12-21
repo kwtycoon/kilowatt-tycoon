@@ -42,6 +42,6 @@ where
 
 mod station;
 pub use station::{
-    AgreedRate, ExternalRestarts, FaultRolls, LabourPercent, OperatingPolicy, RepairBill, Station, StationCheckpoint,
-    StationPhase, StationRepairs, StationSite,
+    AgreedRate, ExternalRestarts, FaultRolls, LabourPercent, OperatingPolicy, RepairBill, Station,
+    StationCheckpoint, StationPhase, StationRepairs, StationSite,
 };

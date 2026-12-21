@@ -1,14 +1,21 @@
 //! Communication with the vehicle happens before the meter opens. The
 //! passenger, including a pending unplug, is part of the station checkpoint.
-use crate::{charger::{Charger, FaultType}, driver::Driver};
+use crate::{
+    charger::{Charger, FaultType},
+    driver::Driver,
+};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Handshake {
     #[default]
     Initial,
     Retry,
-    Unplug { fails: bool },
-    Replug { fails: bool },
+    Unplug {
+        fails: bool,
+    },
+    Replug {
+        fails: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -31,7 +38,9 @@ impl<O> Charger<O> {
         use ConnectionResult::*;
         match driver.handshake {
             Handshake::Initial => {
-                let Some(roll) = self.next_connection_roll.take() else { return Ready };
+                let Some(roll) = self.next_connection_roll.take() else {
+                    return Ready;
+                };
                 let fraction = roll / self.communication_chance();
                 if fraction >= 1. {
                     return Ready;
@@ -42,7 +51,9 @@ impl<O> Charger<O> {
                 driver.handshake = if fraction < retry {
                     Handshake::Retry
                 } else {
-                    Handshake::Unplug { fails: fraction >= retry + (1. - retry) * retry }
+                    Handshake::Unplug {
+                        fails: fraction >= retry + (1. - retry) * retry,
+                    }
                 };
                 Waiting
             }
@@ -54,8 +65,16 @@ impl<O> Charger<O> {
             Handshake::Replug { fails: true } => {
                 driver.handshake = Handshake::Initial;
                 driver.after_fault();
-                let vehicle = if driver.evcc_id.is_empty() { &driver.id } else { &driver.evcc_id };
-                if self.failed_vehicle.as_ref().is_some_and(|previous| previous != vehicle) {
+                let vehicle = if driver.evcc_id.is_empty() {
+                    &driver.id
+                } else {
+                    &driver.evcc_id
+                };
+                if self
+                    .failed_vehicle
+                    .as_ref()
+                    .is_some_and(|previous| previous != vehicle)
+                {
                     self.inject_fault(FaultType::CommunicationError, now);
                     self.report_fault(now);
                     self.failed_vehicle = None;

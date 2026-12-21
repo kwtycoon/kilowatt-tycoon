@@ -10,10 +10,12 @@ pub use idle::IdleCharge;
 mod power_rack;
 mod standard;
 pub use connector::{
-    CONTACT_NAMES, CONTACTS, CableMotion, Connectors, LeadWear, ReleaseRetry, ServiceHold, ServiceTask,
+    CONTACT_NAMES, CONTACTS, CableMotion, Connectors, LeadWear, ReleaseRetry, ServiceHold,
+    ServiceTask,
 };
 pub use power_rack::{
-    AirFilter, Conversion, LoadPulse, MODULES, PowerFlow, PowerModule, PowerRack, RackSpec, RackWork,
+    AirFilter, Conversion, LoadPulse, MODULES, PowerFlow, PowerModule, PowerRack, RackSpec,
+    RackWork,
 };
 pub use standard::{ConnectorStandard, LeadSet};
 
@@ -558,10 +560,15 @@ impl<O> Charger<O> {
 
     /// An approved app or RFID token bypasses the card reader only.
     pub fn accepts_token(&self) -> bool {
-        self.can_accept_driver() || (self.current_fault == Some(FaultType::PaymentError)
-            && !self.is_disabled && !self.disabling && !self.isolated
-            && !self.is_charging && !self.is_restarting() && !self.rack_offline()
-            && self.link != LinkState::Offline)
+        self.can_accept_driver()
+            || (self.current_fault == Some(FaultType::PaymentError)
+                && !self.is_disabled
+                && !self.disabling
+                && !self.isolated
+                && !self.is_charging
+                && !self.is_restarting()
+                && !self.rack_offline()
+                && self.link != LinkState::Offline)
     }
 
     pub fn can_book_token(&self) -> bool {
@@ -628,7 +635,8 @@ impl<O> Charger<O> {
     /// Odds of a random fault in this interval. An ageing unit fails up to
     /// half again as often as a new one.
     pub fn fault_probability(&self, delta_hours: f32) -> f32 {
-        self.fault_probability_at(crate::faults::FaultPace::Solo, delta_hours).min(0.25) as f32
+        self.fault_probability_at(crate::faults::FaultPace::Solo, delta_hours)
+            .min(0.25) as f32
     }
 
     /// Calculate the real power (kW) drawn from the grid for a given output power.

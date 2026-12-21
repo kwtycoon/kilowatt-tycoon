@@ -454,13 +454,25 @@ fn arrive(
 }
 fn promote(mut visits: Visits<()>, mut s: ResMut<StationSite>, clock: Res<GameClock>) {
     let id = s.id;
-    visits.promote(s.visit_site(id).unwrap(), (clock.game_time, clock.total_game_time));
+    visits.promote(
+        s.visit_site(id).unwrap(),
+        (clock.game_time, clock.total_game_time),
+    );
 }
-fn enforce(mut units: ChargerOperations<()>, clock: Res<GameClock>, time: Res<Time>, s: Res<StationSite>, external: Option<Res<ExternalRestarts>>) {
+fn enforce(
+    mut units: ChargerOperations<()>,
+    clock: Res<GameClock>,
+    time: Res<Time>,
+    s: Res<StationSite>,
+    external: Option<Res<ExternalRestarts>>,
+) {
     if external.is_none() {
         units.restarts(time.delta_secs(), |_, unit, outcome| {
             if let crate::faults::RestartOutcome::Cleared(_) = outcome {
-                unit.finish_reboot(clock.total_game_time, s.monitoring.remote_recovery.unwrap_or(1.));
+                unit.finish_reboot(
+                    clock.total_game_time,
+                    s.monitoring.remote_recovery.unwrap_or(1.),
+                );
             }
         });
     }
@@ -514,8 +526,10 @@ fn wear(
             ..s.monitoring
         },
         |unit| {
-            if external.is_none() && let Some(action) = unit.automatic_restart()
-                && unit.begin_restart(action, action.restart_seconds(), rolls.restart_roll()) == crate::faults::RemoteResult::Restarting
+            if external.is_none()
+                && let Some(action) = unit.automatic_restart()
+                && unit.begin_restart(action, action.restart_seconds(), rolls.restart_roll())
+                    == crate::faults::RemoteResult::Restarting
             {
                 unit.mark_automatic_restart();
             }

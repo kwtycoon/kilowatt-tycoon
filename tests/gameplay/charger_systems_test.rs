@@ -1213,7 +1213,10 @@ fn test_detect_tier_auto_remediates_software_fault_after_delay() {
         assert_eq!(charger.current_fault, Some(FaultType::CommunicationError));
         let restart = charger.restart.expect("O&M starts a timed restart");
         assert!(restart.automatic);
-        assert_eq!(restart.remaining_secs, kwt_engine::faults::VISIBLE_RESTART_SECS);
+        assert_eq!(
+            restart.remaining_secs,
+            kwt_engine::faults::VISIBLE_RESTART_SECS
+        );
         assert!(charger.fault_discovered);
     }
 }
@@ -1324,7 +1327,10 @@ fn test_detect_tier_driver_discovered_software_fault_still_auto_remediates() {
         assert_eq!(charger.current_fault, Some(FaultType::CommunicationError));
         let restart = charger.restart.expect("O&M starts a timed restart");
         assert!(restart.automatic);
-        assert_eq!(restart.remaining_secs, kwt_engine::faults::VISIBLE_RESTART_SECS);
+        assert_eq!(
+            restart.remaining_secs,
+            kwt_engine::faults::VISIBLE_RESTART_SECS
+        );
         assert!(charger.fault_discovered);
     }
 }

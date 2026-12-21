@@ -88,7 +88,7 @@ impl<O> Charger<O> {
             && self.connectors.engaged.is_none()
             && !self.is_restarting()
             && !self.is_on_cooldown(action))
-            .then_some(action)
+        .then_some(action)
     }
 
     /// Called only once the host has accepted and started the power cycle.

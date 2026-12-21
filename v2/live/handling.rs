@@ -470,7 +470,11 @@ fn advance(
                     auto_remediated: false,
                 });
             }
-            if live && phase == PlugPhase::Stuck && unit.connectors.jammed && unit.connectors.retry.is_none() {
+            if live
+                && phase == PlugPhase::Stuck
+                && unit.connectors.jammed
+                && unit.connectors.retry.is_none()
+            {
                 let stance = visit.plan.service_stance();
                 let worker = match crew.present(&scene, pad, stance) {
                     Some(rescue::Arrival::Near(rate)) => {

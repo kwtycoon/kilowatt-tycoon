@@ -3,7 +3,8 @@ use bevy::prelude::*;
 pub use kwt_engine::faults::STAFF_DETECTION_DELAY_SECS;
 use kwt_engine::{
     faults::{
-        ChargerOperations, FaultConditions, FaultDepartures, FaultPace, Inspection, Monitoring, StationFaults, WearEvent,
+        ChargerOperations, FaultConditions, FaultDepartures, FaultPace, Inspection, Monitoring,
+        StationFaults, WearEvent,
     },
     rf::{RadioConditions, RadioSources},
 };
@@ -250,8 +251,10 @@ pub fn stochastic_fault_system(
                     auto_remediated: true,
                 });
             } else {
-                info!("Random incident on {} after {:.0} operating hours: {event:?}",
-                    charger.id, charger.operating_hours);
+                info!(
+                    "Random incident on {} after {:.0} operating hours: {event:?}",
+                    charger.id, charger.operating_hours
+                );
                 game_state.first_fault_seen = true;
             }
         },
@@ -273,19 +276,26 @@ pub fn guaranteed_day1_technician_fault_system(
         || game_clock.campaign_day() != 1
         || game_clock.day_ending
         || game_state.first_technician_fault_injected
-        || tutorial_state.as_ref().is_some_and(|ts| ts.current_step == Some(TutorialStep::FixCharger))
+        || tutorial_state
+            .as_ref()
+            .is_some_and(|ts| ts.current_step == Some(TutorialStep::FixCharger))
     {
         return;
     }
     let mut rng = rand::rng();
-    let target = *game_state.day1_fault_target_session.get_or_insert_with(|| rng.random_range(6..=10));
+    let target = *game_state
+        .day1_fault_target_session
+        .get_or_insert_with(|| rng.random_range(6..=10));
     let late = game_clock.game_time >= DAY_LENGTH_SECONDS * 2. / 3.;
     if !late && (game_clock.total_real_time < 15. || game_state.sessions_completed < target) {
         return;
     }
-    let candidates: Vec<_> = chargers.iter()
+    let candidates: Vec<_> = chargers
+        .iter()
         .filter(|(_, charger, owner)| {
-            multi_site.get_site(owner.site_id).is_some_and(|site| site.archetype == crate::resources::SiteArchetype::ParkingLot)
+            multi_site
+                .get_site(owner.site_id)
+                .is_some_and(|site| site.archetype == crate::resources::SiteArchetype::ParkingLot)
                 && (charger.is_charging || (late && charger.can_book()))
                 && !charger.reserved_for_service()
                 && charger.current_fault.is_none()
@@ -295,7 +305,11 @@ pub fn guaranteed_day1_technician_fault_system(
         .collect();
     let busy = candidates.iter().any(|(_, active)| *active);
     use rand::seq::IteratorRandom;
-    let Some((entity, _)) = candidates.into_iter().filter(|(_, active)| *active == busy).choose(&mut rng) else {
+    let Some((entity, _)) = candidates
+        .into_iter()
+        .filter(|(_, active)| *active == busy)
+        .choose(&mut rng)
+    else {
         return;
     };
     let (_, mut charger, _) = chargers.get_mut(entity).unwrap();
@@ -339,7 +353,8 @@ fn monitoring(tier: OemTier, staff: bool) -> Monitoring {
 fn start_monitored_restart(unit: &mut Charger) {
     use kwt_engine::faults::{RemoteResult, VISIBLE_RESTART_SECS};
     if let Some(action) = unit.automatic_restart()
-        && unit.begin_restart(action, VISIBLE_RESTART_SECS, rand::random()) == RemoteResult::Restarting
+        && unit.begin_restart(action, VISIBLE_RESTART_SECS, rand::random())
+            == RemoteResult::Restarting
     {
         unit.mark_automatic_restart();
     }
@@ -585,6 +600,4 @@ mod tests {
         assert!((charger_canopy_fault_multiplier(&uncovered, &grid) - 1.0).abs() < f32::EPSILON);
         assert!((charger_canopy_fault_multiplier(&floating, &grid) - 1.0).abs() < f32::EPSILON);
     }
-
-
 }

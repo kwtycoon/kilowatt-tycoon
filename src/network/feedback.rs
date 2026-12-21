@@ -134,7 +134,10 @@ impl Completion {
             // can be much later, once the existing lead has been released.
             Self::Withdraw(id) => outlet(id)?.disabled.then_some(Ok("Withdrawn from service")),
             Self::Rack(id, previous) => {
-                let job = frame.calendar.orders.values()
+                let job = frame
+                    .calendar
+                    .orders
+                    .values()
                     .filter(|j| j.charger_id == id && previous.is_none_or(|n| j.incident > n))
                     .min_by_key(|j| j.incident)?;
                 Self::Repair(id, job.incident, 1).reported(frame)
@@ -260,11 +263,18 @@ impl Request {
                         .and_then(|s| Operation::bind(SiteId(c.site), &s.outlets, input).ok())
                         .as_ref()
                         .map_or(Completion::Immediate, Completion::for_operation),
-                    Action::ServiceRack { .. } => c.charger_id.map_or(Completion::Immediate, |id| {
-                        let prior = frame.calendar.orders.values().filter(|j| j.charger_id == id)
-                            .map(|j| j.incident).max();
-                        Completion::Rack(id, prior)
-                    }),
+                    Action::ServiceRack { .. } => {
+                        c.charger_id.map_or(Completion::Immediate, |id| {
+                            let prior = frame
+                                .calendar
+                                .orders
+                                .values()
+                                .filter(|j| j.charger_id == id)
+                                .map(|j| j.incident)
+                                .max();
+                            Completion::Rack(id, prior)
+                        })
+                    }
                     Action::Dispatch { incident, .. } => {
                         c.charger_id.map_or(Completion::Immediate, |id| {
                             let attempt = frame

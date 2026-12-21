@@ -1,11 +1,11 @@
 //! Maintenance, exposure and wear. Random incidents use a host-supplied
 //! stream, so scripted stations can advance wear without rolling a fault.
+use super::FaultPace;
 use crate::{
     charger::{Charger, FaultType},
     grid::{PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER, SiteGrid},
 };
 use rand::Rng;
-use super::FaultPace;
 
 /// Game seconds a charger spends retrying or testing a new fault before
 /// the result stands. It comes before the quickest monitoring alert.
@@ -52,11 +52,17 @@ impl<O> Charger<O> {
         // Passive maintenance continues while an outlet is out of service.
         if let Some(s) = &site {
             let investment = s.maintenance_investment;
-            self.operating_hours =
-                (self.operating_hours - f64::from((investment / 30.).clamp(0., 1.) * hours)).max(0.);
+            self.operating_hours = (self.operating_hours
+                - f64::from((investment / 30.).clamp(0., 1.) * hours))
+            .max(0.);
             self.recover_reliability_maintenance((investment / 50.).clamp(0., 1.), hours);
         }
-        if self.connectors.jammed || self.is_disabled || self.isolated || self.reserved_for_service() || self.is_restarting() {
+        if self.connectors.jammed
+            || self.is_disabled
+            || self.isolated
+            || self.reserved_for_service()
+            || self.is_restarting()
+        {
             return None;
         }
         if let Some(fault) = self.current_fault {
@@ -67,8 +73,11 @@ impl<O> Charger<O> {
         self.hours_since_last_fault += f64::from(hours);
         let rng = rng?;
         let (pace, exposure) = site.map_or((FaultPace::Solo, 1.), |s| {
-            (s.pace, failure_rate_multiplier(s.maintenance_investment)
-                * charger_canopy_fault_multiplier(self, s.grid))
+            (
+                s.pace,
+                failure_rate_multiplier(s.maintenance_investment)
+                    * charger_canopy_fault_multiplier(self, s.grid),
+            )
         });
         // The connected per-tick probability is smaller than an f32 draw's
         // resolution. A rounded zero would otherwise count far too often.
@@ -87,9 +96,13 @@ impl<O> Charger<O> {
                 let modules = &mut self.rack.modules[..count];
                 // Pick the most stressed remaining path. Losing the last one
                 // interrupts the meter through the normal power interlock.
-                let (index, module) = modules.iter_mut().enumerate()
+                let (index, module) = modules
+                    .iter_mut()
+                    .enumerate()
                     .filter(|(_, m)| m.online())
-                    .max_by(|(_, a), (_, b)| a.heat.total_cmp(&b.heat).then(a.wear.total_cmp(&b.wear)))?;
+                    .max_by(|(_, a), (_, b)| {
+                        a.heat.total_cmp(&b.heat).then(a.wear.total_cmp(&b.wear))
+                    })?;
                 module.tripped = true;
                 self.rack.revision = self.rack.revision.wrapping_add(1);
                 WearEvent::ModuleTripped(index)
@@ -101,7 +114,12 @@ impl<O> Charger<O> {
 
     /// One local attempt. A ground test starts only after the lead has
     /// actually come out. Scripted faults bypass this random recovery.
-    fn run_self_test(&mut self, fault: FaultType, seconds: f32, rng: &mut dyn rand::RngCore) -> Option<WearEvent> {
+    fn run_self_test(
+        &mut self,
+        fault: FaultType,
+        seconds: f32,
+        rng: &mut dyn rand::RngCore,
+    ) -> Option<WearEvent> {
         let remaining = self.self_test.as_mut()?;
         if self.fault_is_detected || self.fault_discovered {
             self.self_test = None;

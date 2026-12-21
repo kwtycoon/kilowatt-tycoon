@@ -326,7 +326,9 @@ pub fn spawn_radial_menu(
             // === Right Button: Dispatch ===
             let right = RadialMenuAction::Dispatch;
             #[cfg(feature = "v2")]
-            let right = session.as_deref().and_then(|s| s.rack_offer(charger.grid_position))
+            let right = session
+                .as_deref()
+                .and_then(|s| s.rack_offer(charger.grid_position))
                 .map_or(right, RadialMenuAction::Rack);
             let dispatch_recommended = is_action_recommended(right, charger);
             let retry = requests.as_deref().is_some_and(|r| {
@@ -469,7 +471,10 @@ fn status(charger: &Charger, cut: bool) -> (String, Color) {
         );
     }
     if charger.rack_degraded() {
-        return (fault_text::reduced_power(charger), Color::srgb(1., 0.75, 0.25));
+        return (
+            fault_text::reduced_power(charger),
+            Color::srgb(1., 0.75, 0.25),
+        );
     }
     if !matches!(
         charger.state(),
@@ -830,8 +835,10 @@ pub fn is_action_enabled(
         }
         #[cfg(feature = "v2")]
         RadialMenuAction::Rack(offer) => {
-            charger.rack.revision == offer.revision && charger.rack_work() == Some(offer.work)
-                && (offer.max_cents == 0 || game_state.is_some_and(|s| s.cash * 100. >= offer.max_cents as f32))
+            charger.rack.revision == offer.revision
+                && charger.rack_work() == Some(offer.work)
+                && (offer.max_cents == 0
+                    || game_state.is_some_and(|s| s.cash * 100. >= offer.max_cents as f32))
         }
         RadialMenuAction::Dispatch => {
             // Button is enabled if charger needs a technician AND not already queued/being serviced

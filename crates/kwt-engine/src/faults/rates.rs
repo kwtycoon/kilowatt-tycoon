@@ -21,8 +21,22 @@ pub struct FaultRates {
     cable: u32,
 }
 
-const fn rates(per_day: f32, software_per_year: f32, hardware_per_year: f32, payment: u32, firmware: u32, cable: u32) -> FaultRates {
-    FaultRates { per_day, software_per_year, hardware_per_year, payment, firmware, cable }
+const fn rates(
+    per_day: f32,
+    software_per_year: f32,
+    hardware_per_year: f32,
+    payment: u32,
+    firmware: u32,
+    cable: u32,
+) -> FaultRates {
+    FaultRates {
+        per_day,
+        software_per_year,
+        hardware_per_year,
+        payment,
+        firmware,
+        cable,
+    }
 }
 
 static LEVEL_2: FaultRates = rates(0.05, 5., 0.6, 30, 45, 20);
@@ -46,8 +60,10 @@ impl FaultRates {
     pub fn pick(&self, pace: FaultPace, roll: f64) -> Option<FaultType> {
         let software = f64::from(self.payment + self.firmware);
         let share = match pace {
-            FaultPace::Connected => f64::from(self.software_per_year) /
-                (f64::from(self.software_per_year) + f64::from(self.hardware_per_year)),
+            FaultPace::Connected => {
+                f64::from(self.software_per_year)
+                    / (f64::from(self.software_per_year) + f64::from(self.hardware_per_year))
+            }
             _ => software / 100.,
         };
         if roll < share {
@@ -60,7 +76,9 @@ impl FaultRates {
         let hardware = (roll - share) / (1. - share) * (100. - software);
         if hardware < 5. {
             Some(FaultType::GroundFault)
-        } else if hardware < f64::from(5 + self.cable) || software + f64::from(5 + self.cable) == 100. {
+        } else if hardware < f64::from(5 + self.cable)
+            || software + f64::from(5 + self.cable) == 100.
+        {
             Some(FaultType::CableDamage)
         } else {
             None

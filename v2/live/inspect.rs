@@ -254,7 +254,10 @@ fn sections(
             text.set_if_neq(Text::new(caption));
         }
     }
-    let rack = session.as_deref().and_then(|s| s.rack_offer(charger.grid_position)).is_some();
+    let rack = session
+        .as_deref()
+        .and_then(|s| s.rack_offer(charger.grid_position))
+        .is_some();
     let fault = charger.current_fault.is_some()
         || tech.is_charger_queued(entity)
         || charger.connectors.callout.is_some();
@@ -583,23 +586,25 @@ fn mount(
                                 ));
                             });
                         });
-                        service.spawn((Section::ServiceActions, row())).with_children(|r| {
-                            for action in [Action::Reboot, Action::Dispatch] {
-                                r.spawn((
-                                    button(true, 38.),
-                                    RadialMenuButton { action },
-                                    Name::new(if action == Action::Reboot {
-                                        "Reboot charger"
-                                    } else {
-                                        "Dispatch technician"
-                                    }),
-                                ))
-                                .with_children(|button| {
-                                    ButtonIcon::Lock.spawn(button, &assets);
-                                    button.spawn(label(font, "", 14., PAPER));
-                                });
-                            }
-                        });
+                        service
+                            .spawn((Section::ServiceActions, row()))
+                            .with_children(|r| {
+                                for action in [Action::Reboot, Action::Dispatch] {
+                                    r.spawn((
+                                        button(true, 38.),
+                                        RadialMenuButton { action },
+                                        Name::new(if action == Action::Reboot {
+                                            "Reboot charger"
+                                        } else {
+                                            "Dispatch technician"
+                                        }),
+                                    ))
+                                    .with_children(|button| {
+                                        ButtonIcon::Lock.spawn(button, &assets);
+                                        button.spawn(label(font, "", 14., PAPER));
+                                    });
+                                }
+                            });
                     });
                 panel.spawn(row()).with_children(|r| {
                     r.spawn((
@@ -1021,7 +1026,7 @@ fn software_faults_offer_a_restart_and_never_call_the_fault_offline() {
         remaining_secs: 1.4,
         total_secs: 2.,
         clears: true,
-            automatic: false,
+        automatic: false,
     });
     let (text, color) = software_guidance(&c, FaultType::PaymentError, None);
     assert_eq!(text, "Payment Error. Restarting... 2 s.");
@@ -1207,7 +1212,11 @@ fn refresh(
             Field::Reliability if c.rack_spec().count > 0 => {
                 let spec = c.rack_spec();
                 let label = if c.rack_degraded() {
-                    format!("{:.1} of {:.1} kW", c.conversion().capacity_kw, spec.nominal_kw())
+                    format!(
+                        "{:.1} of {:.1} kW",
+                        c.conversion().capacity_kw,
+                        spec.nominal_kw()
+                    )
                 } else if c.flow.output_kw > 0. {
                     format!(
                         "Loss  {:.1} kW",
@@ -1355,8 +1364,11 @@ fn refresh(
                 ),
                 WARNING,
             ),
-            Field::Guidance if c.current_fault.is_none()
-                && (c.rack_degraded() || c.rack.filter_due() || c.connectors.callout.is_some()) =>
+            Field::Guidance
+                if c.current_fault.is_none()
+                    && (c.rack_degraded()
+                        || c.rack.filter_due()
+                        || c.connectors.callout.is_some()) =>
             {
                 guidance(c, queued, name, rate, !mode.connected)
             }
@@ -1522,7 +1534,9 @@ fn style_buttons(
     let Ok(c) = chargers.get(entity) else { return };
     let tech = &orders.tech;
     let restricted = ui::station_restriction(session.as_deref()).is_some();
-    let rack = session.as_deref().and_then(|s| s.rack_offer(c.grid_position));
+    let rack = session
+        .as_deref()
+        .and_then(|s| s.rack_offer(c.grid_position));
     let helping = mode.connected
         && c.connectors.jammed
         && (patrol.walking_to(entity)

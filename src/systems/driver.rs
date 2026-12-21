@@ -402,10 +402,18 @@ pub fn charging_system(
 
             if delivery.complete {
                 let quiet = super::charger::incident_pace(&game_clock, site_state)
-                    == kwt_engine::faults::FaultPace::Quiet && charger.connector_jam_chance < 1.;
-                let jammed = check_connector_jam(charger, game_clock.total_game_time, tutorial_fix_active || quiet);
+                    == kwt_engine::faults::FaultPace::Quiet
+                    && charger.connector_jam_chance < 1.;
+                let jammed = check_connector_jam(
+                    charger,
+                    game_clock.total_game_time,
+                    tutorial_fix_active || quiet,
+                );
                 let completion = driver.complete_visit(charger);
-                if jammed && completion == Completion::Assisted && charger.connectors.retry.is_none() {
+                if jammed
+                    && completion == Completion::Assisted
+                    && charger.connectors.retry.is_none()
+                {
                     fault_events.write(ChargerFaultEvent {
                         charger_entity,
                         charger_id: charger.id.clone(),

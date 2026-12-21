@@ -69,9 +69,17 @@ fn offline_chargers_keep_selling_and_report_their_faults_once_the_link_returns()
     s.site_mut().grid.amenities.clear();
     s.step();
     assert_eq!(links(&s), [LinkState::Online; 2]);
-    assert!(units.iter(s.world()).all(|c| c.is_restarting() && c.fault_is_detected));
+    assert!(
+        units
+            .iter(s.world())
+            .all(|c| c.is_restarting() && c.fault_is_detected)
+    );
     for _ in 0..61 * HZ {
         s.step();
     }
-    assert!(units.iter(s.world()).all(|c| c.current_fault.is_none() && c.automatic_fix));
+    assert!(
+        units
+            .iter(s.world())
+            .all(|c| c.current_fault.is_none() && c.automatic_fix)
+    );
 }

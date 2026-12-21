@@ -4,8 +4,8 @@ use kwt_engine::{
     charger::{Charger, FaultType, RemoteAction},
     driver::{Driver, DriverState, FaultRetry},
     faults::{
-        ChargerOperations, FaultConditions, FaultDepartures, Inspection, Monitoring, StationFaults,
-        FaultPace, WearEvent,
+        ChargerOperations, FaultConditions, FaultDepartures, FaultPace, Inspection, Monitoring,
+        StationFaults, WearEvent,
     },
     grid::{ChargerPadType, SiteGrid},
     rf::LinkState,
@@ -255,15 +255,30 @@ fn a_self_test_waits_for_unplug_and_gets_only_one_attempt_before_inspection() {
     c.connectors.engaged = Some(0);
     let mut rng = Rolls(vec![0, (0.67 * u32::MAX as f64) as u32, 0].into_iter());
     let ground = FaultType::GroundFault;
-    assert_eq!(c.advance_wear(1., 0., None, Some(&mut rng)), Some(WearEvent::Fault(ground)));
+    assert_eq!(
+        c.advance_wear(1., 0., None, Some(&mut rng)),
+        Some(WearEvent::Fault(ground))
+    );
     assert!(c.connectors.interrupted);
-    let policy = Monitoring { delay_secs: Some(0.), ..default() };
+    let policy = Monitoring {
+        delay_secs: Some(0.),
+        ..default()
+    };
     assert_eq!(c.advance_wear(1., 3600., None, Some(&mut rng)), None);
     assert_eq!(c.self_test, Some(SELF_TEST_SECS));
-    assert!(c.inspect_fault(Entity::PLACEHOLDER, 3600., policy, Inspection::Tick).is_none());
+    assert!(
+        c.inspect_fault(Entity::PLACEHOLDER, 3600., policy, Inspection::Tick)
+            .is_none()
+    );
     c.release_connector(3600.);
-    assert_eq!(c.advance_wear(4. / 3600., 3604., None, Some(&mut rng)), None);
-    assert_eq!(c.advance_wear(2. / 3600., 3606., None, Some(&mut rng)), Some(WearEvent::Recovered(ground)));
+    assert_eq!(
+        c.advance_wear(4. / 3600., 3604., None, Some(&mut rng)),
+        None
+    );
+    assert_eq!(
+        c.advance_wear(2. / 3600., 3606., None, Some(&mut rng)),
+        Some(WearEvent::Recovered(ground))
+    );
     assert!(c.can_book() && c.automatic_fix);
     let mut rng = Rolls(vec![0, 0, u32::MAX].into_iter());
     c.advance_wear(1., 4000., None, Some(&mut rng));
@@ -271,7 +286,10 @@ fn a_self_test_waits_for_unplug_and_gets_only_one_attempt_before_inspection() {
         assert_eq!(c.advance_wear(10. / 3600., t, None, Some(&mut rng)), None);
     }
     assert!(c.self_test.is_none() && !c.automatic_fix);
-    assert!(c.inspect_fault(Entity::PLACEHOLDER, 4030., policy, Inspection::Tick).is_some());
+    assert!(
+        c.inspect_fault(Entity::PLACEHOLDER, 4030., policy, Inspection::Tick)
+            .is_some()
+    );
     assert_eq!(c.current_fault, Some(FaultType::PaymentError));
 }
 
@@ -280,9 +298,14 @@ fn monitoring_waits_for_payment_then_escalates_once_and_stops() {
     use RemoteAction::*;
     use kwt_engine::faults::{RemoteResult, RestartOutcome};
     let mut c = active();
-    let policy = Monitoring { delay_secs: Some(10.), remote_recovery: Some(1.5), ..default() };
+    let policy = Monitoring {
+        delay_secs: Some(10.),
+        remote_recovery: Some(1.5),
+        ..default()
+    };
     c.inject_fault(FaultType::PaymentError, 0.);
-    c.inspect_fault(Entity::PLACEHOLDER, 10., policy, Inspection::Tick).unwrap();
+    c.inspect_fault(Entity::PLACEHOLDER, 10., policy, Inspection::Tick)
+        .unwrap();
     assert!(c.is_operational() && c.automatic_restart().is_none());
     c.stop_session();
     c.link = LinkState::Offline;
@@ -293,7 +316,10 @@ fn monitoring_waits_for_payment_then_escalates_once_and_stops() {
         assert_eq!(c.begin_restart(action, 2., 0.99), RemoteResult::Restarting);
         c.mark_automatic_restart();
         assert!(c.automatic_restart().is_none());
-        assert_eq!(c.advance_restart(2.), Some(RestartOutcome::Failed(FaultType::PaymentError)));
+        assert_eq!(
+            c.advance_restart(2.),
+            Some(RestartOutcome::Failed(FaultType::PaymentError))
+        );
         c.update_cooldowns(200.);
         c.inspect_fault(Entity::PLACEHOLDER, 210., policy, Inspection::Tick);
     }
@@ -302,16 +328,26 @@ fn monitoring_waits_for_payment_then_escalates_once_and_stops() {
     c.inject_fault(FaultType::FirmwareFault, 230.);
     c.inspect_fault(Entity::PLACEHOLDER, 250., policy, Inspection::Tick);
     assert_eq!(c.automatic_restart(), Some(HardReboot));
-    assert_eq!(c.begin_restart(SoftReboot, 2., 0.), RemoteResult::Restarting);
-    assert_eq!(c.advance_restart(2.), Some(RestartOutcome::Failed(FaultType::FirmwareFault)));
+    assert_eq!(
+        c.begin_restart(SoftReboot, 2., 0.),
+        RemoteResult::Restarting
+    );
+    assert_eq!(
+        c.advance_restart(2.),
+        Some(RestartOutcome::Failed(FaultType::FirmwareFault))
+    );
 }
 
 #[test]
 fn annual_rates_and_the_model_mix_hold_on_both_clocks() {
     use ChargerPadType::*;
     for (model, target) in [
-        (L2,[45,30,0,20,5]), (DCFC50,[40,25,15,15,5]), (DCFC100,[40,25,15,15,5]),
-        (DCFC150,[40,25,15,15,5]), (DCFC350,[35,20,22,18,5]), (MCS1000,[30,10,25,30,5]),
+        (L2, [45, 30, 0, 20, 5]),
+        (DCFC50, [40, 25, 15, 15, 5]),
+        (DCFC100, [40, 25, 15, 15, 5]),
+        (DCFC150, [40, 25, 15, 15, 5]),
+        (DCFC350, [35, 20, 22, 18, 5]),
+        (MCS1000, [30, 10, 25, 30, 5]),
     ] {
         let c = Charger::<()>::from_pad((1, 1), model, 1);
         let rates = c.fault_rates();
@@ -328,10 +364,18 @@ fn annual_rates_and_the_model_mix_hold_on_both_clocks() {
             counts[j] += 1;
         }
         assert_eq!(counts, target, "{model:?}");
-        let annual = c.fault_probability_at(FaultPace::Connected, 1./108000.) * 108000. * 24. * 365.;
-        let short = (0..10000).filter(|i| rates.pick(FaultPace::Connected, (*i as f64 + 0.5) / 10000.).is_some_and(|f| !f.requires_technician())).count() as f64 / 10000.;
+        let annual =
+            c.fault_probability_at(FaultPace::Connected, 1. / 108000.) * 108000. * 24. * 365.;
+        let short = (0..10000)
+            .filter(|i| {
+                rates
+                    .pick(FaultPace::Connected, (*i as f64 + 0.5) / 10000.)
+                    .is_some_and(|f| !f.requires_technician())
+            })
+            .count() as f64
+            / 10000.;
         assert!((4.0..20.).contains(&(annual * short)));
-        assert!((0.5..1.5).contains(&(annual * (1.-short))));
+        assert!((0.5..1.5).contains(&(annual * (1. - short))));
         assert!(annual < c.fault_probability_at(FaultPace::Solo, 24.) * 365.);
         assert_eq!(c.fault_probability_at(FaultPace::Quiet, 24.), 0.);
     }
@@ -622,7 +666,15 @@ fn a_driver_gets_one_pull_before_the_latch_is_reported_and_no_idle_fees() {
         let roll = if clears { 1.5 * odds } else { 0.5 * odds };
         let mut rng = Rolls(vec![(roll * u32::MAX as f32) as u32].into_iter());
         assert!(c.check_connector_jam(1., &mut rng));
-        c.close_meter(&mut Driver { charge_received_kwh: 1., ..default() }, 1., 0.6, None);
+        c.close_meter(
+            &mut Driver {
+                charge_received_kwh: 1.,
+                ..default()
+            },
+            1.,
+            0.6,
+            None,
+        );
         c.begin_idle(1., 2.);
         assert!(c.idle.is_none());
         c.report_stuck_connector(2.);
@@ -631,7 +683,10 @@ fn a_driver_gets_one_pull_before_the_latch_is_reported_and_no_idle_fees() {
         let mut c: Charger = serde_json::from_str(&serde_json::to_string(&c).unwrap()).unwrap();
         assert_eq!(c.retry_release(RETRY / 2., 3.), !clears);
         assert_eq!(c.connectors.jammed, !clears);
-        assert_eq!(c.current_fault, (!clears).then_some(FaultType::StuckConnector));
+        assert_eq!(
+            c.current_fault,
+            (!clears).then_some(FaultType::StuckConnector)
+        );
         assert!(!c.retry_release(1., 4.));
         if !clears {
             c.repair_connector(FaultType::StuckConnector);
@@ -647,7 +702,10 @@ fn two_different_cars_have_to_fail_before_the_charger_is_taken_out_of_service() 
     let mut c = Charger::<()>::from_pad((1, 1), ChargerPadType::DCFC150, 1);
     assert!((c.communication_chance() - 0.02).abs() < 0.00001);
     for (car, expected) in [("A", Rejected), ("A", Rejected), ("B", Faulted)] {
-        let mut driver = Driver {evcc_id: car.into(), ..default()};
+        let mut driver = Driver {
+            evcc_id: car.into(),
+            ..default()
+        };
         c.next_connection_roll = Some(0.0199);
         assert_eq!(c.handshake(&mut driver, 1.), Waiting);
         assert!(c.current_fault.is_none() && !c.is_charging);
@@ -669,7 +727,10 @@ fn disabling_waits_for_the_plug_and_enabling_does_not_depend_on_tier_or_link() {
     let mut c = active();
     c.mate_connector(0, 10.);
     c.tier = kwt_engine::charger::ChargerTier::Value;
-    assert_eq!(c.remote_action(RemoteAction::Disable, 1.), RemoteResult::Disabled);
+    assert_eq!(
+        c.remote_action(RemoteAction::Disable, 1.),
+        RemoteResult::Disabled
+    );
     c.enforce_state(1.);
     assert!(c.is_operational() && !c.can_accept_driver());
     c.stop_session();
@@ -679,6 +740,9 @@ fn disabling_waits_for_the_plug_and_enabling_does_not_depend_on_tier_or_link() {
     c.enforce_state(3.);
     assert!(c.is_disabled && !c.disabling);
     c.link = LinkState::Offline;
-    assert_eq!(c.remote_action(RemoteAction::Enable, 1.), RemoteResult::Enabled);
+    assert_eq!(
+        c.remote_action(RemoteAction::Enable, 1.),
+        RemoteResult::Enabled
+    );
     assert!(!c.is_disabled && !c.can_accept_driver());
 }

@@ -37,7 +37,11 @@ pub fn theft_probability(challenge: u8, hour: u32, hours: f32) -> f32 {
         4 => 10.,
         _ => 7.,
     };
-    let weight = if (5..22).contains(&hour) { 1. } else { NIGHT_MULTIPLIER };
+    let weight = if (5..22).contains(&hour) {
+        1.
+    } else {
+        NIGHT_MULTIPLIER
+    };
     weight * hours / ((17. + 7. * NIGHT_MULTIPLIER) * interval_days)
 }
 
@@ -85,10 +89,13 @@ pub fn cable_theft_system(
         return;
     }
 
-    if game_clock.campaign_day() <= 3 && site_state.archetype == crate::resources::SiteArchetype::ParkingLot {
+    if game_clock.campaign_day() <= 3
+        && site_state.archetype == crate::resources::SiteArchetype::ParkingLot
+    {
         return;
     }
-    let mut site_chance = theft_probability(site_state.challenge_level, game_clock.hour(), delta_hours);
+    let mut site_chance =
+        theft_probability(site_state.challenge_level, game_clock.hour(), delta_hours);
 
     // Each security system multiplies spawn chance by 0.25 (diminishing returns)
     let cam_count = site_state.grid.security_system_count();

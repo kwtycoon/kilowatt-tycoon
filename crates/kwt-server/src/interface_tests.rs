@@ -1061,7 +1061,10 @@ fn a_payment_fault_lets_the_car_finish_and_keeps_token_service_available() {
     step_until(&mut n, |n| first(n).contact.is_none());
     assert_eq!(first(&n).receipts, 1);
     assert_eq!(first(&n).status, ChargerStatus::Available);
-    assert_eq!(n.outlet(charger).unwrap().active_fault, Some(FaultType::PaymentError));
+    assert_eq!(
+        n.outlet(charger).unwrap().active_fault,
+        Some(FaultType::PaymentError)
+    );
 }
 
 #[test]
@@ -1332,10 +1335,22 @@ fn monitoring_runs_one_real_cycle_and_survives_restore() {
     assert_eq!(first(&n).status, ChargerStatus::Available);
     assert_eq!(first(&n).active_fault, None);
     let events = n.events_since(cursor).unwrap().events;
-    let raised = events.iter().find(|e| e.event == Transition::FaultRaised { charger, fault }).unwrap();
-    let cleared: Vec<_> = events.iter().filter(|e| e.event == Transition::FaultCleared {
-        charger, fault, reported: true, automatic: true
-    }).collect();
+    let raised = events
+        .iter()
+        .find(|e| e.event == Transition::FaultRaised { charger, fault })
+        .unwrap();
+    let cleared: Vec<_> = events
+        .iter()
+        .filter(|e| {
+            e.event
+                == Transition::FaultCleared {
+                    charger,
+                    fault,
+                    reported: true,
+                    automatic: true,
+                }
+        })
+        .collect();
     assert_eq!(cleared.len(), 1);
     assert_eq!(cleared[0].tick - raised.tick, ResetMode::Soft.ticks());
 }
@@ -1497,10 +1512,17 @@ fn a_bad_card_reader_allows_a_new_token_but_still_requires_approval() {
     let mut n = network(true);
     let station = n.sites.get_mut(&1).unwrap();
     let id = station.entity(0).unwrap();
-    station.world_mut().get_mut::<Charger>(id).unwrap().inject_fault(FaultType::PaymentError, 0.);
+    station
+        .world_mut()
+        .get_mut::<Charger>(id)
+        .unwrap()
+        .inject_fault(FaultType::PaymentError, 0.);
     let Contact { visit, attempt, .. } = waiting(&mut n);
     assert_eq!(first(&n).wh, 0.);
-    assert_eq!(issue(&mut n, Operation::Start {attempt, visit}).status, Pending);
+    assert_eq!(
+        issue(&mut n, Operation::Start { attempt, visit }).status,
+        Pending
+    );
     step_until(&mut n, |n| first(n).kw > 0.);
     assert_eq!(first(&n).active_fault, Some(FaultType::PaymentError));
     step_until(&mut n, |n| first(n).contact.is_none());

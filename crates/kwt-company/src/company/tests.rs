@@ -50,7 +50,8 @@ mod rack {
                 repair_ticks: 3 * HZ as u32,
             }),
             ..Default::default()
-        }).unwrap();
+        })
+        .unwrap();
         host.step();
         host
     }
@@ -70,8 +71,14 @@ mod rack {
         let site = &snapshot.sites[0];
         let offer = site.property.rack_offers[0].unwrap();
         assert_eq!(offer.work, work);
-        GameCommand::bind(snapshot.network_id, 1, site.installation, &site.outlets,
-            Action::ServiceRack { outlet: 0, offer }).unwrap()
+        GameCommand::bind(
+            snapshot.network_id,
+            1,
+            site.installation,
+            &site.outlets,
+            Action::ServiceRack { outlet: 0, offer },
+        )
+        .unwrap()
     }
 
     #[test]
@@ -86,7 +93,9 @@ mod rack {
         };
         alter(&mut host, trip);
         assert_eq!(frame(&mut host).sites[0].property.rack_offers[0], None);
-        for _ in 0..50 * HZ { host.step(); }
+        for _ in 0..50 * HZ {
+            host.step();
+        }
         let old = bind(&mut host, RackWork::Reset);
         host = Company::restore(&host.checkpoint().unwrap()).unwrap();
         let cash = host.campaign.game.cash;
@@ -100,13 +109,19 @@ mod rack {
         host.play(&next).unwrap();
         assert!(host.play(&next).is_err());
         assert!(frame(&mut host).sites[0].property.cabinets[0].rack_degraded());
-        for _ in 0..65 * HZ { host.step(); }
+        for _ in 0..65 * HZ {
+            host.step();
+        }
         assert!(!frame(&mut host).sites[0].property.cabinets[0].rack_degraded());
     }
 
     #[test]
     fn rack_quotes_hold_one_bay_and_settle_once_across_restores() {
-        for work in [RackWork::CleanFilter, RackWork::ReplaceFilter, RackWork::ServiceModules] {
+        for work in [
+            RackWork::CleanFilter,
+            RackWork::ReplaceFilter,
+            RackWork::ServiceModules,
+        ] {
             let mut host = game();
             alter(&mut host, |c| match work {
                 RackWork::ServiceModules => c.rack.modules[0].wear = 0.91,
@@ -118,7 +133,9 @@ mod rack {
             });
             let command = bind(&mut host, work);
             let mut altered = command.clone();
-            let Action::ServiceRack { ref mut offer, .. } = altered.action else { unreachable!() };
+            let Action::ServiceRack { ref mut offer, .. } = altered.action else {
+                unreachable!()
+            };
             let ceiling = i64::from(offer.max_cents);
             offer.max_cents -= 1;
             assert!(host.play(&altered).is_err());
@@ -133,14 +150,18 @@ mod rack {
                     host = Company::restore(&host.checkpoint().unwrap()).unwrap();
                 }
                 host.step();
-                if host.network.calendar.orders.values().next().unwrap().status == Status::Resolved {
+                if host.network.calendar.orders.values().next().unwrap().status == Status::Resolved
+                {
                     break;
                 }
             }
             let job = host.network.calendar.orders.values().next().unwrap();
             assert_eq!(job.status, Status::Resolved, "{work:?}");
             let invoice = job.invoice_cents.unwrap();
-            assert!((1..=ceiling).contains(&invoice), "{work:?} {invoice} vs {ceiling}");
+            assert!(
+                (1..=ceiling).contains(&invoice),
+                "{work:?} {invoice} vs {ceiling}"
+            );
             assert_eq!(host.business_report().repair_cost_cents, invoice);
             let unit = &frame(&mut host).sites[0].property.cabinets[0];
             assert!(unit.can_book() && !unit.rack_degraded() && !unit.rack.filter_due());
@@ -160,9 +181,13 @@ mod rack {
         let command = bind(&mut host, RackWork::CleanFilter);
         host.play(&command).unwrap();
         let order = host.network.calendar.orders.values().next().unwrap();
-        host.network.apply(&Command::Dispatch {
-            id: order.id.clone(), revision: order.revision, window: None,
-        }).unwrap();
+        host.network
+            .apply(&Command::Dispatch {
+                id: order.id.clone(),
+                revision: order.revision,
+                window: None,
+            })
+            .unwrap();
         assert!(frame(&mut host).sites[0].property.cabinets[0].can_book());
         assert_eq!(host.business_report().repair_cost_cents, 0);
     }
@@ -851,7 +876,10 @@ fn stuck_visit_has_one_responder_and_a_free_release_survives_restore() {
             .values()
             .any(|v| v.stage == "stuck")
     );
-    let unit = station.world().get::<Charger>(station.entity(0).unwrap()).unwrap();
+    let unit = station
+        .world()
+        .get::<Charger>(station.entity(0).unwrap())
+        .unwrap();
     assert!(unit.idle.is_none(), "a trapped driver owes no idle fee");
     let metered_revenue = unit.total_revenue;
     assert!(metered_revenue > 0.);
@@ -934,7 +962,10 @@ fn stuck_visit_has_one_responder_and_a_free_release_survives_restore() {
     assert_eq!(host.network.sites[&1].observations().exits, 1);
     assert_eq!(host.network.sites[&1].incident(0), None);
     assert!(!host.network.sites[&1].observations().outlets[0].jammed);
-    assert_eq!(host.network.sites[&1].observations().outlets[0].revenue, metered_revenue);
+    assert_eq!(
+        host.network.sites[&1].observations().outlets[0].revenue,
+        metered_revenue
+    );
     assert!(host.network.calendar.orders.is_empty());
     assert_eq!(host.campaign.sites.owned_sites[&SiteId(1)].parts_cart, cart);
     assert_eq!(host.execute_game(&release).status, CommandStatus::Rejected);

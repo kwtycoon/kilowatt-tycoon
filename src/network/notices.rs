@@ -52,9 +52,9 @@ pub(super) fn validate(frame: &Snapshot) -> Result<(), String> {
     for item in &company.activity {
         let valid = match &item.event {
             Fact::Station(e) => e.charger().is_none_or(|c| Some(c.location.0) == item.site),
-            Fact::RackReset(charger) | Fact::Service { charger, .. } | Fact::IdleFee { charger, .. } => {
-                Some(charger.location.0) == item.site
-            }
+            Fact::RackReset(charger)
+            | Fact::Service { charger, .. }
+            | Fact::IdleFee { charger, .. } => Some(charger.location.0) == item.site,
             Fact::Achievement(_) => item.site.is_none(),
             _ => item.site.is_some(),
         };
@@ -171,7 +171,11 @@ fn station_notice(event: &Transition, site: &Site) -> Option<(ToastNotification,
             }
             return Some((msg, true));
         }
-        FaultCleared { automatic: true, fault, .. } => {
+        FaultCleared {
+            automatic: true,
+            fault,
+            ..
+        } => {
             format!("{} cleared automatically", fault.display_name())
         }
         FaultCleared {
@@ -214,9 +218,12 @@ fn station_notice(event: &Transition, site: &Site) -> Option<(ToastNotification,
                 .iter()
                 .find(|o| o.charger_id == *charger && o.fault_reported)
                 .and_then(|o| Some((o.active_fault?, o.fault_revision)))
-                .filter(|_| *powered && cabinet(*charger, site).is_none_or(|unit| {
-                    unit.automatic_restart().is_none() && !unit.is_restarting()
-                }));
+                .filter(|_| {
+                    *powered
+                        && cabinet(*charger, site).is_none_or(|unit| {
+                            unit.automatic_restart().is_none() && !unit.is_restarting()
+                        })
+                });
             let Some((fault, revision)) = failed else {
                 let detail = if *powered {
                     "Power restored"
@@ -361,7 +368,11 @@ fn format_notice(item: &Activity, site: Option<&Site>) -> Option<(ToastNotificat
             )
         }
         Fact::RackReset(charger) => (
-            ToastNotification::new(NoticeKind::Confirmed, station_label(*charger, site?), "Cooled modules reset"),
+            ToastNotification::new(
+                NoticeKind::Confirmed,
+                station_label(*charger, site?),
+                "Cooled modules reset",
+            ),
             false,
         ),
         Fact::Service { charger, status } => {

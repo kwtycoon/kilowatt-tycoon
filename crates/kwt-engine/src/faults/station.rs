@@ -72,7 +72,10 @@ impl<O: Send + Sync + 'static> StationFaults<'_, '_, O> {
             });
         for (id, mut unit, owner) in ordered {
             let site = conditions(owner.site_id);
-            if site.as_ref().is_some_and(|s| s.pace == super::FaultPace::Quiet) {
+            if site
+                .as_ref()
+                .is_some_and(|s| s.pace == super::FaultPace::Quiet)
+            {
                 unit.next_connection_roll = None;
             } else if unit.next_connection_roll.is_none() {
                 unit.next_connection_roll = Some(rand::Rng::random(rng));
@@ -92,7 +95,9 @@ impl<O: Send + Sync + 'static> StationFaults<'_, '_, O> {
     ) {
         for (id, mut unit, owner) in &mut self.units {
             if unit.current_fault.is_some() {
-                if let Some(event) = unit.inspect_fault(id, now, policy(owner.site_id), Inspection::Tick) {
+                if let Some(event) =
+                    unit.inspect_fault(id, now, policy(owner.site_id), Inspection::Tick)
+                {
                     report(owner.site_id, event);
                 }
                 after_inspection(&mut unit);
@@ -126,9 +131,7 @@ impl<O: Send + Sync + 'static> FaultDepartures<'_, '_, O> {
             }
             for (id, mut driver) in &mut self.drivers {
                 // An interrupted charge is billed before the driver leaves.
-                if driver.state == DriverState::Charging
-                    && unit.connectors.interrupted
-                {
+                if driver.state == DriverState::Charging && unit.connectors.interrupted {
                     continue;
                 }
                 if let Some(event) = driver.eject_on_fault(id, entity) {

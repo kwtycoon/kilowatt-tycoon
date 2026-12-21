@@ -192,11 +192,12 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
             || !self
                 .active_for_charger(event.charger_entity)
                 .is_some_and(|r| {
-                    r.id == event.request_id && match r.job(c, site) {
-                        Some(Job::Fault(_)) => c.connectors.callout.is_none(),
-                        Some(Job::Service(_)) => c.connectors.callout == Some(r.id),
-                        None => false,
-                    }
+                    r.id == event.request_id
+                        && match r.job(c, site) {
+                            Some(Job::Fault(_)) => c.connectors.callout.is_none(),
+                            Some(Job::Service(_)) => c.connectors.callout == Some(r.id),
+                            None => false,
+                        }
                 })
         {
             return false;
@@ -448,7 +449,12 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
         booking: Booking<R>,
         now: f32,
     ) -> Option<RepairRequestId> {
-        let Booking { entity, site, occupied, .. } = booking;
+        let Booking {
+            entity,
+            site,
+            occupied,
+            ..
+        } = booking;
         if tech.is_charger_queued(entity) {
             return None;
         }
@@ -472,7 +478,13 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
         booking: Booking<R>,
         now: f32,
     ) -> Option<RepairRequestId> {
-        let Booking { entity, site, request, estimate, .. } = booking;
+        let Booking {
+            entity,
+            site,
+            request,
+            estimate,
+            ..
+        } = booking;
         if !estimate.installed(c) || c.connectors.callout.is_some() {
             return None;
         }

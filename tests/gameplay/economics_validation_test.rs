@@ -1290,7 +1290,9 @@ fn test_maintenance_opex_is_real_cost() {
 // ============ Cable Theft Rebalance Tests ============
 
 fn attempts_per_day(level: u8) -> f32 {
-    (0..24).map(|hour| kilowatt_tycoon::systems::theft_probability(level, hour, 1.)).sum()
+    (0..24)
+        .map(|hour| kilowatt_tycoon::systems::theft_probability(level, hour, 1.))
+        .sum()
 }
 
 #[test]

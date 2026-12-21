@@ -51,7 +51,9 @@ pub fn car_outcome(c: &Charger) -> Option<String> {
 pub fn fault_detail(c: &Charger, fault: FaultType, hero: &str) -> String {
     let step = if c.restart.is_some_and(|r| r.automatic) {
         "O&M restarting".into()
-    } else if matches!(c.recovery, kwt_engine::faults::Recovery::Pending(_)) && c.link != LinkState::Offline {
+    } else if matches!(c.recovery, kwt_engine::faults::Recovery::Pending(_))
+        && c.link != LinkState::Offline
+    {
         "O&M restart queued".into()
     } else {
         next_step(fault, c.link == LinkState::Offline, hero)
@@ -63,8 +65,16 @@ pub fn fault_detail(c: &Charger, fault: FaultType, hero: &str) -> String {
 }
 
 pub fn reduced_power(c: &Charger) -> String {
-    let state = if c.rack_offline() { "No power" } else { "Reduced power" };
-    format!("{state} · {:.1} of {:.1} kW", c.conversion().capacity_kw, c.rack_spec().nominal_kw())
+    let state = if c.rack_offline() {
+        "No power"
+    } else {
+        "Reduced power"
+    };
+    format!(
+        "{state} · {:.1} of {:.1} kW",
+        c.conversion().capacity_kw,
+        c.rack_spec().nominal_kw()
+    )
 }
 
 #[cfg(feature = "v2")]

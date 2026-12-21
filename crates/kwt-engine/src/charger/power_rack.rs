@@ -50,13 +50,18 @@ impl<O> Charger<O> {
 
     pub fn rack_work(&self) -> Option<RackWork> {
         let count = self.rack_spec().count;
-        if count == 0 || self.is_restarting() || self.reserved_for_service()
-            || self.current_fault.is_some() || self.connectors.jammed
+        if count == 0
+            || self.is_restarting()
+            || self.reserved_for_service()
+            || self.current_fault.is_some()
+            || self.connectors.jammed
         {
             return None;
         }
-        if self.cooled_trip() && self.link != crate::rf::LinkState::Offline
-            && !self.isolated && !self.is_disabled
+        if self.cooled_trip()
+            && self.link != crate::rf::LinkState::Offline
+            && !self.isolated
+            && !self.is_disabled
         {
             return Some(RackWork::Reset);
         }
@@ -71,7 +76,10 @@ impl<O> Charger<O> {
                 RackWork::CleanFilter
             });
         }
-        modules.iter().any(|m| m.worn() || m.isolated).then_some(RackWork::ServiceModules)
+        modules
+            .iter()
+            .any(|m| m.worn() || m.isolated)
+            .then_some(RackWork::ServiceModules)
     }
 
     /// Reset all cooled tripped drawers, without clearing thermal limits,
@@ -91,7 +99,8 @@ impl<O> Charger<O> {
     }
 
     pub fn cooled_trip(&self) -> bool {
-        self.rack.modules[..self.rack_spec().count].iter()
+        self.rack.modules[..self.rack_spec().count]
+            .iter()
             .any(|m| !m.isolated && m.can_reset())
     }
 
@@ -330,7 +339,10 @@ mod tests {
         let mut unit = Charger::default();
         let spec = unit.rack_spec();
         unit.rack.modules[0] = PowerModule {
-            tripped: true, limited: true, heat: 1., ..Default::default()
+            tripped: true,
+            limited: true,
+            heat: 1.,
+            ..Default::default()
         };
         unit.rack.modules[1].isolated = true;
         assert!(unit.rack_offline() && !unit.cooled_trip());

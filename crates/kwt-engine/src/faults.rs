@@ -107,7 +107,8 @@ impl<O> Charger<O> {
     /// A forced jam can be armed during a charge. Only raise the incident
     /// when the driver attempts to release the lead.
     pub fn report_stuck_connector(&mut self, now: f32) {
-        if self.connectors.jammed && self.connectors.retry.is_none() && self.current_fault.is_none() {
+        if self.connectors.jammed && self.connectors.retry.is_none() && self.current_fault.is_none()
+        {
             self.inject_fault(FaultType::StuckConnector, now);
             self.report_fault(now);
         }
@@ -115,7 +116,10 @@ impl<O> Charger<O> {
 
     /// A latch sticks from heat and wear. The site's radio has no say in it.
     pub fn check_connector_jam(&mut self, now: f32, rng: &mut (impl Rng + ?Sized)) -> bool {
-        if self.current_fault.is_some() || self.connectors.engaged.is_none() || self.connectors.instant {
+        if self.current_fault.is_some()
+            || self.connectors.engaged.is_none()
+            || self.connectors.instant
+        {
             return false;
         }
         let chance = self.effective_jam_chance();
@@ -145,7 +149,9 @@ impl<O> Charger<O> {
     /// Advance on the physical handling clock, only once the driver is at
     /// the latch. True announces a new incident requiring assistance.
     pub fn retry_release(&mut self, seconds: f32, now: f32) -> bool {
-        let Some(retry) = self.connectors.retry.as_mut() else { return false };
+        let Some(retry) = self.connectors.retry.as_mut() else {
+            return false;
+        };
         retry.remaining -= seconds;
         if retry.remaining > 0. {
             return false;

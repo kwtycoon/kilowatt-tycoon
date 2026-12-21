@@ -80,21 +80,25 @@ impl Station {
     pub(super) fn release_service(&mut self, id: RepairRequestId) {
         let now = self.tick() as f32 / HZ as f32;
         let repairs = self.world().resource::<StationRepairs>();
-        let Some(request) = repairs.get(id).filter(|r| {
-            r.service.is_some() && r.status == RepairRequestStatus::OpenDiscovered
-        }) else {
+        let Some(request) = repairs
+            .get(id)
+            .filter(|r| r.service.is_some() && r.status == RepairRequestStatus::OpenDiscovered)
+        else {
             return;
         };
         let entity = request.charger_entity;
-        self.world_mut().resource_mut::<StationRepairs>()
-            .resolve(id, now, RepairResolution::Cancelled);
+        self.world_mut().resource_mut::<StationRepairs>().resolve(
+            id,
+            now,
+            RepairResolution::Cancelled,
+        );
         if let Some(mut c) = self.world_mut().get_mut::<Charger>(entity)
             && c.connectors.callout == Some(id)
         {
             c.connectors.callout = None;
         }
-        if let Some(index) = (0..self.observations().outlets.len())
-            .find(|&index| self.entity(index) == Ok(entity))
+        if let Some(index) =
+            (0..self.observations().outlets.len()).find(|&index| self.entity(index) == Ok(entity))
         {
             self.sync_outlet(index, entity);
         }
@@ -149,18 +153,32 @@ impl Network {
         }
         let entity = station.entity(outlet)?;
         let now = self.tick as f32 / HZ as f32;
-        let request = station.world_mut().resource_scope(|w, mut registry: Mut<StationRepairs>| {
-            let mut c = w.get_mut::<Charger>(entity)?;
-            if c.customer_blocks_work(None) || c.reserved_for_service() || c.is_restarting() {
-                return None;
-            }
-            registry.reserve_service(&mut c, Booking {
-                entity, site, request: None, estimate, occupied: false,
-            }, now)
-        }).ok_or("service unavailable")?;
+        let request = station
+            .world_mut()
+            .resource_scope(|w, mut registry: Mut<StationRepairs>| {
+                let mut c = w.get_mut::<Charger>(entity)?;
+                if c.customer_blocks_work(None) || c.reserved_for_service() || c.is_restarting() {
+                    return None;
+                }
+                registry.reserve_service(
+                    &mut c,
+                    Booking {
+                        entity,
+                        site,
+                        request: None,
+                        estimate,
+                        occupied: false,
+                    },
+                    now,
+                )
+            })
+            .ok_or("service unavailable")?;
         let result = self.dispatch_repair(charger, request.0, 1);
         if result.is_err() {
-            self.sites.get_mut(&site.0).unwrap().release_service(request);
+            self.sites
+                .get_mut(&site.0)
+                .unwrap()
+                .release_service(request);
         }
         self.refresh_charger(charger)?;
         result

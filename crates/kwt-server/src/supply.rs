@@ -286,9 +286,15 @@ impl Station {
                     self.world_mut().resource_mut::<Observations>().outlets[i].restart = None;
                     self.set_supply(i, id, false, Some(mode));
                 }
-                None if outlet.active_fault.is_some() && self.site().monitoring.remote_recovery.is_some() => {
+                None if outlet.active_fault.is_some()
+                    && self.site().monitoring.remote_recovery.is_some() =>
+                {
                     let id = self.entity(i).expect("installed charger");
-                    let Some(action) = self.world().get::<Charger>(id).and_then(Charger::automatic_restart) else {
+                    let Some(action) = self
+                        .world()
+                        .get::<Charger>(id)
+                        .and_then(Charger::automatic_restart)
+                    else {
                         continue;
                     };
                     let mode = match action {
@@ -296,7 +302,10 @@ impl Station {
                         _ => ResetMode::Soft,
                     };
                     if self.start_cycle(i, id, mode).is_ok() {
-                        self.world_mut().get_mut::<Charger>(id).unwrap().mark_automatic_restart();
+                        self.world_mut()
+                            .get_mut::<Charger>(id)
+                            .unwrap()
+                            .mark_automatic_restart();
                     }
                 }
                 _ => {}

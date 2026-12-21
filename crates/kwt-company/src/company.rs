@@ -523,7 +523,11 @@ impl Company {
                 return Err("cable protection is only available in solo play");
             }
             Action::ServiceRack { outlet, offer } => {
-                return self.service_rack(command.charger_id.ok_or("missing charger")?, *outlet, *offer);
+                return self.service_rack(
+                    command.charger_id.ok_or("missing charger")?,
+                    *outlet,
+                    *offer,
+                );
             }
             Action::Reboot {
                 outlet,

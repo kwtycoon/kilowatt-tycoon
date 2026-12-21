@@ -351,15 +351,18 @@ fn an_automatic_retry_or_real_replug_happens_before_the_only_sale() {
         let mut retried = false;
         let mut reseated = false;
         let last = visit(&mut s, |s| {
-            if let Some(d) = driver(s) && d.handshake != Handshake::Initial {
+            if let Some(d) = driver(s)
+                && d.handshake != Handshake::Initial
+            {
                 assert_eq!(d.charge_received_kwh, 0.);
                 assert!(receipts(s).is_empty());
                 if !retried {
                     let snap = serde_json::to_string(&s.checkpoint().unwrap()).unwrap();
-                    *s = Station::restore(Maps::Bundled, serde_json::from_str(&snap).unwrap()).unwrap();
+                    *s = Station::restore(Maps::Bundled, serde_json::from_str(&snap).unwrap())
+                        .unwrap();
                 }
                 retried = true;
-                reseated |= matches!(d.handshake, Handshake::Replug {..});
+                reseated |= matches!(d.handshake, Handshake::Replug { .. });
             }
         });
         assert!(retried);
@@ -368,7 +371,11 @@ fn an_automatic_retry_or_real_replug_happens_before_the_only_sale() {
         assert_eq!(s.site().sessions, 1);
         assert_eq!(receipts(&mut s).len(), 1);
         let w = s.world_mut();
-        let unit = w.query::<&Charger>().iter(w).find(|c| c.receipt.is_some()).unwrap();
+        let unit = w
+            .query::<&Charger>()
+            .iter(w)
+            .find(|c| c.receipt.is_some())
+            .unwrap();
         assert_eq!(unit.connectors.heads[0].cycles, cycles);
         assert!(unit.current_fault.is_none());
     }

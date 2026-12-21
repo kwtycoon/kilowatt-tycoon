@@ -228,10 +228,7 @@ impl Outlet {
     pub fn hardware_status<O>(&self, c: &Charger<O>) -> ChargerStatus {
         if c.isolated || c.is_restarting() {
             ChargerStatus::Unavailable
-        } else if c.rack_offline()
-            || c.current_fault
-                .is_some_and(|fault| fault.stops_charging())
-        {
+        } else if c.rack_offline() || c.current_fault.is_some_and(|fault| fault.stops_charging()) {
             ChargerStatus::Faulted
         } else if self.disabled {
             ChargerStatus::Unavailable

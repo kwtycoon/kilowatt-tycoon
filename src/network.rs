@@ -4,7 +4,9 @@ use bevy::prelude::*;
 use kwt_engine::headless::{Maps, Plan};
 use kwt_server::{Layout, NetworkId, Operation, Transition};
 
-pub use company::{Action, Company, CompanyFrame, GameCommand, Hero, Order, Property, RackOffer, RackWork};
+pub use company::{
+    Action, Company, CompanyFrame, GameCommand, Hero, Order, Property, RackOffer, RackWork,
+};
 use kwt_company::company;
 mod feedback;
 mod notices;
@@ -307,7 +309,11 @@ impl Session {
 
     pub fn rack_offer(&self, pad: Option<(i32, i32)>) -> Option<RackOffer> {
         let pad = pad?;
-        let site = self.displayed_frame()?.sites.iter().find(|s| Some(s.id) == self.viewed)?;
+        let site = self
+            .displayed_frame()?
+            .sites
+            .iter()
+            .find(|s| Some(s.id) == self.viewed)?;
         let index = site.outlets.iter().position(|o| o.pad == pad)?;
         *site.property.rack_offers.get(index)?
     }
