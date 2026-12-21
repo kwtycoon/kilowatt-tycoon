@@ -17,28 +17,33 @@ ROOT = Path(__file__).resolve().parents[2]
 BROWSERS = ("chromium", "firefox")
 # Queue the slowest two-tab scenarios first when runners are scarce.
 DESKTOP_GROUPS = {
-    "network": ("network", "installed-power"),
+    "network": ("network",),
+    "reboots": ("reboots",),
+    "pricing": ("pricing",),
+    "manage": ("manage",),
+    "service": ("service",),
+    "catalog": ("catalog",),
     "hud": ("hud",),
     "hud-review": ("hud-review",),
     "feedback": ("feedback",),
-    "manage": ("manage",),
-    "service": ("service",),
-    "pricing": ("pricing",),
+    "field": ("field",),
+    "grid": ("grid",),
+    "installed-power": ("installed-power",),
+    "stale": ("stale",),
     "readings": ("readings", "inspection"),
     "repairs": ("repairs",),
     "hosts": ("solo", "embedded"),
     "explore": ("explore", "frostpeak"),
     "charging": ("charging",),
     "placement": ("placement",),
-    "catalog": ("catalog",),
     "upgrades": ("upgrades",),
     "entry": ("entry",),
 }
 # One local release check for the installed package and embedding page.
 # Keep the focused bridge tests and the time-based soak separate.
 CONNECTED_CASES = (
-    "entry", "embedded", "installed-power", "charging", "pricing", "service",
-    "hud", "manage", "placement", "catalog", "upgrades", "feedback", "readings", "inspection",
+    "entry", "embedded", "installed-power", "charging", "pricing", "grid", "service", "reboots", "field",
+    "hud", "manage", "placement", "catalog", "upgrades", "feedback", "stale", "readings", "inspection",
     "repairs", "hud-review",
 )
 FULL_MOBILE = tuple(f"mobile-{i}" for i in range(1, 8))

@@ -181,7 +181,7 @@ cargo build --locked -p kwt-company --example game_host
 python3 tools/network/check_game.py --native-host target/debug/examples/game_host
 ```
 
-Omit `--browser` to run Chromium and Firefox on the same pair. Each connected case opens the [embedding page](../../examples/connected/connect.js) against the installed host. The fixture controls the clock and can delay replies, replay stale requests or restore the company, while players act through the regular HUD. `--group` runs one CI group, such as `entry`, `catalog`, `upgrades`, `readings`, `service`, `repairs` or `feedback`. The [evidence index](../../spec/HUD_EVIDENCE.md) maps each HUD check to its group.
+Omit `--browser` to run Chromium and Firefox on the same pair. Each connected case opens the [embedding page](../../examples/connected/connect.js) against the installed host. The fixture controls the clock and can delay replies, replay stale requests or restore the company, while players act through the regular HUD. `--group` runs one CI group, such as `entry`, `catalog`, `upgrades`, `readings`, `service`, `repairs` or `feedback`. The [evidence index](../../spec/HUD_EVIDENCE.md) maps each HUD check to its group. Run the longer groups separately or use `--connected` for the complete installed suite.
 
 | Test | Covers |
 | --- | --- |
@@ -190,7 +190,11 @@ Omit `--browser` to run Chromium and Firefox on the same pair. Each connected ca
 | [Installed power](../../v2/tests/installed-power-3d.mjs) | A handoff during a paused charge, an open breaker, a dropped reply and a host restore. Both players see one interrupted sale. Cycling the main keeps the open branch and the other site online. |
 | [Charging](../../v2/tests/charging-3d.mjs) | A decline, then another driver's admission, pause, restart, resume and stop, with the meter on both tabs and an old Stop replayed after the next car arrives. |
 | [Pricing](../../v2/tests/pricing-3d.mjs) | A charge across 09:00 while operator, host and import limits change. Both tabs reconcile energy, sale and cash. |
-| [Service](../../v2/tests/service-3d.mjs) | Soft and hard reboots, cooldowns, stale requests, Watch, a handoff during a jam, conflicting responders and a restore before one release and invoice. |
+| [Grid](../../v2/tests/grid-3d.mjs) | Solar forecasts, battery storage, utility limits and site imports through a handoff and a restart. |
+| [Service](../../v2/tests/service-3d.mjs) | Watch, a handoff during a jam, conflicting responders, cooling and a second visit to finish a repair. |
+| [Reboots](../../v2/tests/reboots-3d.mjs) | Soft and hard reboots, stale requests and a returning observer checking a single repair invoice. |
+| [Field](../../v2/tests/field-3d.mjs) | Steering the hero, losing control, moving the parts cart and restocking it. |
+| [Stale actions](../../v2/tests/stale-3d.mjs) | A power offer that expires at midnight and a delayed receipt for an earlier repair. |
 | [Two-tab harness](../../v2/tests/company-page.mjs) | Meters, fees and receipts at exact ticks, and a paused session that keeps its contact and limits until resumed or stopped. |
 
 On Linux without a display the runner starts Xvfb with Mesa. On Ubuntu install `xvfb`, `xauth` and `libgl1-mesa-dri`. Software rendering checks behavior. Measure frame budgets on hardware. Logs and HUD captures go to `target/browser-tests/<browser>/`, with traces and tab screenshots on failure. Firefox under Xvfb skips continuous trace screenshots, which can pass a gigabyte in one scenario. Use a fresh output directory for each evidence run.

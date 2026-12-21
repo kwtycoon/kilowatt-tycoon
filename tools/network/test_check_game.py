@@ -42,6 +42,15 @@ class GameChecks(TestCase):
         expected.extend((browser, case) for browser in check_game.BROWSERS for case in cases)
         self.assertCountEqual(actual, expected)
 
+    def test_slow_desktop_scenarios_run_independently_on_main(self):
+        jobs = check_game.ci_matrix("main")["include"]
+        for browser in check_game.BROWSERS:
+            groups = [check_game.DESKTOP_GROUPS[job["group"]] for job in jobs
+                      if job["browser"] == browser and job["group"] in check_game.DESKTOP_GROUPS]
+            for case in ("network", "installed-power", "service", "reboots", "field",
+                         "pricing", "grid", "feedback", "stale"):
+                self.assertIn((case,), groups, f"{browser} must run {case} on its own runner")
+
     def test_connected_runs_every_installed_page_scenario_once(self):
         installed = [
             file.name.removesuffix("-3d.mjs")

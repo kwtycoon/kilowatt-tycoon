@@ -17,7 +17,7 @@ async function store(t, networkId, outageSeed) {
       seed: i === 0 ? outageSeed ?? 42 : 42,
       random_faults: i === 0 && outageSeed !== undefined, arrivals_until: 0,
     })),
-    nowMs: Date.parse('2027-05-02T12:00:00Z'), viewport: { width: 1600, height: 900 },
+    nowMs: Date.parse('2027-05-02T12:00:00Z'),
   })
   const opening = app.step()
   const [a, b] = [await app.join(), await app.join()]
@@ -33,10 +33,10 @@ async function store(t, networkId, outageSeed) {
     assert.equal(site.installation, command.installation + 1)
     assert.equal(after.cash_cents, before.cash_cents - cost * 100)
     assert.equal(after.sites[1].installation, opening.sites[1].installation)
-    for (const p of app.tabs) {
+    await Promise.all(app.tabs.map(async p => {
       await readings(p, { 'Deck/Cash': money(after.cash_cents / 100) })
       assert.equal((await state(p)).cash, after.cash_cents / 100)
-    }
+    }))
     return site
   }
   async function restore(count) {
@@ -47,7 +47,7 @@ async function store(t, networkId, outageSeed) {
     assert.equal(after.cash_cents, cash_cents)
     assert.equal(app.writes.length, count)
     assert.equal(count, sites[0].installation)
-    for (const p of app.tabs) await readings(p, { 'Deck/Cash': money(cash_cents / 100) })
+    await Promise.all(app.tabs.map(p => readings(p, { 'Deck/Cash': money(cash_cents / 100) })))
     return after.sites[0]
   }
   return { a, b, app, buy, restore }

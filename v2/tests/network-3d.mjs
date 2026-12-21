@@ -45,7 +45,7 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   while (!contact.sites[0].outlets[0].awaiting_admission && contact.tick < 1500) contact = step()
   assert.equal(contact.sites[0].visits['visit-00000'].stage, 'seated')
 
-  const { a, b, tabs, errors } = await gameTabs(t, opening)
+  const { a, b, tabs, errors } = await gameTabs(t, opening, { viewport: { width: 1280, height: 720 } })
   // Resizing one tab should reflow the HUD without changing the other.
   // At half scale, the original image buttons lost both price signs.
   await b.setViewportSize({ width: 844, height: 450 })
@@ -53,10 +53,10 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   const inspect = p => inspectCabinet(p, contact.sites[0].outlets[0].pad)
   const updates = (previous, frame) => withEvents(network, previous, frame)
   async function sendBoth(frame) {
-    for (const p of tabs) {
+    await Promise.all(tabs.map(async p => {
       await send(p, frame)
       await observe(p, frame)
-    }
+    }))
   }
   async function submit(p, name, revision, site = 1) {
     const { intent: { command }, id } = await request(p, name, revision)
@@ -200,13 +200,13 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   assert.deepEqual(capped.sites[0].outlets[0].contact, start.sites[0].outlets[0].contact)
   assert.ok(capped.transitions.events.some(e => e.event.limit_changed))
   assert.equal(capped.sites[0].outlets[0].kw, 60)
-  for (const p of tabs) {
+  await Promise.all(tabs.map(async p => {
     await send(p, capped, false, start.tick + 7.5)
     await paint(p)
     await observe(p, start)
     await p.evaluate(tick => wasmBindings.networkPresent(tick), capped.tick)
     await observe(p, capped)
-  }
+  }))
   // A spectator can use the meter, camera and picker independently.
   await button(b, 'Meter view')
   await button(b, 'Meter view')
@@ -215,16 +215,15 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   // continue to advance, even while help is in front of the station.
   await tap(b, 'Menu')
   await shown(b, 'Back to station')
-  for (const name of ['Company menu', 'Start a new game', 'Save game', 'Resume']) {
-    await shown(b, name, false)
-  }
+  await Promise.all(['Company menu', 'Start a new game', 'Save game', 'Resume']
+    .map(name => shown(b, name, false)))
   for (const [name, field, presses] of [['Audio', 'sound', 2], ['Music', 'music', 3], ['Units', 'units', 2]]) {
     const before = (await state(b))[field]
     const other = (await state(a))[field]
-    await button(b, name)
+    await tap(b, name)
     assert.notEqual((await state(b))[field], before, name + ' updates the current tab')
     assert.equal((await state(a))[field], other, name + ' leaves the other tab alone')
-    for (let i = 1; i < presses; i++) await button(b, name)
+    for (let i = 1; i < presses; i++) await tap(b, name)
     assert.equal((await state(b))[field], before)
   }
   await tap(b, 'Controls')
@@ -305,7 +304,7 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   assert.equal(resumed.sites[0].price, priced.sites[0].price)
   assert.equal(resumed.sites[0].property.upgrades.has_dynamic_pricing, true)
   assert.notDeepEqual(resumed.sites[3].property.hero, playing.sites[3].property.hero)
-  for (const p of tabs) {
+  await Promise.all(tabs.map(async p => {
     await p.evaluate(() => wasmBindings.networkDisconnect())
     await paint(p)
     assert.equal(await take(p), null)
@@ -313,7 +312,7 @@ test('two game tabs share one network through handoff and mid-charge restore', {
     await shown(p, 'Release control', false)
     await grant(p, 4, 'B', p === b)
     await observe(p, resumed)
-  }
+  }))
   const left = await state(a)
   const right = await state(b)
   assert.equal(left.active_kwh, right.active_kwh)
@@ -439,21 +438,22 @@ test('two game tabs share one network through handoff and mid-charge restore', {
   await feedback(a, 'Service requested')
   const enRoute = updates(incident, step())
   assert.ok(Object.values(enRoute.calendar.orders).some(job => job.status === 'Travelling'))
-  for (const p of tabs) {
+  await Promise.all(tabs.map(async p => {
     await send(p, enRoute)
     await observe(p, enRoute, 1)
-  }
+  }))
   let repaired = enRoute
   while (repaired.tick < 6000 && !Object.values(repaired.calendar.orders).some(job => job.status === 'Resolved')) {
     repaired = step()
   }
   assert.equal(repaired.sites[1].outlets[0].active_fault, null)
   assert.equal(Object.keys(repaired.calendar.orders).length, 1)
-  for (const p of tabs) {
-    await send(p, updates(enRoute, repaired))
+  const resolved = updates(enRoute, repaired)
+  await Promise.all(tabs.map(async p => {
+    await send(p, resolved)
     await observe(p, repaired, 1)
     assert.equal(await take(p), null)
-  }
+  }))
   await feedback(a, 'Repair complete')
 
   // A captured slider cannot submit under a different controller's grant.

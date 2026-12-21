@@ -12,6 +12,9 @@ import { loadGuest } from '../../tools/network/guest.mjs'
 // 138 kW there, so the cabinet controls the rate for the whole visit.
 export const CCS1_BUS = Object.freeze({ vehicle: 'bus', model: 'BYD K9', inlet: 'Ccs1' })
 
+export const near = (actual, expected, tolerance) =>
+  assert.ok(Math.abs(actual - expected) < tolerance, actual + ' vs ' + expected)
+
 const root = fileURLToPath(new URL('../../', import.meta.url))
 const assets = resolve(root, process.env.KWT_GAME_DIST ?? 'dist')
 const guest = resolve(root, process.env.KWT_COMPANY_DIST ?? resolve(process.env.CARGO_TARGET_DIR ?? root + 'target', 'wasm-company'))
@@ -86,10 +89,10 @@ function companyLoader(t) {
   return async () => (await fresh()).GameCompany
 }
 
-async function gameTabs(t, opening, { observer = true } = {}) {
+async function gameTabs(t, opening, { observer = true, viewport = { width: 1600, height: 900 } } = {}) {
   const errors = []
   const ctx = await gameContext(t, {
-    viewport: { width: 1600, height: 900 }, hasTouch: true, reducedMotion: 'reduce',
+    viewport, hasTouch: true, reducedMotion: 'reduce',
   }, async ctx => {
     for (const error of errors) t.diagnostic(error)
     for (const [i, page] of ctx.pages().entries()) {

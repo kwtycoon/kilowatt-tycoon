@@ -10,6 +10,8 @@ const strategy = (page, control, value) => reading(page, 'Strategy/' + control, 
 
 async function exercise(t, app, owner, observer) {
   const pages = observer ? [owner, observer] : [owner]
+  // Mouse and keyboard input need one focused tab. Reading two HUDs does not.
+  const check = fn => Promise.all(pages.map(page => fn(page)))
   const all = async fn => { for (const page of pages) await fn(page) }
   const count = observer ? 3 : 1
   const edits = new Set()
@@ -23,13 +25,12 @@ async function exercise(t, app, owner, observer) {
   const close = () => all(page => select(page, 'Close station panel'))
 
   async function press(label, expected) {
-    if (!observer) return typeof label === 'function' ? label() : button(owner, label)
+    // Tap repeated adjustments in both modes. Keep mouse purchases,
+    // menu navigation and drag checks. Check every step before the next.
+    const trigger = expected.kind === 'strategy' ? () => tap(owner, label) : label
+    if (!observer) return typeof trigger === 'function' ? trigger() : button(owner, trigger)
     const n = app.writes.length
-    // A change already waits for its HTTP receipt and both tabs' readings.
-    // Tap through the repeated steps without a separate mouse hover and
-    // held press for each value. Keep mouse purchases and menu navigation.
-    const { command } = await app.command(owner, expected.kind === 'strategy'
-      ? () => tap(owner, label) : label)
+    const { command } = await app.command(owner, trigger)
     assert.deepEqual(command.action, expected)
     const next = await app.advance()
     assert.equal(app.writes.length, n + 1, label)
@@ -41,7 +42,7 @@ async function exercise(t, app, owner, observer) {
   async function adjust(control, next, decrease = false) {
     edits.add(control)
     await press((decrease ? 'Decrease ' : 'Increase ') + control, { kind: 'strategy', control, decrease })
-    await all(p => strategy(p, control, next))
+    await check(p => strategy(p, control, next))
   }
   async function choose(mode, step) {
     edits.add('PricingMode')
@@ -88,11 +89,11 @@ async function exercise(t, app, owner, observer) {
     if (observer) await strategy(observer, 'EnergyPrice', '$0.45')
     assert.equal(app.writes.length, writes)
     await setPrice(() => owner.mouse.up(), 19)
-    await all(p => strategy(p, 'EnergyPrice', '$1.05'))
+    await check(p => strategy(p, 'EnergyPrice', '$1.05'))
     // The rail is inset by 9 on both sides of a 32-high hit area.
     const rail = box.width - 18 * box.height / 32
     await setPrice(() => owner.touchscreen.tap(x + rail * (7 / 38 - 0.5), y), 7)
-    await all(p => strategy(p, 'EnergyPrice', '$0.45'))
+    await check(p => strategy(p, 'EnergyPrice', '$0.45'))
   }
   async function refused(p, label, reason) {
     const n = app.writes.length
@@ -102,7 +103,7 @@ async function exercise(t, app, owner, observer) {
     if (observer) await app.advance()
     assert.equal(app.writes.length, n, label)
     const field = 'Strategy/' + label.split(' ')[1]
-    await all(q => reading(q, field, readings[field]))
+    await check(q => reading(q, field, readings[field]))
   }
   async function install(name, id, cost, group) {
     const label = 'Install ' + name
@@ -129,14 +130,14 @@ async function exercise(t, app, owner, observer) {
     })
   }
   await open('Pricing')
-  await all(p => shown(p, 'Select Surge', false))
+  await check(p => shown(p, 'Select Surge', false))
   await dragPrice()
   if (observer) await refused(observer, 'Slide EnergyPrice', 'View only')
   if (observer) await refused(observer, 'Increase EnergyPrice', 'View only')
   await adjust('EnergyPrice', '$0.50')
   await adjust('IdleFee', '$0.55')
   await adjust('VideoAdPrice', '$2.50/hr')
-  await all(p => readings(p, {
+  await check(p => readings(p, {
     '30 kWh': '$15.00', 'Idle example': '$2.75 for 5 minutes plugged in after charging',
     'Ad interest': '75% chance of finding an advertiser',
   }))
@@ -144,25 +145,25 @@ async function exercise(t, app, owner, observer) {
   await install('Dynamic Pricing Engine', 'DynamicPricing', 15_000)
   await open('Pricing')
   await choose('TOU-Linked', 1)
-  await all(p => shown(p, 'Increase EnergyPrice', false))
+  await check(p => shown(p, 'Increase EnergyPrice', false))
   await adjust('TouOffPeakPrice', '$0.35')
   await adjust('TouOnPeakPrice', '$0.60')
-  await all(p => reading(p, 'Current price', '$0.35/kWh'))
+  await check(p => reading(p, 'Current price', '$0.35/kWh'))
   await choose('Cost-Plus', 2)
-  await all(p => shown(p, 'Increase TouOnPeakPrice', false))
+  await check(p => shown(p, 'Increase TouOnPeakPrice', false))
   await adjust('CostPlusMarkup', '225%')
   await adjust('CostPlusFloor', '$0.25')
   await adjust('CostPlusCeiling', '$1.10')
-  await all(p => reading(p, 'Current price', '$0.39/kWh'))
+  await check(p => reading(p, 'Current price', '$0.39/kWh'))
   await capture('cost-plus')
   await choose('Surge', 3)
-  await all(p => shown(p, 'Increase CostPlusFloor', false))
+  await check(p => shown(p, 'Increase CostPlusFloor', false))
   await adjust('SurgeBasePrice', '$0.40')
   await adjust('SurgeMultiplier', '1.6x')
   await adjust('SurgeThreshold', '80%')
-  await all(p => reading(p, 'Current price', '$0.40/kWh'))
+  await check(p => reading(p, 'Current price', '$0.40/kWh'))
   await choose('Flat', 0)
-  await all(p => strategy(p, 'EnergyPrice', '$0.50'))
+  await check(p => strategy(p, 'EnergyPrice', '$0.50'))
   await capture('flat')
   await close()
   t.diagnostic('All four price modes passed')
@@ -186,9 +187,9 @@ async function exercise(t, app, owner, observer) {
   await adjust('PeakShaveThreshold', '70%')
   for (const mode of ['TOU Arbitrage', 'Grid Export', 'Backup', 'Manual', 'Peak Shaving']) {
     await adjust('BessMode', mode)
-    await all(p => shown(p, 'Increase PeakShaveThreshold', mode === 'Peak Shaving'))
+    await check(p => shown(p, 'Increase PeakShaveThreshold', mode === 'Peak Shaving'))
   }
-  await all(p => strategy(p, 'PeakShaveThreshold', '70%'))
+  await check(p => strategy(p, 'PeakShaveThreshold', '70%'))
   for (const policy of ['Excess Only', 'Max Export', 'Never']) await adjust('SolarExportPolicy', policy)
   await close()
   t.diagnostic('Charging, all battery modes and solar policies passed')
@@ -204,7 +205,7 @@ async function exercise(t, app, owner, observer) {
   ]) {
     await adjust('WarrantyTier', name)
     const premium = count * perCharger
-    await all(async page => {
+    await check(async page => {
       await reading(page, 'Warranty premium', '$' + premium + '/mo')
       await reading(page, 'Station service costs', '$' + (5 + premium / 720).toFixed(2) + '/hr')
       await reading(page, 'Amenities', '$0/hr')

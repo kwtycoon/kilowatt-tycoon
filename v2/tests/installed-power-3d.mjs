@@ -18,7 +18,7 @@ test('installed page preserves a single interrupted sale across handoff and a lo
   // tabs before the HTTP host goes away or teardown will fake a disconnect.
   const errors = []
   const ctx = await gameContext(t, {
-    viewport: { width: 1600, height: 900 }, hasTouch: true, reducedMotion: 'reduce',
+    viewport: { width: 1280, height: 720 }, hasTouch: true, reducedMotion: 'reduce',
   }, () => errors.forEach(error => t.diagnostic(error)))
   const installed = installHost(t, root)
   const { Host, serve, Layout, TICK_HZ, PlayerInputKind, CommandStatus, configureScenario, readReport } =
@@ -96,7 +96,7 @@ test('installed page preserves a single interrupted sale across handoff and a lo
     assert.equal(replies[0].request, id)
     assert.equal(replies[0].outcome.status, expected, replies[0].outcome.reason)
     frame = step()
-    for (const tab of tabs) await observe(tab, frame)
+    await Promise.all(tabs.map(tab => observe(tab, frame)))
   }
 
   await shown(b, 'Admit visit', false)

@@ -226,3 +226,19 @@ export async function installedCompany(t, {
     },
   }
 }
+
+export function serviceHost(t, networkId, seed = 42) {
+  return installedCompany(t, {
+    networkId, nowMs: Date.parse('2027-05-02T12:00:00Z'),
+    viewport: { width: 1600, height: 900 },
+    sites: [{ site: 1, layout: 'Express', seed, supervised: false, random_faults: false,
+      utc_offset_seconds: 0, arrivals_until: 0 }],
+  })
+}
+
+export async function handoff(a, b) {
+  await button(b, 'Network control')
+  await shown(a, 'Network control')
+  await button(a, 'Network control')
+  await shown(b, 'Release control')
+}

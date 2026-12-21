@@ -48,7 +48,9 @@ The runner verifies the release manifest and both archives, serves `kwt-game-web
 
 Each runner uses one worker and one diagnostic retry; a flaky result still fails. Real devices are covered by the [platform matrix](../../spec/V2_RELEASE_PLAN.md#platform-matrix).
 
-Branches other than `main` and all pull requests run six browser jobs: Chromium checks the installed host and control handoff, Firefox checks connected charging, and four Chromium jobs share the mobile suite. Pushes to `main` run every desktop group on both browsers and split mobile across seven jobs. A manual run checks the installed host in Chromium and attaches the integration bundle. The browser stage has a 20-minute budget from the first job queuing to the last one finishing.
+Branches other than `main` and all pull requests run six browser jobs. Chromium checks the installed host and control handoff, Firefox checks connected charging, and four Chromium jobs share the mobile suite. Pushes to `main` run every desktop group on both browsers and split mobile across seven jobs. A manual run checks the installed host in Chromium and attaches the integration bundle.
+
+Each browser job has 20 minutes including setup. CI also times the browser stage from the first job queuing to the last one finishing. The full suite on `main` has 40 minutes for multiple waves of runners. Other runs have 20 minutes. The production builds have a separate timer.
 
 The runner interleaves Playwright's project-qualified test list across mobile jobs so the longer phone flows run at the same time. To repeat a failing job on a local release pair:
 

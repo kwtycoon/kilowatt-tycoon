@@ -486,17 +486,23 @@ jobs:
           }
           builds=$(elapsed '^Build (production game|and test production hosts)$' started_at)
           browsers=$(elapsed '^Playwright ' created_at)
+          # Main runs both desktop browsers and every mobile group in
+          # several waves. Each job still has its own 20-minute timeout.
+          budget=20
+          if [[ $GITHUB_EVENT_NAME == push && $GITHUB_REF == refs/heads/main ]]; then
+            budget=40
+          fi
           {
             printf '\n| Stage | Wall time |\n| --- | ---: |\n'
             if (( builds > 0 )); then
               printf '| Game and hosts | %dm %02ds |\n' "$((builds/60))" "$((builds%60))"
             fi
             if (( browsers > 0 )); then
-              printf '| Playwright | %dm %02ds |\n' "$((browsers/60))" "$((browsers%60))"
+              printf '| Playwright including queues | %dm %02ds / %dm |\n' "$((browsers/60))" "$((browsers%60))" "$budget"
             fi
           } | tee -a "$GITHUB_STEP_SUMMARY"
-          if (( browsers > 20*60 )); then
-            echo "::error::Playwright exceeded its 20-minute budget, including browser setup and queues."
+          if (( browsers > budget*60 )); then
+            echo "::error::Playwright exceeded its $budget-minute budget, including browser setup and queues."
             exit 1
           fi
 

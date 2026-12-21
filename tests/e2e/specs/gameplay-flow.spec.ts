@@ -795,18 +795,18 @@ test.describe("Full gameplay flow", () => {
 
     // Use the actual narrow-screen controls through a full isolation check.
     // A selection is reversible, and only the charger can report a result.
-    const use = async (name: string, next: string) => {
+    const use = async (name: string, next: string, timeout = 90_000) => {
       // Release the pointer as soon as the job accepts the action. In
       // software rendering a walk may last longer than a button press.
       await tapElementUntil(page, "Button_" + name, name, b =>
         !!b?.hud_hidden && !b.elements["Button_" + name]?.width);
-      // A real route has 14 seconds of walking at the capped simulation
-      // delta. SwiftShader may deliver fewer than one frame per second.
-      await waitForElement(page, "Button_" + next, name.startsWith("Go to") ? 180_000 : 90_000);
+      await waitForElement(page, "Button_" + next, timeout);
     };
     await use("Stop bookings", "Place barriers");
     await use("Place barriers", "Clear barriers");
-    await use("Go to panel", "Open panel door");
+    // Walking and the full AC/DC check each take dozens of capped game
+    // frames. SwiftShader can take three seconds to draw a meter frame.
+    await use("Go to panel", "Open panel door", 180_000);
     await use("Open panel door", "Breaker 04");
     const directory = (await bridge(page))!.elements;
     expect(directory["Button_Test for voltage"]).toBeUndefined();
@@ -831,8 +831,8 @@ test.describe("Full gameplay flow", () => {
       !!b?.elements["Button_Close-up Z"]?.width);
     expect((await bridge(page))!.elements["Button_Test for voltage"]).toBeUndefined();
     await use("Close panel door", "Open panel door");
-    await use("Go to bay 04", "Test for voltage");
-    await use("Test for voltage", "Test again");
+    await use("Go to bay 04", "Test for voltage", 180_000);
+    await use("Test for voltage", "Test again", 240_000);
     await snap(page, "service-verified");
 
     await use("Open service door", "Inspect cooling");
