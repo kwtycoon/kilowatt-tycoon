@@ -6,7 +6,7 @@ import {
   authorizeOcpi, bindOcpiToken, importOcpiTokens, ocpiChargingPreferences, ocpiChargingProfile,
   ocpiToken, readOcpiPage, OcpiChargingRateUnit, OcpiProfileType, OcpiTokenType, OcpiWhitelistType,
   type OcpiToken, type AttemptId,
-  OCPP_MAX_STACK_LEVEL, PlayerInputKind, RESTART_TICKS, ResetMode, readClock, readEquipment, readReport, StrategyControl, TrafficProfile,
+  OCPP_MAX_STACK_LEVEL, PlayerInputKind, RackWork, RESTART_TICKS, ResetMode, readClock, readEquipment, readReport, StrategyControl, TrafficProfile,
   HostSaveState, type HostSaveReport, type CommandOutcome, type GameCommand, type Intent, type SiteConfig,
   OfflineReason, setBreaker, setMainBreaker,
 } from '@kwt/host'
@@ -84,6 +84,10 @@ const command: GameCommand = {
 executeGame(company, { ...command, action: { kind: ActionKind.SetStrategy, control: StrategyControl.EnergyPrice, step: 7 } })
 // @ts-expect-error direct selection requires a step
 executeGame(company, { ...command, action: { kind: ActionKind.SetStrategy, control: StrategyControl.EnergyPrice } })
+const rack = { kind: ActionKind.ServiceRack, outlet: 0, offer: { work: RackWork.Reset, revision: 1, max_cents: 0 } } as const
+executeGame(company, { ...command, charger_id: readEquipment(company)[0]!.id, action: rack })
+// @ts-expect-error a reset cannot omit the displayed rack revision
+executeGame(company, { ...command, action: { ...rack, offer: { work: RackWork.Reset, max_cents: 0 } } })
 const reply: CommandOutcome = executeGame(company, command)
 const result: CommandStatus = reply.status
 const update: PollRequest = {

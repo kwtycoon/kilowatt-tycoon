@@ -223,14 +223,14 @@ for (const version of versions) {
     })
   }
 
-  for (const pay of [true, false]) {
-    test(version + (pay ? ' bills an interrupted session once' : ' keeps unpaid Wh without a charge'), t => {
+  for (const reason of ['remote stop', 'zero-power timeout']) {
+    test(version + ' bills delivered energy once after a ' + reason, t => {
       const r = setup(t, version)
       r.until(() => r.outlet.wh > 0)
       interval(r, 180, 120)
       near(r.outlet.wh, 220)
       const session = r.outlet.contact.session
-      if (pay) {
+      if (reason === 'remote stop') {
         assert.equal(r.operate({ kind: 'stop', session }).status, 'pending')
       } else {
         pause(r, true)
@@ -238,17 +238,34 @@ for (const version of versions) {
       }
       r.restore()
       r.until(() => !r.outlet.contact)
-      const bill = reconcile(r, 220, pay ? 7 : 0, true)
+      // Both exits settle the same 0.220 kWh delivered at $0.30/kWh.
+      const bill = reconcile(r, 220, 7, true)
       const component = bill.tariffs[0].elements[0].price_components[0]
-      assert.equal(component.type, pay ? 'ENERGY' : 'FLAT')
-      assert.equal(component.price, pay ? 0.30 : 0)
+      assert.equal(component.type, 'ENERGY')
+      assert.equal(component.price, 0.30)
       assert.equal(r.operate({ kind: 'stop', session }).status, 'rejected')
       r.restore()
       r.step(10)
       assert.deepEqual(r.data('cdrs'), [bill])
-      assert.equal(postings(r).length, pay ? 1 : 0)
+      assert.deepEqual(postings(r), [['Charging session', 7]])
     })
   }
+
+  test(version + ' keeps a zero-power timeout free when nothing was delivered', t => {
+    const r = setup(t, version)
+    limit(r, 0)
+    r.until(() => r.outlet.contact?.session)
+    r.restore()
+    r.until(() => !r.outlet.contact)
+    const bill = reconcile(r, 0, 0, true)
+    const component = bill.tariffs[0].elements[0].price_components[0]
+    assert.equal(component.type, 'FLAT')
+    assert.equal(component.price, 0)
+    r.restore()
+    r.step(10)
+    assert.deepEqual(r.data('cdrs'), [bill])
+    assert.deepEqual(postings(r), [])
+  })
 }
 
 test('the ledger, business report and CDR use the same half-cent rounding', t => {

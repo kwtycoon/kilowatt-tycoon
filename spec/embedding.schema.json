@@ -198,6 +198,29 @@
         {
           "additionalProperties": false,
           "properties": {
+            "kind": {
+              "const": "service_rack",
+              "type": "string"
+            },
+            "offer": {
+              "$ref": "#/definitions/RackOffer"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "kind",
+            "outlet",
+            "offer"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
             "fault_revision": {
               "format": "uint64",
               "minimum": 0,
@@ -3400,6 +3423,41 @@
         }
       ]
     },
+    "RackOffer": {
+      "additionalProperties": false,
+      "description": "The client echoes the offer shown for this installation. The engine\nrecomputes the job and Company rechecks the ceiling before accepting.",
+      "properties": {
+        "max_cents": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "work": {
+          "$ref": "#/definitions/RackWork"
+        }
+      },
+      "required": [
+        "work",
+        "revision",
+        "max_cents"
+      ],
+      "type": "object"
+    },
+    "RackWork": {
+      "description": "The next useful intervention on this installation. The host decides\nwhether the bay is occupied and prices the technician's work.",
+      "enum": [
+        "reset",
+        "service_modules",
+        "clean_filter",
+        "replace_filter"
+      ],
+      "type": "string"
+    },
     "Reply": {
       "description": "Return only to the originating tab. Control transfers update the grant\ndirectly. Each command reply uses the tab's original request number.",
       "properties": {
@@ -4036,7 +4094,7 @@
         "name": "Canal Street"
       }
     ],
-    "interface": 10,
+    "interface": 11,
     "max_requests": 32,
     "ocpi": {
       "commands": [

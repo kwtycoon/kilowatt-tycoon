@@ -43,7 +43,7 @@ test('contract constants are frozen and agree with the installed guest and schem
   assert.equal(TICK_HZ, manifest.tick_hz)
   assert.equal(contract.OCPP_MAX_STACK_LEVEL, 200)
   assert.equal(contract.OCPP_MAX_PROFILES, 64)
-  assert.equal(contract.RESTART_TICKS, TICK_HZ)
+  assert.equal(contract.RESTART_TICKS, 180 * TICK_HZ)
   assert.equal(contract.MAX_REQUESTS, schema.definitions.Batch.properties.requests.maxItems)
   assert.deepEqual(Object.values(Layout).sort(), Object.keys(manifest.layout_revisions).sort())
   assert.deepEqual(Object.values(OcppVersion), manifest.protocols.ocpp)
@@ -59,6 +59,22 @@ test('contract constants are frozen and agree with the installed guest and schem
   assert.equal(OcppVersion.V201, 'ocpp2.0.1')
   assert.equal(OcpiMethod.Get, 'GET')
   assert.equal(CommandStatus.Pending, 'pending')
+})
+
+test('rack offers require the installation, work, quoted ceiling and revision', () => {
+  const company = createCompany(options)
+  try {
+    const offer = { work: contract.RackWork.Reset, revision: 0, max_cents: 0 }
+    const action = { kind: ActionKind.ServiceRack, outlet: 0, offer }
+    const request = { ...command, charger_id: readEquipment(company)[0].id, action }
+    check('GameCommand', request)
+    check('GameCommand', { ...request, action: { ...action, offer: { ...offer, work: 'replace_everything' } } }, false)
+    check('GameCommand', { ...request, action: { ...action, offer: { work: offer.work } } }, false)
+    // A valid shape cannot authorize work on a healthy cabinet.
+    assert.equal(executeGame(company, request).status, CommandStatus.Rejected)
+  } finally {
+    company.free()
+  }
 })
 
 test('campaign locations advertise only layouts the host can start', () => {
@@ -311,6 +327,12 @@ for (const version of Object.values(OcppVersion)) {
     assert.deepEqual(link.closed, [OfflineReason.LinkLost])
     assert.ok(link.station.powered() && link.port().offline)
     const before = link.sent.length
+    // Stay disconnected for a full sampling interval so a reading precedes the stop.
+    const offlineWh = link.port().wh
+    link.company.step(TICK_HZ)
+    link.tick()
+    assert.equal(link.open, false)
+    assert.ok(link.port().wh > offlineWh)
     const { session } = link.port().contact
     assert.notEqual(operate(link.company, { kind: OperationKind.Stop, session }).status, CommandStatus.Rejected)
     link.until(() => link.port().receipts === 1, 'the car leaves')
