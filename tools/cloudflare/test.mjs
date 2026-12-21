@@ -1,16 +1,71 @@
 // node --test tools/cloudflare/test.mjs
 import assert from 'node:assert/strict'
-import { execFileSync } from 'node:child_process'
-import { mkdir, mkdtemp, readFile, readdir, writeFile } from 'node:fs/promises'
+import { execFile, execFileSync } from 'node:child_process'
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
 import { DatabaseSync } from 'node:sqlite'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { gzipSync } from 'node:zlib'
 import { Leaderboard, leaderboard } from './leaderboard.mjs'
 import worker from './worker.mjs'
 
 const engine = 'kilowatt_tycoon-0123456789abcdef_bg.wasm'
+
+test('deployment retries partial responses but still rejects bad files and accepted invalid scores', async t => {
+  const root = await mkdtemp(join(tmpdir(), 'kwt-address-'))
+  t.after(() => rm(root, { recursive: true, force: true }))
+  await mkdir(join(root, 'site'))
+  await mkdir(join(root, 'large'))
+  const packed = gzipSync('engine')
+  await writeFile(join(root, 'site/version.txt'), 'abc123\n')
+  await writeFile(join(root, 'site/index.html'), 'page')
+  await writeFile(join(root, 'site', engine + '.gz'), packed)
+  await writeFile(join(root, 'large', engine), 'engine')
+
+  let pages = 0, downloads = 0, posts = 0, acceptInvalid = false
+  const server = createServer((req, res) => {
+    if (req.url === '/version.txt') return res.end('abc123\n')
+    if (req.url === '/') return res.end(++pages === 1 ? 'previous page' : 'page')
+    if (req.url === '/' + engine + '.gz') {
+      if (++downloads === 1) {
+        res.writeHead(200, { 'Content-Length': packed.length, Connection: 'close' })
+        return res.end(packed.subarray(0, 5))
+      }
+      return res.end(packed)
+    }
+    if (req.url === '/' + engine) return res.writeHead(200, { 'Content-Encoding': 'gzip' }).end(packed)
+    if (req.url === '/api/leaderboard') {
+      if (req.method === 'GET') return res.end('[]')
+      posts++
+      if (posts === 1) return res.writeHead(503).end()
+      return res.writeHead(acceptInvalid ? 201 : 400).end()
+    }
+    res.writeHead(404).end()
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const address = 'http://127.0.0.1:' + server.address().port
+  const script = fileURLToPath(new URL('check.sh', import.meta.url))
+  // Keep the real curl, cmp and jq checks. Skip only the retry delays.
+  const check = () => promisify(execFile)('bash', [
+    '-c', 'sleep() { :; }; source "$@"', 'check', script, root, address,
+  ], { env: { ...process.env, GITHUB_ACTIONS: 'true' } })
+  assert.match((await check()).stdout, /serves abc123 with its leaderboard/)
+  assert.equal(pages, 2)
+  assert.equal(downloads, 2)
+  assert.equal(posts, 2)
+  acceptInvalid = true
+  await assert.rejects(check(), { stderr: /invalid score accepted \(HTTP 201\)/ })
+  assert.equal(posts, 3)
+  await writeFile(join(root, 'large', engine), 'different engine')
+  await assert.rejects(check(), error =>
+    error.stderr.includes('::error::' + address + ' failed unpacked engine for abc123'))
+  assert.equal(posts, 3)
+})
 
 test('staging keeps every file within the limit and turns the leaderboard on', async () => {
   const target = await mkdtemp(join(tmpdir(), 'kwt-cloudflare-'))
