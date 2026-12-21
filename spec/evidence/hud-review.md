@@ -53,3 +53,13 @@ The strict comparison against the 908-second run failed on 61 images. Five were 
 
 The report stores pixel counts, bounding rectangles, originals and difference images. A one-pixel change still fails. Use the same browser and display settings when repeating the comparison. Inspect animation and loading changes before approving a reference.
 
+## Branch comparison on 21 December 2026
+
+The [`e706cb7` integration bundle](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50745498614/artifacts/17414534598) contained game `ca900d3e3742416115f86183eba2c97e603af518950f2890c541bc5d5793e32f` and host `4ee665287d7ffc8d897ce32525fb87da55306ede6561f167108640f5d6047353`. Ran the [HUD review](../../v2/tests/hud-review-3d.mjs) with Linux Mesa at 1×. Each browser captured eleven panels at 1280 × 720 and 844 × 450 in solo, controller and observer modes.
+
+| Browser | Capture time | Game states matching `f358145` | Images with changes |
+| --- | ---: | ---: | ---: |
+| Chromium 149 | 12m 10s | 66 / 66 | 66 / 66 |
+| Firefox 151 | 8m 47s | 66 / 66 | 66 / 66 |
+
+Both browsers completed the capture checks without writing to the company. The [strict comparison](../../v2/tools/compare-hud.mjs) flagged all images. The largest differences were in the compact observer dock, with 23.65% of pixels changed in Chromium and 24.03% in Firefox. The [expanded street scenery](../../v2/live/terrain/streets/outskirts.rs) adds a court and seating at the edges of the lot. Spot checks confirmed the breaker controls appeared for the controller and stayed hidden for the observer. The older captures remain unapproved. Keep the baseline review open.

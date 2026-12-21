@@ -5,6 +5,8 @@ use crate::live::workshop::{self, Action, Workshop};
 use bevy::{
     prelude::*,
     render::view::screenshot::{Screenshot, ScreenshotCaptured},
+    text::TextLayoutInfo,
+    ui::UiGlobalTransform,
 };
 use kilowatt_tycoon::ui::input::Interaction;
 use kilowatt_tycoon::{
@@ -62,7 +64,34 @@ pub(super) fn install(app: &mut App) {
                 .before(workshop::control)
                 .run_if(in_state(AppState::Playing)),
         )
-        .add_systems(Last, check);
+        .add_systems(Last, (check, check_connector_labels).chain());
+}
+
+// At release the spare still reads "Replace soon · 98%" alongside the
+// failed lead. Check the laid-out text, since the button can fit while the
+// last glyph of a non-wrapping label overlaps its border.
+fn check_connector_labels(
+    trial: Res<Trial>,
+    buttons: Query<(&Children, &ComputedNode, &UiGlobalTransform), With<workshop::Open>>,
+    labels: Query<(&Text, &TextLayoutInfo, &UiGlobalTransform)>,
+) {
+    if trial.fault_frames != 6 {
+        return;
+    }
+    assert_eq!(buttons.iter().len(), 2);
+    for (children, node, transform) in &buttons {
+        let (text, layout, position) = children
+            .iter()
+            .find_map(|child| labels.get(child).ok())
+            .expect("connector reading");
+        let inside = Rect::from_center_size(transform.translation, node.size()).inflate(-2.);
+        let bounds = Rect::from_center_size(position.translation, layout.size);
+        assert!(
+            !layout.glyphs.is_empty() && super::fully_visible(bounds, inside, None),
+            "connector label {:?} at {bounds:?} exceeds {inside:?}",
+            text.0
+        );
+    }
 }
 
 pub(super) fn season(unit: &mut Charger, wear: f32) {

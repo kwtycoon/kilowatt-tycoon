@@ -490,41 +490,42 @@ fn mount(
                             ..default()
                         },
                     ));
-                    power.spawn(row()).with_children(|r| {
-                        for (index, name, reading) in [
-                            (0, "Inspect connector", "Inspector/Connector"),
-                            (1, "Inspect connector B", "Inspector/ConnectorB"),
-                        ] {
-                            r.spawn((
-                                Button,
-                                ButtonFace::STANDARD.paint(Interaction::None),
-                                super::workshop::Open(index),
-                                Name::new(name),
-                                Node {
-                                    border_radius: BorderRadius::all(px(7.)),
-                                    flex_grow: 1.,
-                                    flex_basis: px(0.),
-                                    min_width: px(0.),
-                                    height: px(46.),
-                                    border: ButtonFace::border(),
-                                    justify_content: JustifyContent::Center,
-                                    align_items: AlignItems::Center,
-                                    column_gap: px(3.),
-                                    ..default()
-                                },
-                            ))
-                            .with_children(|button| {
-                                let plug =
-                                    Plug(kilowatt_tycoon::components::ConnectorStandard::J1772);
-                                button.spawn(plug.icon(27.));
-                                button.spawn((
-                                    Name::new(reading),
-                                    label(font, "", 13., PAPER),
-                                    TextLayout::default().with_no_wrap(),
-                                ));
-                            });
-                        }
-                    });
+                });
+                // Both plug faces and the two-line wear readings need the
+                // full dock width, including the space used by card padding.
+                panel.spawn(row()).with_children(|r| {
+                    for (index, name, reading) in [
+                        (0, "Inspect connector", "Inspector/Connector"),
+                        (1, "Inspect connector B", "Inspector/ConnectorB"),
+                    ] {
+                        r.spawn((
+                            Button,
+                            ButtonFace::STANDARD.paint(Interaction::None),
+                            super::workshop::Open(index),
+                            Name::new(name),
+                            Node {
+                                border_radius: BorderRadius::all(px(7.)),
+                                flex_grow: 1.,
+                                flex_basis: px(0.),
+                                min_width: px(0.),
+                                height: px(46.),
+                                border: ButtonFace::border(),
+                                justify_content: JustifyContent::Center,
+                                align_items: AlignItems::Center,
+                                column_gap: px(3.),
+                                ..default()
+                            },
+                        ))
+                        .with_children(|button| {
+                            let plug = Plug(kilowatt_tycoon::components::ConnectorStandard::J1772);
+                            button.spawn(plug.icon(27.));
+                            button.spawn((
+                                Name::new(reading),
+                                label(font, "", 13., PAPER),
+                                TextLayout::default().with_no_wrap(),
+                            ));
+                        });
+                    }
                 });
                 if session.is_none() {
                     panel
