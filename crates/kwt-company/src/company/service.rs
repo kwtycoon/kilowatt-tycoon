@@ -35,6 +35,64 @@ pub struct ReturnVisit {
     pub estimated_cents: i64,
 }
 
+/// Why a trusted host's technician booking or return-visit approval was
+/// refused. The command outcome carries the snake_case name as its reason.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RepairRefusal {
+    /// No charger with this id is installed now.
+    UnknownCharger,
+    /// The incident is not the charger's open incident. It may be repaired.
+    UnknownIncident,
+    /// The window starts after it ends, or ends before the current tick.
+    InvalidWindow,
+    /// The technician is already booked, travelling or on site for it.
+    AlreadyScheduled,
+    /// The site's operator is already helping at this charger.
+    OperatorHelping,
+    /// A visit failed. Approve the return visit instead.
+    NeedsApproval,
+    /// No failed visit waits for approval on this incident.
+    NotAwaitingApproval,
+    /// The order revision or the return visit estimate has changed.
+    VisitChanged,
+}
+
+impl RepairRefusal {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::UnknownCharger => "unknown_charger",
+            Self::UnknownIncident => "unknown_incident",
+            Self::InvalidWindow => "invalid_window",
+            Self::AlreadyScheduled => "already_scheduled",
+            Self::OperatorHelping => "operator_helping",
+            Self::NeedsApproval => "needs_approval",
+            Self::NotAwaitingApproval => "not_awaiting_approval",
+            Self::VisitChanged => "visit_changed",
+        }
+    }
+
+    /// Name a refusal from the shared calendar path the player also uses.
+    pub(super) fn of(reason: &'static str) -> Self {
+        match reason {
+            "unknown site" | "unknown or retired charger" => Self::UnknownCharger,
+            "invalid window" => Self::InvalidWindow,
+            "operator already helping" => Self::OperatorHelping,
+            "incident already assigned" | "conflicting order" | "stale or active order" => {
+                Self::AlreadyScheduled
+            }
+            reason => {
+                debug_assert!(
+                    matches!(reason, "unknown incident" | "already repaired"),
+                    "unnamed repair refusal: {reason}"
+                );
+                Self::UnknownIncident
+            }
+        }
+    }
+}
+
 fn labour_rate(hero: &Hero, station: &Station, outlet: usize, charger: ChargerId) -> LabourPercent {
     let previous = hero.has_serviced(charger.serial).then_some(hero.kind);
     let watching = station

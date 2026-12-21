@@ -5,7 +5,7 @@ import type {
   NetworkId, OcpiCommand, OcpiConfig, OcpiRequest, OcpiResponse, OcppAction, OcppHostAction,
   AttemptId, OcpiCdr, OcpiChargingPreferences, OcpiChargingProfile, OcpiLocation, OcpiMethod,
   OcpiModule, OcpiQuery, OcpiSession, OcpiStartSession, OcpiTariff, OcpiToken, OcpiTokenIdentity,
-  OcppMessageType, OcppVersion, Operation, PollRequest, PollResponse, Scenario, ScheduledFault,
+  OcppMessageType, OcppVersion, Operation, PollRequest, PollResponse, RepairRefusal, ReturnVisit, Scenario, ScheduledFault,
   SiteConfig, SiteId, VehicleSpec,
 } from './contract.mjs'
 
@@ -51,15 +51,33 @@ export function dispatchDriver(company: GameCompany, arrival: Arrival): DriverOu
 export type FaultOutcome = CommandOutcome & { reason: FaultRefusal | null }
 /** Trusted hosts only. The fault happens in the step that ends at `fault.tick`, as a normal fault of its type. */
 export function injectFault(company: GameCompany, fault: ScheduledFault): FaultOutcome
+/** `[from, to]` in network ticks: the technician arrives no earlier than `from` and no later than `to`. */
+export type VisitWindow = readonly [from: number, to: number]
 export type TechnicianDispatch = {
   charger: ChargerId
-  /** From a snapshot's `sites[].incidents`, by outlet. */
+  /** From the same `readFaults` entry as the charger. */
   incident: number
-  /** 0 to 255. A larger priority goes first. Defaults to 1. */
+  /** 0 to 255. A larger priority goes first. Defaults to 1. Rebooking keeps the original priority. */
   priority?: number
+  /** Defaults to from now until a day from now. */
+  window?: VisitWindow
 }
-/** Trusted hosts only. Book the network technician for an open incident within the next day. */
-export function dispatchTechnician(company: GameCompany, dispatch: TechnicianDispatch): CommandOutcome
+export type RepairOutcome = CommandOutcome & { reason: RepairRefusal | null }
+/**
+ * Trusted hosts only. Book the network technician for an open incident, within the next day or
+ * in `window`. After a failed visit this is refused with `needs_approval`: use `approveReturnVisit`.
+ */
+export function dispatchTechnician(company: GameCompany, dispatch: TechnicianDispatch): RepairOutcome
+export type ReturnVisitApproval = {
+  charger: ChargerId
+  /** Pass the exact entry shown from the site's `property.return_visits`.
+   * A changed revision or estimate is refused with `RepairRefusal.VisitChanged`. */
+  visit: ReturnVisit
+  /** Defaults to from now until a day from now. */
+  window?: VisitWindow
+}
+/** Trusted hosts only. The player's "send again" after a failed repair, at the listed estimate. */
+export function approveReturnVisit(company: GameCompany, approval: ReturnVisitApproval): RepairOutcome
 /**
  * Trusted hosts only. With no mode this is the player's restart: soft, or hard where the
  * fault needs it. A `ResetMode` power cycles the controller in that mode.

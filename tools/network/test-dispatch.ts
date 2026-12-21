@@ -1,9 +1,9 @@
 // Dispatch helpers take contract constants. Misspelled values do not compile.
 import {
-  ArrivalRefusal, CommandStatus, ConnectorStandard, createCompany, dispatchDriver, dispatchTechnician,
+  approveReturnVisit, ArrivalRefusal, CommandStatus, ConnectorStandard, createCompany, dispatchDriver, dispatchTechnician,
   FaultRecovery, FaultRefusal, FaultType, injectFault, Layout, PatienceLevel, readEquipment, readFaultCatalog,
-  readFaults, readVehicleCatalog, ResetMode, restartCharger, TICK_HZ, VehicleType,
-  type ActiveFault, type Arrival, type DispatchedArrival, type FaultEntry, type VehicleSpec,
+  readFaults, readVehicleCatalog, RepairRefusal, ResetMode, restartCharger, TICK_HZ, VehicleType,
+  type ActiveFault, type Arrival, type DispatchedArrival, type FaultEntry, type RepairOutcome, type ReturnVisit, type VehicleSpec,
 } from '@kwt/host'
 
 const company = createCompany({ networkId: 'west', sites: [{ site: 1, layout: Layout.Express }] })
@@ -19,8 +19,19 @@ dispatchDriver(company, { ...arrival, vehicle: 'sedann' })
 dispatchDriver(company, { ...arrival, patience: 'patient' })
 const charger = readEquipment(company)[0].id
 dispatchTechnician(company, { charger, incident: 1, priority: 2 })
-// @ts-expect-error KWT chooses the visit window
-dispatchTechnician(company, { charger, incident: 1, window: [0, 1] })
+const booked: RepairOutcome = dispatchTechnician(company, { charger, incident: 1, window: [0, TICK_HZ] })
+const scheduled: boolean = booked.reason === RepairRefusal.AlreadyScheduled
+// @ts-expect-error a window is [from, to]
+dispatchTechnician(company, { charger, incident: 1, window: [0] })
+// @ts-expect-error a misspelled repair refusal
+const late: boolean = booked.reason === 'invalid_windw'
+const visit: ReturnVisit = { incident: 1, revision: 3, estimated_cents: 2625 }
+const approved = approveReturnVisit(company, { charger, visit, window: [0, TICK_HZ] })
+const stale: boolean = approved.reason === RepairRefusal.VisitChanged || approved.reason === RepairRefusal.NeedsApproval
+// @ts-expect-error a return visit keeps the original priority
+approveReturnVisit(company, { charger, visit, priority: 2 })
+// @ts-expect-error the operator must approve the estimate as well as the revision
+approveReturnVisit(company, { charger, visit: { incident: 1, revision: 3 } })
 const fault = injectFault(company, { tick: TICK_HZ, charger, fault: FaultType.PaymentError })
 const duplicate: boolean = fault.reason === FaultRefusal.Duplicate
 // @ts-expect-error a misspelled fault type

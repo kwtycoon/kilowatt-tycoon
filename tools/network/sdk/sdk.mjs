@@ -67,13 +67,37 @@ export function injectFault(company, { tick, charger, fault, ...unknown }) {
   return JSON.parse(company.inject_fault(encode({ tick, charger, fault })))
 }
 
+function tickNumber(value, name) {
+  if (!Number.isSafeInteger(value) || value < 0) throw new RangeError('Expected ' + name)
+  return value
+}
+
+function visitWindow(window) {
+  if (window === undefined) return undefined
+  if (!Array.isArray(window) || window.length !== 2) throw new TypeError('Expected a [from, to] window')
+  return [tickNumber(window[0], 'window ticks'), tickNumber(window[1], 'window ticks')]
+}
+
 // Trusted host only. Send the network technician to an open incident, as
 // listed in a snapshot's sites[].incidents. KWT plans the travel and repair.
-export function dispatchTechnician(company, { charger, incident, priority = 1, ...unknown }) {
+// Without a window the visit is booked within the next day. A refusal reason
+// is a RepairRefusal.
+export function dispatchTechnician(company, { charger, incident, priority = 1, window, ...unknown }) {
   if (Object.keys(unknown).length) throw new TypeError('Unknown dispatch option: ' + Object.keys(unknown)[0])
-  if (!Number.isSafeInteger(incident) || incident < 0) throw new RangeError('Expected an incident number')
+  tickNumber(incident, 'an incident number')
   if (!Number.isInteger(priority) || priority < 0 || priority > 255) throw new RangeError('Expected a priority from 0 to 255')
-  return JSON.parse(company.dispatch_repair(encode(charger), BigInt(incident), priority))
+  return JSON.parse(company.schedule_repair(encode({ charger, incident, priority, window: visitWindow(window) })))
+}
+
+// Approve only the snapshot entry shown to the operator. Rust compares
+// both the order revision and the estimate, just as for the game UI.
+export function approveReturnVisit(company, { charger, visit, window, ...unknown }) {
+  if (Object.keys(unknown).length) throw new TypeError('Unknown approval option: ' + Object.keys(unknown)[0])
+  if (!visit || typeof visit !== 'object' || Array.isArray(visit)) throw new TypeError('Expected a return visit')
+  tickNumber(visit.incident, 'an incident number')
+  tickNumber(visit.revision, 'a revision')
+  if (!Number.isSafeInteger(visit.estimated_cents)) throw new RangeError('Expected a return visit estimate in cents')
+  return JSON.parse(company.approve_return_visit(encode({ charger, visit, window: visitWindow(window) })))
 }
 
 // Trusted host only. With no mode this is the player's restart: soft, or

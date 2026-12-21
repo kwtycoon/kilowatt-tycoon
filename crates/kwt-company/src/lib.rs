@@ -19,7 +19,7 @@ pub mod player;
 #[cfg(feature = "host")]
 pub use company::{
     Action, Company, CompanyFrame, GameCommand, Hero, Order, Property, RackOffer, RackWork,
-    ReturnVisit,
+    RepairRefusal, ReturnVisit,
 };
 #[cfg(feature = "host")]
 pub use observation::Snapshot;

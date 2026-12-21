@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import {
-  ArrivalRefusal, CommandStatus, ConnectorStandard, configureScenario, createCompany, dispatchDriver,
+  approveReturnVisit, ArrivalRefusal, CommandStatus, ConnectorStandard, configureScenario, createCompany, dispatchDriver,
   dispatchTechnician, FaultCover, FaultPart, FaultRecovery, FaultRefusal, FaultType, GameCompany, injectFault, Layout,
-  PatienceLevel, readEquipment, readFaultCatalog, readFaults, readReport, readVehicleCatalog, ResetMode, restartCharger,
-  TICK_HZ, TrafficProfile, VehicleType,
+  PatienceLevel, readClock, readEquipment, readFaultCatalog, readFaults, readReport, readVehicleCatalog, RepairRefusal,
+  ResetMode, restartCharger, TICK_HZ, TrafficProfile, VehicleType,
 } from '@kwt/host/node'
 
 const site = { site: 1, layout: Layout.Express, traffic_profile: TrafficProfile.Accelerated, arrivals_until: 0 }
@@ -48,13 +48,100 @@ test('a trusted host sends the technician to an open incident', () => {
   company.step(1)
   const incident = snapshot(company).sites[0].incidents[0]
   assert.equal(typeof incident, 'number')
-  assert.throws(() => dispatchTechnician(company, { charger, incident, window: [0, 1] }), TypeError)
+  assert.throws(() => dispatchTechnician(company, { charger, incident, window: [0] }), TypeError)
+  assert.throws(() => dispatchTechnician(company, { charger, incident, window: Array(2) }), RangeError)
+  assert.throws(() => dispatchTechnician(company, { charger, incident, eta: 0 }), TypeError)
   assert.equal(dispatchTechnician(company, { charger, incident }).status, CommandStatus.Pending)
-  assert.equal(dispatchTechnician(company, { charger, incident }).status, CommandStatus.Rejected)
+  const again = dispatchTechnician(company, { charger, incident })
+  assert.deepEqual([again.status, again.reason], [CommandStatus.Rejected, RepairRefusal.AlreadyScheduled])
   for (let second = 0; second < 120; second++) company.step(TICK_HZ)
   assert.equal(snapshot(company).sites[0].incidents[0], null)
   assert.equal(readReport(company).technician.travel_ticks, 3 * TICK_HZ)
   company.free()
+})
+
+test('a trusted host books the technician in a window', () => {
+  const company = createCompany(options)
+  const charger = readEquipment(company)[0].id
+  configureScenario(company, {
+    faults: [{ tick: 1, charger, fault: FaultType.GroundFault }],
+    technician: { available_from: 1, available_until: 600 * TICK_HZ, travel_ticks: 3 * TICK_HZ, repair_ticks: 3 * TICK_HZ },
+  })
+  company.step(1)
+  const [{ incident }] = readFaults(company)
+  const now = readClock(company).tick
+  const refusal = request => dispatchTechnician(company, request).reason
+  assert.equal(refusal({ charger, incident: incident + 1 }), RepairRefusal.UnknownIncident)
+  assert.equal(refusal({ charger: { ...charger, serial: charger.serial + 1000 }, incident }), RepairRefusal.UnknownCharger)
+  assert.equal(refusal({ charger, incident, window: [now + 2, now + 1] }), RepairRefusal.InvalidWindow)
+  assert.equal(refusal({ charger, incident, window: [0, now - 1] }), RepairRefusal.InvalidWindow)
+  // Nothing failed yet, so there is no return visit to approve.
+  const visit = { incident, revision: 0, estimated_cents: 0 }
+  assert.equal(approveReturnVisit(company, { charger, visit }).reason, RepairRefusal.NotAwaitingApproval)
+  const window = [now + 60 * TICK_HZ, now + 120 * TICK_HZ]
+  assert.equal(dispatchTechnician(company, { charger, incident, window }).status, CommandStatus.Pending)
+  assert.equal(refusal({ charger, incident, window }), RepairRefusal.AlreadyScheduled)
+  const [order] = Object.values(snapshot(company).calendar.orders)
+  assert.deepEqual([order.earliest, order.latest], window)
+  // The technician sets out to arrive as the window opens, not before.
+  for (let second = 0; second < 50; second++) company.step(TICK_HZ)
+  assert.equal(readFaults(company).length, 1)
+  for (let second = 0; second < 120 && readFaults(company).length; second++) company.step(TICK_HZ)
+  assert.deepEqual(readFaults(company), [])
+  assert.equal(refusal({ charger, incident }), RepairRefusal.UnknownIncident)
+  assert.throws(() => approveReturnVisit(company, { charger, visit: { ...visit, revision: -1 } }), RangeError)
+  assert.throws(() => approveReturnVisit(company, { charger, visit: { incident, revision: 1 } }), RangeError)
+  assert.throws(() => approveReturnVisit(company, { charger, visit, priority: 1 }), TypeError)
+  assert.throws(() => approveReturnVisit(company, { charger }), TypeError)
+  company.free()
+})
+
+test('a host can approve one high-priority return visit after a restore', () => {
+  // This seed fails the first visit and succeeds on the second. A scripted
+  // technician always succeeds, so use the station's normal service here.
+  const company = createCompany({
+    networkId: 'retry', epoch: '2027-05-02T12:00:00Z',
+    sites: [{ site: 1, layout: Layout.Express, seed: 6, random_faults: false, arrivals_until: 0 }],
+  })
+  const charger = readEquipment(company)[0].id
+  configureScenario(company, { faults: [{ tick: 1, charger, fault: FaultType.GroundFault }] })
+  company.step(TICK_HZ)
+  const [{ incident }] = readFaults(company)
+  const request = { charger, incident, priority: 200 }
+  assert.equal(dispatchTechnician(company, request).status, CommandStatus.Pending)
+  for (let second = 0; second < 3000; second++) {
+    company.step(TICK_HZ)
+    if (second % 30 === 0 && snapshot(company).sites[0].property.return_visits.length) break
+  }
+  const restored = GameCompany.restore(company.checkpoint())
+  company.free()
+  const before = snapshot(restored)
+  const [visit] = before.sites[0].property.return_visits
+  assert.equal(visit.incident, incident)
+  assert.ok(visit.estimated_cents > 0)
+  assert.equal(dispatchTechnician(restored, request).reason, RepairRefusal.NeedsApproval)
+  for (const stale of [{ revision: visit.revision - 1 }, { estimated_cents: visit.estimated_cents + 1 }]) {
+    const outcome = approveReturnVisit(restored, { charger, visit: { ...visit, ...stale } })
+    assert.deepEqual([outcome.status, outcome.reason], [CommandStatus.Rejected, RepairRefusal.VisitChanged])
+  }
+  const approval = { charger, visit }
+  assert.equal(approveReturnVisit(restored, approval).status, CommandStatus.Pending)
+  assert.equal(approveReturnVisit(restored, approval).reason, RepairRefusal.NotAwaitingApproval)
+  // The fault can clear while the technician is still on site.
+  for (let second = 0; second < 1200; second++) {
+    restored.step(TICK_HZ)
+    if (second % 30 === 0 && snapshot(restored).postings > before.postings) break
+  }
+  const after = snapshot(restored)
+  const orders = Object.values(after.calendar.orders)
+  assert.equal(orders.length, 1)
+  assert.equal(orders[0].priority, request.priority)
+  assert.equal(orders[0].attempt, 2)
+  assert.equal(orders[0].invoice_cents, visit.estimated_cents)
+  assert.deepEqual(readFaults(restored), [])
+  assert.equal(after.postings, before.postings + 1)
+  assert.equal(after.cash_cents, before.cash_cents - visit.estimated_cents)
+  restored.free()
 })
 
 test('a trusted host injects a fault into a running company', () => {

@@ -3139,3 +3139,256 @@ fn a_hero_restarts_a_software_fault_for_free() {
     .unwrap();
     assert_eq!(host.play(&order), Err("no software fault"));
 }
+
+mod host_repairs {
+    use super::*;
+    use kwt_engine::{
+        lifecycle::ScriptRandom,
+        technician::{TechStatus, TechnicianState},
+    };
+    use kwt_server::{FaultType, Scenario, ScheduledFault, TechnicianPlan, operations::Status};
+    use rand::Rng;
+
+    const WORK: u32 = 3 * HZ as u32;
+
+    fn faulted() -> (Company, ChargerId, u64) {
+        let mut host = Company::new(vec![station(1, kwt_server::Layout::Express)]).unwrap();
+        let charger = host.network.equipment().next().unwrap().id;
+        host.configure_scenario(Scenario {
+            faults: [ScheduledFault {
+                tick: 1,
+                charger,
+                fault: FaultType::GroundFault,
+            }]
+            .into(),
+            technician: Some(TechnicianPlan {
+                available_from: 1,
+                available_until: 600 * HZ,
+                travel_ticks: 3 * HZ,
+                repair_ticks: WORK,
+            }),
+            ..Default::default()
+        })
+        .unwrap();
+        host.step();
+        let incident = host.network.sites[&1].incident(0).unwrap();
+        (host, charger, incident)
+    }
+
+    fn job(host: &Company) -> (Status, u32, u64) {
+        let order = host.network.calendar.orders.values().next().unwrap();
+        (order.status, order.attempt, order.earliest)
+    }
+
+    fn refused(outcome: CommandOutcome, reason: RepairRefusal) {
+        assert_eq!(outcome.status, CommandStatus::Rejected);
+        assert_eq!(outcome.reason.as_deref(), Some(reason.as_str()));
+    }
+
+    #[test]
+    fn a_host_books_the_technician_in_a_window() {
+        let (mut host, charger, incident) = faulted();
+        let now = host.network.tick;
+        let window = Some((now + 60 * HZ, now + 120 * HZ));
+        refused(
+            host.schedule_repair(charger, incident + 1, 1, window),
+            RepairRefusal::UnknownIncident,
+        );
+        let mut other = charger;
+        other.serial += 1000;
+        refused(
+            host.schedule_repair(other, incident, 1, window),
+            RepairRefusal::UnknownCharger,
+        );
+        for bad in [(now + 2, now + 1), (0, now - 1)] {
+            refused(
+                host.schedule_repair(charger, incident, 1, Some(bad)),
+                RepairRefusal::InvalidWindow,
+            );
+        }
+        // A refused window files no order.
+        assert!(host.network.calendar.orders.is_empty());
+        refused(
+            host.approve_return_visit(
+                charger,
+                ReturnVisit {
+                    incident,
+                    revision: 0,
+                    estimated_cents: 0,
+                },
+                None,
+            ),
+            RepairRefusal::NotAwaitingApproval,
+        );
+        let booked = host.schedule_repair(charger, incident, 1, window);
+        assert_eq!(booked.status, CommandStatus::Pending);
+        refused(
+            host.schedule_repair(charger, incident, 1, window),
+            RepairRefusal::AlreadyScheduled,
+        );
+        refused(
+            host.dispatch_repair(charger, incident, 1),
+            RepairRefusal::AlreadyScheduled,
+        );
+        assert_eq!(job(&host), (Status::Approved, 0, now + 60 * HZ));
+        // The technician sets out to arrive as the window opens.
+        let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+        for _ in 0..56 * HZ {
+            host.step();
+        }
+        assert_eq!(job(&host).0, Status::Approved);
+        for _ in 0..120 * HZ {
+            host.step();
+            if job(&host).0 == Status::Resolved {
+                break;
+            }
+        }
+        assert_eq!(job(&host).0, Status::Resolved);
+        assert_eq!(host.network.sites[&1].incident(0), None);
+        refused(
+            host.schedule_repair(charger, incident, 1, None),
+            RepairRefusal::UnknownIncident,
+        );
+    }
+
+    #[test]
+    fn a_player_can_rebook_a_missed_host_window_without_losing_priority() {
+        let (mut host, charger, incident) = faulted();
+        let now = host.network.tick;
+        // This window closes before the three-second trip can finish.
+        let booked = host.schedule_repair(charger, incident, 200, Some((now + 1, now + HZ)));
+        assert_eq!(booked.status, CommandStatus::Pending);
+        host.step();
+        assert_eq!(job(&host).0, Status::Reschedule);
+        let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+        play(
+            &mut host,
+            1,
+            Action::Dispatch {
+                outlet: 0,
+                incident,
+            },
+        );
+        assert_eq!(host.network.calendar.orders.len(), 1);
+        let order = host.network.calendar.orders.values().next().unwrap();
+        assert_eq!(
+            (order.status, order.priority, order.attempt),
+            (Status::Approved, 200, 0)
+        );
+        for _ in 0..120 * HZ {
+            host.step();
+            if job(&host).0 == Status::Resolved {
+                break;
+            }
+        }
+        assert_eq!(job(&host).0, Status::Resolved);
+        assert_eq!(job(&host).1, 1);
+        assert_eq!(host.network.sites[&1].incident(0), None);
+    }
+
+    #[test]
+    fn a_host_approves_one_return_visit_after_a_failed_repair() {
+        let (mut host, charger, incident) = faulted();
+        for id in [UpgradeId::OemDetect, UpgradeId::OemOptimize] {
+            play(&mut host, 1, Action::Upgrade { id });
+        }
+        assert_eq!(
+            host.dispatch_repair(charger, incident, 200).status,
+            CommandStatus::Pending
+        );
+        // Let the first visit use the ordinary failure roll with a known low draw.
+        for _ in 0..90 * HZ {
+            host.step();
+            let w = host.network.sites.get_mut(&1).unwrap().world_mut();
+            if w.resource::<TechnicianState>().status() == TechStatus::Repairing {
+                w.resource_mut::<StationSite>().fixed_repair_ticks = None;
+                let rng = &mut w.resource_mut::<ScriptRandom>().0;
+                for _ in 0..256 {
+                    if rng.clone().random::<f32>() < 0.05 {
+                        break;
+                    }
+                    rng.random::<f32>();
+                }
+                break;
+            }
+        }
+        for _ in 0..90 * HZ {
+            host.step();
+            if job(&host).0 == Status::NeedsRetry {
+                break;
+            }
+        }
+        assert_eq!(job(&host).0, Status::NeedsRetry);
+        host.network
+            .sites
+            .get_mut(&1)
+            .unwrap()
+            .world_mut()
+            .resource_mut::<StationSite>()
+            .fixed_repair_ticks = Some(WORK);
+        let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+        let visit = frame(&mut host).sites[0].property.return_visits[0];
+        // Booking again needs the approval, as for the player.
+        refused(
+            host.schedule_repair(charger, incident, 1, None),
+            RepairRefusal::NeedsApproval,
+        );
+        refused(
+            host.approve_return_visit(
+                charger,
+                ReturnVisit {
+                    revision: visit.revision - 1,
+                    ..visit
+                },
+                None,
+            ),
+            RepairRefusal::VisitChanged,
+        );
+        refused(
+            host.approve_return_visit(
+                charger,
+                ReturnVisit {
+                    estimated_cents: visit.estimated_cents + 1,
+                    ..visit
+                },
+                None,
+            ),
+            RepairRefusal::VisitChanged,
+        );
+        refused(
+            host.approve_return_visit(
+                charger,
+                ReturnVisit {
+                    incident: incident + 1,
+                    ..visit
+                },
+                None,
+            ),
+            RepairRefusal::UnknownIncident,
+        );
+        let now = host.network.tick;
+        refused(
+            host.approve_return_visit(charger, visit, Some((now + 2, now + 1))),
+            RepairRefusal::InvalidWindow,
+        );
+        let window = Some((now + 10 * HZ, now + 60 * HZ));
+        let approved = host.approve_return_visit(charger, visit, window);
+        assert_eq!(approved.status, CommandStatus::Pending, "{approved:?}");
+        refused(
+            host.approve_return_visit(charger, visit, None),
+            RepairRefusal::NotAwaitingApproval,
+        );
+        assert_eq!(job(&host), (Status::Approved, 1, now + 10 * HZ));
+        for _ in 0..90 * HZ {
+            host.step();
+            if job(&host).0 == Status::Resolved {
+                break;
+            }
+        }
+        assert_eq!(job(&host).0, Status::Resolved);
+        assert_eq!(job(&host).1, 2);
+        let order = host.network.calendar.orders.values().next().unwrap();
+        assert_eq!(order.priority, 200);
+        assert_eq!(order.invoice_cents, Some(visit.estimated_cents));
+    }
+}

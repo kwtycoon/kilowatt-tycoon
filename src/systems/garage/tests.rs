@@ -448,6 +448,10 @@ struct Job {
 
 impl Job {
     fn new(tech: bool, warranty: WarrantyTier) -> Self {
+        Self::with_unit(stolen(), tech, warranty)
+    }
+
+    fn with_unit(charger: Charger, tech: bool, warranty: WarrantyTier) -> Self {
         let mut world = World::new();
         let mut sites = MultiSiteManager::default();
         let mut station = site();
@@ -468,9 +472,11 @@ impl Job {
         world.init_resource::<RepairRequestRegistry>();
         world.init_resource::<Messages<ChargerFaultResolvedEvent>>();
         world.init_resource::<Messages<RepairCompleteEvent>>();
-        let unit = world
-            .spawn((stolen(), BelongsToSite::new(SITE), SeveredCable))
-            .id();
+        let severed = charger.current_fault.is_some_and(FaultType::is_theft);
+        let unit = world.spawn((charger, BelongsToSite::new(SITE))).id();
+        if severed {
+            world.entity_mut(unit).insert(SeveredCable);
+        }
         let other = world
             .spawn((
                 Charger {
@@ -845,8 +851,8 @@ fn the_technician_gets_one_real_time_invoice_and_the_ticket_keeps_its_quoted_war
     let ledger = &job.game().ledger;
     let charges = ledger.daily_totals(ledger.current_date);
     assert_eq!(charges.repair_parts, GUIDE_PRICE);
-    assert_eq!(charges.cable_theft_cost, job.order.work.quote.hardware);
-    assert_eq!(charges.repair_labor, 2.);
+    assert_eq!(charges.cable_theft_cost, job.order.work.quote.hardware + 2.);
+    assert_eq!(charges.repair_labor, 0.);
     assert_eq!(
         charges.warranty_recovery,
         job.order.work.quote.hardware + 1.6
@@ -854,6 +860,30 @@ fn the_technician_gets_one_real_time_invoice_and_the_ticket_keeps_its_quoted_war
     assert!((job.unit().total_repair_opex - GUIDE_PRICE - 0.4).abs() < 0.00001);
     assert_eq!(job.game().daily_history.current_day.dispatches, 1);
     assert!(job.world.resource::<TechnicianState>().is_available());
+}
+
+#[test]
+fn a_damaged_cable_is_a_repair_not_a_theft() {
+    let mut unit = Charger {
+        id: "chg_04".into(),
+        grid_position: Some((4, 3)),
+        ..default()
+    };
+    unit.inject_fault(FaultType::CableDamage, 0.);
+    let mut job = Job::with_unit(unit, true, WarrantyTier::None);
+    job.play(SECURE);
+    job.play(VERIFY);
+    job.play(ACCESS);
+    job.play(&[Fit]);
+    job.play(CLOSE);
+    job.play(RESTORE);
+    job.play(&[LoadTest, Barriers, HandBack]);
+    let ledger = &job.game().ledger;
+    let charges = ledger.daily_totals(ledger.current_date);
+    assert!(job.order.work.labour() > 0.);
+    assert!((charges.repair_labor - job.order.work.labour()).abs() < 0.01);
+    assert_eq!(charges.repair_parts, job.order.work.quote.hardware);
+    assert_eq!(charges.cable_theft_cost, 0.);
 }
 
 #[test]
@@ -967,7 +997,9 @@ fn superseded_shared_work_requires_the_original_owner_to_release_each_hold_once(
             was_disabled
         );
         let ledger = &desk.game.ledger;
-        assert!((ledger.daily_totals(ledger.current_date).repair_labor - expected).abs() < 0.01);
+        let totals = ledger.daily_totals(ledger.current_date);
+        assert!((totals.cable_theft_cost - expected).abs() < 0.01);
+        assert_eq!(totals.repair_labor, 0.);
         if !was_disabled {
             assert_eq!(job.unit().connectors.revision, [9, 7]);
             assert!(!job.unit().is_disabled && !job.unit().connectors.service);

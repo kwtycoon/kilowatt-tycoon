@@ -53,6 +53,7 @@ fn contract() -> Value {
     outputs.subschema_for::<ArrivalRefusal>();
     outputs.subschema_for::<FaultRefusal>();
     outputs.subschema_for::<FaultSkip>();
+    outputs.subschema_for::<kwt_company::RepairRefusal>();
     outputs.subschema_for::<VehicleSpec>();
     outputs.subschema_for::<kwt_ocpp::faults::FaultEntry>();
     outputs.subschema_for::<ActiveFault>();

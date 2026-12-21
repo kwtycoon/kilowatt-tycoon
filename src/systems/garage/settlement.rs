@@ -696,7 +696,10 @@ fn settle_labour(
         return;
     }
     let gross = work.elapsed * TECHNICIAN_HOURLY_RATE / 3600.;
-    technician::labour_bill(game, false, gross, work.quote.warranty);
+    // A superseded job can outlive its charger. Use the fault the player
+    // authorized, even if the bay now holds a different ticket.
+    let theft = work.quote.fault.is_some_and(FaultType::is_theft);
+    technician::labour_bill(game, theft, gross, work.quote.warranty);
     if tech.manual == Some(unit) {
         tech.manual = None;
         tech.current_site_id = Some(site);

@@ -3950,6 +3950,51 @@
       ],
       "type": "string"
     },
+    "RepairRefusal": {
+      "description": "Why a trusted host's technician booking or return-visit approval was\nrefused. The command outcome carries the snake_case name as its reason.",
+      "oneOf": [
+        {
+          "const": "unknown_charger",
+          "description": "No charger with this id is installed now.",
+          "type": "string"
+        },
+        {
+          "const": "unknown_incident",
+          "description": "The incident is not the charger's open incident. It may be repaired.",
+          "type": "string"
+        },
+        {
+          "const": "invalid_window",
+          "description": "The window starts after it ends, or ends before the current tick.",
+          "type": "string"
+        },
+        {
+          "const": "already_scheduled",
+          "description": "The technician is already booked, travelling or on site for it.",
+          "type": "string"
+        },
+        {
+          "const": "operator_helping",
+          "description": "The site's operator is already helping at this charger.",
+          "type": "string"
+        },
+        {
+          "const": "needs_approval",
+          "description": "A visit failed. Approve the return visit instead.",
+          "type": "string"
+        },
+        {
+          "const": "not_awaiting_approval",
+          "description": "No failed visit waits for approval on this incident.",
+          "type": "string"
+        },
+        {
+          "const": "visit_changed",
+          "description": "The order revision or the return visit estimate has changed.",
+          "type": "string"
+        }
+      ]
+    },
     "Reply": {
       "description": "Return only to the originating tab. Control transfers update the grant\ndirectly. Each command reply uses the tab's original request number.",
       "properties": {

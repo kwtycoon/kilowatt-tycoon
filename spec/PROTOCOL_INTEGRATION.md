@@ -298,15 +298,34 @@ When a queued fault cannot happen at its tick, a `fault_skipped` transition give
 
 ### Send the technician
 
-Use the current incident from `readFaults(company)` or the outlet's entry in `sites[].incidents`. Check the outcome before scheduling another action.
+Use the charger and incident from the same entry in `readFaults(company)`. This example requests one visit between one and two game hours from now.
 
 ```js
-import { dispatchTechnician } from '@kwt/host'
+import { CommandStatus, dispatchTechnician, readClock, TICK_HZ } from '@kwt/host'
 
-const outcome = dispatchTechnician(company, { charger, incident, priority: 1 })
+const now = readClock(company).tick
+const hour = 3600 * TICK_HZ
+const outcome = dispatchTechnician(company, {
+  charger, incident, priority: 1, window: [now + hour, now + 2 * hour],
+})
+if (outcome.status === CommandStatus.Rejected) console.log(outcome.reason)
 ```
 
-The visit is booked within the next day. The outcome is `pending`, and repeating it is refused while that order is open. KWT plans the travel, walks the technician to the cabinet and repairs it. The order and repair cost show in the snapshot's `calendar` and the business report. There is no visit without an open incident.
+Omit `window` to book within the next day. The pair `[from, to]` gives the earliest and latest arrival ticks. Travel can start before the window opens. A booking returns `CommandStatus.Pending`. Follow the order in the snapshot's `calendar`. An active booking rejects a duplicate. If the technician misses the window, book the same incident again with a new window. Rebooking preserves the original priority.
+
+### Approve a return visit
+
+After a failed repair, another dispatch is refused with `RepairRefusal.NeedsApproval`. Show the operator the return visit's `estimated_cents`. When they approve, send the exact entry they saw.
+
+```js
+import { approveReturnVisit } from '@kwt/host'
+
+function sendAgain(company, charger, visit) {
+  return approveReturnVisit(company, { charger, visit })
+}
+```
+
+Select `visit` from `site.property.return_visits` where `site.id === charger.location` and `visit.incident` matches the charger's open incident. On `RepairRefusal.VisitChanged`, refresh the estimate and ask again. Each further failure requires a new approval. The return visit accepts the same optional `window`. In Rust, use `Company::schedule_repair` and `Company::approve_return_visit`.
 
 ### Refusals, repeats and checkpoints
 
@@ -314,8 +333,9 @@ The visit is booked within the next day. The outcome is `pending`, and repeating
 | --- | --- |
 | `dispatchDriver` | `ArrivalRefusal`: `draining`, `past_tick`, `unknown_location`, `invalid_visit` (empty, over 64 bytes, control characters or a `fleet-` prefix), `duplicate_visit`, `invalid_energy`, `unknown_model`, `above_battery`, `incompatible_connector` (the named model cannot take the connector), `unsupported_connector` (no model of the class can) |
 | `injectFault` | `FaultRefusal`: `draining`, `past_tick`, `unknown_charger` (not installed now), `duplicate` (another fault for that charger at that tick) |
+| `dispatchTechnician`, `approveReturnVisit` | `RepairRefusal`: `unknown_charger`, `unknown_incident` (not the charger's open incident, or already repaired), `invalid_window` (starts after it ends, or ends before now), `already_scheduled` (booked, travelling or on site), `operator_helping` (the site's operator is already at the charger), `needs_approval` (`dispatchTechnician` after a failed visit), `not_awaiting_approval` (`approveReturnVisit` with no failed visit), `visit_changed` (the revision or estimate has changed) |
 
-Sending the same arrival or fault again is applied once. A retry may leave out fields KWT chose. A different arrival for a visit that is queued or on site is refused. Queued arrivals and faults are part of the run's scenario. They are deterministic and survive a checkpoint. If you also use `configure_scenario`, call it first, because it only works before any input is queued. In Rust, use `Command::Arrive`, `Command::Fault`, `Company::dispatch_repair`, `kwt_server::vehicle_catalog()`, `kwt_ocpp::faults::catalog()` and `Network::faults()`.
+Sending the same arrival or fault again is applied once. A retry may leave out fields KWT chose. A different arrival for a visit that is queued or on site is refused. Queued arrivals and faults are part of the run's scenario. They are deterministic and survive a checkpoint. If you also use `configure_scenario`, call it first, because it only works before any input is queued. In Rust, use `Command::Arrive`, `Command::Fault`, `Company::schedule_repair`, `Company::approve_return_visit`, `kwt_server::vehicle_catalog()`, `kwt_ocpp::faults::catalog()` and `Network::faults()`.
 
 ## Connect game clients
 

@@ -185,14 +185,33 @@ impl Network {
         result
     }
 
-    /// Book a field visit with the one network technician. Both a game
-    /// player and an authorized host use these same calendar operations.
+    /// Book a field visit with the one network technician within the next
+    /// day. Both a game player and an authorized host use these same
+    /// calendar operations.
     pub fn dispatch_repair(
         &mut self,
         charger: ChargerId,
         incident: u64,
         priority: u8,
     ) -> Result<CommandStatus, &'static str> {
+        let window = (self.tick, self.tick.saturating_add(DAY));
+        self.schedule_repair(charger, incident, priority, window)
+    }
+
+    /// Book a field visit that may start from `window.0` up to `window.1`,
+    /// both network ticks. A window that ends before now is refused before
+    /// any order is filed.
+    pub fn schedule_repair(
+        &mut self,
+        charger: ChargerId,
+        incident: u64,
+        priority: u8,
+        (from, to): (u64, u64),
+    ) -> Result<CommandStatus, &'static str> {
+        use operations::Status::{NeedsRetry, Requested, Reschedule};
+        if from > to || to < self.tick {
+            return Err("invalid window");
+        }
         let site = charger.location.0;
         let outlet = self
             .sites
@@ -200,6 +219,12 @@ impl Network {
             .ok_or("unknown site")?
             .outlet_index(charger)?;
         let id = format!("repair-{site}-{incident}");
+        // Approval and rebooking reuse the original order. The player can
+        // take over a host's job without knowing its original priority.
+        let priority = match self.calendar.orders.get(&id) {
+            Some(order) if matches!(order.status, NeedsRetry | Reschedule) => order.priority,
+            _ => priority,
+        };
         self.apply(&Command::Order {
             id: id.clone(),
             site,
@@ -208,19 +233,14 @@ impl Network {
             priority,
         })?;
         let order = &self.calendar.orders[&id];
-        if !matches!(
-            order.status,
-            operations::Status::Requested
-                | operations::Status::NeedsRetry
-                | operations::Status::Reschedule
-        ) {
+        if !matches!(order.status, Requested | NeedsRetry | Reschedule) {
             return Err("incident already assigned");
         }
         let revision = order.revision;
         self.apply(&Command::Dispatch {
             id,
             revision,
-            window: Some((self.tick, self.tick.saturating_add(DAY))),
+            window: Some((from, to)),
         })?;
         Ok(CommandStatus::Pending)
     }

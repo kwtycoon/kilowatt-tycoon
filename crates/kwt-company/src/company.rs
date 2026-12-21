@@ -23,7 +23,7 @@ mod construction;
 pub use activity::{Activity, Fact, HISTORY};
 mod hero;
 mod service;
-pub use service::{RackOffer, RackWork, ReturnVisit};
+pub use service::{RackOffer, RackWork, RepairRefusal, ReturnVisit};
 #[cfg(test)]
 mod tests;
 mod thermal;
@@ -567,6 +567,7 @@ impl Company {
                     command.charger_id.ok_or("missing charger")?,
                     visit.incident,
                     1,
+                    None,
                 );
             }
             Action::Dispatch { incident, .. } => {
@@ -577,6 +578,7 @@ impl Company {
                     command.charger_id.ok_or("missing charger")?,
                     *incident,
                     1,
+                    None,
                 );
             }
         }
@@ -600,17 +602,80 @@ impl Company {
         self.network.configure_scenario(plan)
     }
 
+    /// Trusted host. Book the technician within the next day, as
+    /// `schedule_repair` without a window.
     pub fn dispatch_repair(
         &mut self,
         charger: ChargerId,
         incident: u64,
         priority: u8,
     ) -> CommandOutcome {
-        let result = self.dispatch_checked(charger, incident, priority);
+        self.schedule_repair(charger, incident, priority, None)
+    }
+
+    /// Trusted host. Book the technician for an open incident, to start
+    /// between `window.0` and `window.1` (network ticks), or within the
+    /// next day. A refusal reason is a `RepairRefusal` name. A failed visit
+    /// that waits for approval is refused, as for the player's dispatch.
+    pub fn schedule_repair(
+        &mut self,
+        charger: ChargerId,
+        incident: u64,
+        priority: u8,
+        window: Option<(u64, u64)>,
+    ) -> CommandOutcome {
+        let result = self.open_incident(charger, incident).and_then(|()| {
+            if self.return_visit(charger.location.0, incident).is_some() {
+                return Err(RepairRefusal::NeedsApproval);
+            }
+            self.dispatch_checked(charger, incident, priority, window)
+                .map_err(RepairRefusal::of)
+        });
+        self.repair_outcome(result)
+    }
+
+    /// Trusted host. Approve the exact return visit the operator saw in
+    /// `property.return_visits`. As with `Action::Retry`, a changed estimate
+    /// or a later failure requires fresh approval.
+    pub fn approve_return_visit(
+        &mut self,
+        charger: ChargerId,
+        visit: ReturnVisit,
+        window: Option<(u64, u64)>,
+    ) -> CommandOutcome {
+        let result = self.open_incident(charger, visit.incident).and_then(|()| {
+            let current = self
+                .return_visit(charger.location.0, visit.incident)
+                .ok_or(RepairRefusal::NotAwaitingApproval)?;
+            if current != visit {
+                return Err(RepairRefusal::VisitChanged);
+            }
+            self.dispatch_checked(charger, visit.incident, 1, window)
+                .map_err(RepairRefusal::of)
+        });
+        self.repair_outcome(result)
+    }
+
+    fn open_incident(&self, charger: ChargerId, incident: u64) -> Result<(), RepairRefusal> {
+        let station = self
+            .network
+            .sites
+            .get(&charger.location.0)
+            .ok_or(RepairRefusal::UnknownCharger)?;
+        let outlet = station
+            .outlet_index(charger)
+            .map_err(|_| RepairRefusal::UnknownCharger)?;
+        if station.incident(outlet) != Some(incident) {
+            return Err(RepairRefusal::UnknownIncident);
+        }
+        Ok(())
+    }
+
+    fn repair_outcome(&mut self, result: Result<CommandStatus, RepairRefusal>) -> CommandOutcome {
         if result.is_ok() {
             self.capture_activity();
         }
-        self.network.outcome(result)
+        self.network.outcome(result.map_err(RepairRefusal::as_str))
     }
 
     fn dispatch_checked(
@@ -618,6 +683,7 @@ impl Company {
         charger: ChargerId,
         incident: u64,
         priority: u8,
+        window: Option<(u64, u64)>,
     ) -> Result<CommandStatus, &'static str> {
         let site = charger.location.0;
         if let Some(station) = self.network.sites.get(&site)
@@ -628,7 +694,12 @@ impl Company {
         {
             return Err("operator already helping");
         }
-        let status = self.network.dispatch_repair(charger, incident, priority)?;
+        let status = match window {
+            Some(window) => self
+                .network
+                .schedule_repair(charger, incident, priority, window)?,
+            None => self.network.dispatch_repair(charger, incident, priority)?,
+        };
         self.quote_repair(charger.location.0, incident);
         self.campaign.game.record_dispatch();
         self.account();
