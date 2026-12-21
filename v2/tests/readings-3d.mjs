@@ -43,6 +43,9 @@ test('both tabs reconcile a sale, the closing demand estimate and the next utili
   assert.equal(live.outlets[1].kw, 138)
   assert.equal(Math.round(live.outlets[1].wh), 1429)
   assert.equal(Math.round(live.energy.imported * 1000), 1553)
+  // The bank cools towards the site's overnight ambient temperature.
+  const temperature = Math.round(live.property.transformers[0].current_temp_c)
+  assert.equal(temperature, 17)
   await readings(a, {
     ...plan, 'Deck/Load': '158 kVA', 'Energy/Load': '158 / 500 kVA', 'Energy/Percent': '32%',
     'Energy/Supply(0)': '150.0', 'Energy/Use(0)': '150.0', 'Energy/Total': '150.0 kW',
@@ -54,7 +57,7 @@ test('both tabs reconcile a sale, the closing demand estimate and the next utili
   })
   await readings(b, {
     'Grid draw': '158 kVA', 'Station limit': '500 kVA', 'Charger capacity': '300 kW',
-    'Solar output': 'Not installed', 'Battery charge': 'Not installed', Transformer: '25 °C',
+    'Solar output': 'Not installed', 'Battery charge': 'Not installed', Transformer: `${temperature} °C`,
     'Off-peak': '$0.12/kWh', 'On-peak': '$0.28/kWh', 'Monthly demand': '$15.00/kW',
     'Demand average': '15-minute average  93.2 kW  ·  First interval',
     'Peak demand': '6.2 kW est.  ·  $2.64/day', 'Net utility today': '$2.83',

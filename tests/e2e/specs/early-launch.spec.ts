@@ -6,6 +6,13 @@ import { bridge, test, waitForElement } from "../game";
 
 const saved = readFileSync(join(__dirname, "../../../src/save/tests/fixtures/first-street.kwt"), "utf8").trim();
 
+// Local builds queue the real page events without loading Google's script.
+async function gameStarts(page: Page) {
+  return page.evaluate(() => (window as any).dataLayer.filter(
+    (entry: IArguments) => entry[0] === "event" && entry[1] === "game_start",
+  ).length);
+}
+
 test.beforeEach(async ({}, info) => {
   test.skip(info.project.name !== "iphone-14-landscape");
 });
@@ -47,6 +54,7 @@ test("early operator and name reach the first checkpoint", async ({ page }) => {
     await expect(page.locator("#launch-go")).toBeHidden();
   });
   await waitForElement(page, "TutorialSkipButton");
+  expect(await gameStarts(page)).toBe(1);
   const record = await page.evaluate(() => localStorage.getItem("kwtycoon.company.a") ??
     localStorage.getItem("kwtycoon.company.b"));
   expect(record).toMatch(/^KWT5:/);
@@ -64,6 +72,7 @@ test("early Continue restores the checked save without a second press", async ({
     await expect(page.locator("#launch-confirm")).toContainText("company");
   }, saved);
   await waitForElement(page, "StartDayButton");
+  expect(await gameStarts(page)).toBe(0);
   expect(await bridge(page)).toMatchObject({ perspective: true, cash: 997000, tutorial_step: null });
 });
 
@@ -91,6 +100,7 @@ test("early Start cannot overwrite a save that arrives during download", async (
     await page.evaluate(value => localStorage.setItem("kwtycoon.company.a", value), saved);
   });
   await waitForElement(page, "Button_Continue company");
+  expect(await gameStarts(page)).toBe(0);
   await waitForElement(page, "Button_Explore sites");
   expect((await bridge(page))!.elements["Button_Weekly challenge"]).toBeUndefined();
   expect(await page.evaluate(() => localStorage.getItem("kwtycoon.company.a"))).toBe(saved);

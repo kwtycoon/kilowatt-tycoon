@@ -4,7 +4,7 @@ The 20 December 2026 report concerned build `d9e6901`. A player reported a flash
 
 ## Recheck on the affected tablet
 
-Record the device, OS, browser and the [published version](https://v2.kwtycoon.com/version.txt). Use a test company. Compare the same First Street view at [default resolution](https://v2.kwtycoon.com/#play) and [low resolution](https://v2.kwtycoon.com/?quality=low#play).
+Record the device, OS, browser and the [published version](https://kwtycoon.com/version.txt). Use a test company. Compare the same First Street view at [default resolution](https://kwtycoon.com/#play) and [low resolution](https://kwtycoon.com/?quality=low#play).
 
 | Setting | Solo | Connected | Drawing buffer at 1180 × 820 and 2× |
 | --- | --- | --- | --- |

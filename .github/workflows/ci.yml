@@ -500,17 +500,17 @@ jobs:
             exit 1
           fi
 
-  # Publish v2 once everything above has passed on this commit. A newer push
+  # Publish main once everything above has passed on this commit. A newer push
   # cancels this run, so only the last of a quick series goes live.
-  deploy-v2:
-    name: Deploy v2
+  deploy-cloudflare:
+    name: Deploy production to Cloudflare
     needs: [validate-manifest, check-kwwhat, check-asset-build, rust-checks, wasm-check, wasm-browser-tests, production-game, e2e-mobile]
-    if: github.event_name == 'push' && github.ref == 'refs/heads/v2'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     environment:
       name: v2
-      url: https://v2.kwtycoon.com
+      url: https://kwtycoon.com
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -544,18 +544,23 @@ jobs:
       - name: Deploy with Wrangler
         working-directory: tools/cloudflare
         env:
+          GH_TOKEN: ${{ github.token }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CF_ACCOUNT_ID }}
           CLOUDFLARE_API_TOKEN: ${{ secrets.CF_API_TOKEN }}
         run: |
           for limit in 3m 5m 10m; do
+            # A manual retry of an older successful build must not roll back production.
+            test "$(gh api "repos/$GITHUB_REPOSITORY/commits/main" --jq .sha)" = "$GITHUB_SHA" || {
+              echo "::error::Deployment requires the current main commit."
+              exit 1
+            }
             timeout "$limit" npx wrangler deploy --message "$GITHUB_SHA" && exit
           done
           exit 1
 
       - name: Check every address
         run: |
-          bash tools/cloudflare/check.sh target/cloudflare https://v2.kwtycoon.com \
-            https://v2.kilowatttycoon.com || {
+          bash tools/cloudflare/check.sh target/cloudflare https://kwtycoon.com || {
             echo '::error::This release is live. To undo it, open the kwtycoon Worker in Cloudflare, then Deployments and Rollback.'
             exit 1
           }

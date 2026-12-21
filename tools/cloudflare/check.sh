@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Check that each address serves exactly the staged game, and the leaderboard:
+# Check the canonical game and leaderboard, plus all production redirects:
 #   bash check.sh STAGED URL...
 set -euo pipefail
 cd "$1"; shift
@@ -44,6 +44,12 @@ status() {
   [[ $code == "$expected" ]] || { echo "Expected HTTP $expected, received $code" >&2; return 1; }
 }
 
+redirects() {
+  local from=$1 path=$2 result
+  result=$(curl -sS --max-time 30 -o /dev/null -w '%{http_code} %{redirect_url}' "$from$path") || return 1
+  [[ $result == "308 $site$path" ]] || { echo "Unexpected redirect from $from$path: $result" >&2; return 1; }
+}
+
 engine=$(basename site/kilowatt_tycoon-*_bg.wasm.gz .gz)
 for site in "$@"; do
   for ((i = 0; i < 30; i++)); do
@@ -59,5 +65,11 @@ for site in "$@"; do
   verify leaderboard list_scores
   verify "invalid score" status 400 --json '{"score":"none"}' "$site/api/leaderboard"
   verify "missing asset" status 404 "$site/missing.meta"
+  if [[ $site == https://kwtycoon.com ]]; then
+    for origin in http://kwtycoon.com http://www.kwtycoon.com https://www.kwtycoon.com; do
+      verify "$origin landing redirect" redirects "$origin" '/?view=2d&mute=1'
+      verify "$origin asset redirect" redirects "$origin" /version.txt
+    done
+  fi
   echo "$site serves $(< site/version.txt) with its leaderboard"
 done

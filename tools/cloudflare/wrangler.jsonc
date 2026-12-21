@@ -10,8 +10,8 @@
   "preview_urls": false,
   // Errors only. A line per request would also record visitors' IP addresses.
   "observability": { "logs": { "enabled": true, "invocation_logs": false } },
-  // Missing files must stay 404: Bevy reads any 200 as the real file.
-  "assets": { "directory": "../../target/cloudflare/site", "binding": "ASSETS" },
+  // Canonicalize the origin even for existing assets, including the landing page.
+  "assets": { "directory": "../../target/cloudflare/site", "binding": "ASSETS", "run_worker_first": true },
   "durable_objects": { "bindings": [{ "name": "LEADERBOARD", "class_name": "Leaderboard" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Leaderboard"] }],
   "ratelimits": [{ "name": "SUBMISSIONS", "namespace_id": "2002", "simple": { "limit": 20, "period": 60 } }]

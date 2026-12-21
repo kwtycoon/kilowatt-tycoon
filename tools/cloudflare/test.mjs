@@ -15,6 +15,26 @@ import worker from './worker.mjs'
 
 const engine = 'kilowatt_tycoon-0123456789abcdef_bg.wasm'
 
+test('all public entry points redirect to one HTTPS origin before assets or scores', async () => {
+  for (const origin of ['http://kwtycoon.com', 'http://www.kwtycoon.com', 'https://www.kwtycoon.com']) {
+    for (const path of ['/', '/version.txt', '/?view=2d&network=a%2Fb', '//other.example/x', '/api/leaderboard']) {
+      const request = new Request(origin + path, { method: path === '/api/leaderboard' ? 'POST' : 'GET' })
+      const response = await worker.fetch(request, {})
+      assert.equal(response.status, 308)
+      assert.equal(response.headers.get('location'), 'https://kwtycoon.com' + path)
+    }
+  }
+  for (const origin of ['https://kwtycoon.com', 'http://127.0.0.1:8080']) {
+    const request = new Request(origin + '/version.txt')
+    const asset = new Response('tested version')
+    const env = { ASSETS: { fetch: incoming => {
+      assert.equal(incoming, request)
+      return asset
+    } } }
+    assert.equal(await worker.fetch(request, env), asset)
+  }
+})
+
 test('deployment retries partial responses but still rejects bad files and accepted invalid scores', async t => {
   const root = await mkdtemp(join(tmpdir(), 'kwt-address-'))
   t.after(() => rm(root, { recursive: true, force: true }))
@@ -91,7 +111,7 @@ test('staging keeps every file within the limit and turns the leaderboard on', a
 })
 
 test('the Worker serves a large file from its compressed copy', async () => {
-  const env = { ASSETS: { fetch: async url => new URL(url).pathname === `/${engine}.gz`
+  const env = { ASSETS: { fetch: async url => new URL(url.url ?? url).pathname === `/${engine}.gz`
     ? new Response('packed', { headers: { 'Cache-Control': 'immutable' } }) : new Response(null, { status: 404 }) } }
   const ask = (path, init) => worker.fetch(new Request(`https://v2.example${path}`, init), env)
   const r = await ask(`/${engine}`)

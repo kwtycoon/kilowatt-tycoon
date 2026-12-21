@@ -897,6 +897,14 @@ pub fn finish_character_setup(
     if !tutorial_state.completed && !tutorial_state.skipped {
         tutorial_state.start();
     }
+    // Both launch paths can finish while the app is already Playing.
+    // Notify the page only on a successful new setup, never on Continue.
+    #[cfg(target_arch = "wasm32")]
+    if let (Some(window), Ok(event)) =
+        (web_sys::window(), web_sys::Event::new("kw-company-started"))
+    {
+        let _ = window.dispatch_event(&event);
+    }
 }
 
 /// Cleanup character setup UI when exiting the state
