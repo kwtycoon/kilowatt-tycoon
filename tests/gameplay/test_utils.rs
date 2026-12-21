@@ -8,9 +8,7 @@
 use bevy::prelude::*;
 
 use kilowatt_tycoon::components::charger::{Charger, ChargerState, ChargerType, FaultType, Phase};
-use kilowatt_tycoon::components::driver::{
-    Driver, DriverMood, DriverState, PatienceLevel, VehicleType,
-};
+use kilowatt_tycoon::components::driver::{Driver, DriverState};
 use kilowatt_tycoon::components::power::{PhaseLoads, VoltageState};
 use kilowatt_tycoon::components::site::BelongsToSite;
 use kilowatt_tycoon::events::*;
@@ -105,29 +103,7 @@ pub fn create_test_driver(id: &str) -> Driver {
         id: id.to_string(),
         evcc_id: format!("{:012x}", id.len() as u64),
         vehicle_name: format!("Vehicle-{id}"),
-        vehicle_type: VehicleType::Sedan,
-        patience_level: PatienceLevel::Medium,
-        patience: 75.0,
-        charge_needed_kwh: 30.0,
-        charge_received_kwh: 0.0,
-        charge_carry_kwh: 0.0,
-        opening_reading: None,
-        max_charge_kw: None,
-        arrival_soc: None,
-        plan: None,
-        retail: Default::default(),
-        state: DriverState::Arriving,
-        target_charger_id: None,
-        assigned_charger: None,
-        assigned_bay: None,
-        waiting_tile: None,
-        mood: DriverMood::Neutral,
-        is_roaming: false,
-        zero_power_seconds: 0.0,
-        just_switched_charger: false,
-        billed_kwh: 0.0,
-        fault_retry: Default::default(),
-        inlet: None,
+        ..Driver::default()
     }
 }
 

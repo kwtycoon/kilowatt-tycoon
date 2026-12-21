@@ -4,8 +4,8 @@ use super::*;
 use crate::{
     charger::ChargerType,
     charging::OutletUpdate,
-    faults::{Handshake, ConnectionResult},
     driver::{ChargingSession, ConnectorOperation, FaultRetry, PlugPhase, VehicleMovement},
+    faults::{ConnectionResult, Handshake},
     session::Progress,
     technician::TechnicianState,
 };
@@ -34,8 +34,9 @@ impl Connections<'_, '_> {
     /// Supervised arrivals still need an explicit permit after seating
     /// the lead. A roaming app is the other supported token path.
     fn accepts<O>(&self, charger: Entity, unit: &Charger<O>, driver: &Driver) -> bool {
-        unit.can_accept_driver() || (unit.accepts_token()
-            && (driver.is_roaming || self.control.get(charger).is_ok_and(|c| c.supervised)))
+        unit.can_accept_driver()
+            || (unit.accepts_token()
+                && (driver.is_roaming || self.control.get(charger).is_ok_and(|c| c.supervised)))
     }
 
     fn ready<O>(
@@ -137,23 +138,21 @@ impl Connections<'_, '_> {
     }
 }
 
+type PatienceDriver<F> = (
+    Entity,
+    &'static mut Driver,
+    &'static mut VehicleMovement,
+    Option<&'static ChargingSession>,
+    &'static BelongsToSite,
+    Option<&'static F>,
+);
+
 /// A timeout closes an active meter before departure. Waiting drivers have
 /// no meter and must never stop another car charging at their assigned bay.
 #[derive(SystemParam)]
 pub struct Patience<'w, 's, O: Send + Sync + 'static, F: Component> {
     connections: Connections<'w, 's>,
-    drivers: Query<
-        'w,
-        's,
-        (
-            Entity,
-            &'static mut Driver,
-            &'static mut VehicleMovement,
-            Option<&'static ChargingSession>,
-            &'static BelongsToSite,
-            Option<&'static F>,
-        ),
-    >,
+    drivers: Query<'w, 's, PatienceDriver<F>>,
     chargers: Query<'w, 's, &'static mut Charger<O>>,
     left: MessageWriter<'w, DriverLeftEvent>,
 }
@@ -355,8 +354,10 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
                 let candidates = collect_charger_candidates(chargers, connections.holds.as_deref());
                 if let Some((alt, bay)) = find_best_alternative_charger(
                     candidates.iter().filter(|candidate| {
-                    chargers.get(candidate.entity).is_ok_and(|(_, c, _)| connections.accepts(candidate.entity, c, &driver))
-                }),
+                        chargers.get(candidate.entity).is_ok_and(|(_, c, _)| {
+                            connections.accepts(candidate.entity, c, &driver)
+                        })
+                    }),
                     owner.site_id,
                     driver.port(),
                     Some(entity),
@@ -508,8 +509,10 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
                 }
                 let alternative = find_best_alternative_charger(
                     candidates.iter().filter(|candidate| {
-                    chargers.get(candidate.entity).is_ok_and(|(_, c, _)| connections.accepts(candidate.entity, c, &driver))
-                }),
+                        chargers.get(candidate.entity).is_ok_and(|(_, c, _)| {
+                            connections.accepts(candidate.entity, c, &driver)
+                        })
+                    }),
                     owner.site_id,
                     driver.port(),
                     driver.assigned_charger,
@@ -576,7 +579,9 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
             }
             let alternative = find_best_alternative_charger(
                 candidates.iter().filter(|candidate| {
-                    chargers.get(candidate.entity).is_ok_and(|(_, c, _)| connections.accepts(candidate.entity, c, &driver))
+                    chargers
+                        .get(candidate.entity)
+                        .is_ok_and(|(_, c, _)| connections.accepts(candidate.entity, c, &driver))
                 }),
                 owner.site_id,
                 driver.port(),
