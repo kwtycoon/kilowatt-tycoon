@@ -696,11 +696,12 @@ fn cabinet_status(charger: &Charger, severed: bool) -> (String, Color) {
         return alert;
     }
     let reason = match charger.current_fault.filter(|_| charger.fault_discovered) {
-        Some(fault) => fault.display_name().to_string(),
-        None if charger.rack_degraded() => format!(
-            "Power rack · {:.1} kW available",
-            charger.conversion().capacity_kw
-        ),
+        // A restart in progress or a lost link, beside the fault's own name.
+        Some(fault) => match crate::ui::fault_text::condition(charger) {
+            Some(condition) => format!("{} · {condition}", fault.display_name()),
+            None => fault.display_name().to_string(),
+        },
+        None if charger.rack_degraded() => crate::ui::fault_text::reduced_power(charger),
         None if charger.idle.is_some_and(|i| i.end.is_none()) => "Plugged in after charge".into(),
         None if charger.connectors.engaged.is_some() && !charger.is_charging => "Plugged in".into(),
         None => format!(
@@ -872,6 +873,14 @@ fn service_rows_prioritize_the_fault_then_the_most_worn_installed_lead() {
         cabinet_status(&charger, false).0,
         FaultType::GroundFault.display_name()
     );
+    charger.current_fault = Some(FaultType::PaymentError);
+    charger.link = kwt_engine::rf::LinkState::Offline;
+    assert_eq!(
+        cabinet_status(&charger, false).0,
+        "Payment Error · No connection"
+    );
+    charger.link = Default::default();
+    charger.current_fault = Some(FaultType::GroundFault);
     charger.current_fault = None;
     charger.fit_new_lead(1);
     assert!(cabinet_status(&charger, false).0.contains("health"));

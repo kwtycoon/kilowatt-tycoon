@@ -94,6 +94,16 @@ impl OcppStation {
     pub fn reachable(&self) -> bool {
         self.0.reachable()
     }
+    /// Why reachable() is false, as an OfflineReason from the contract.
+    /// Undefined while it is true.
+    #[wasm_bindgen(unchecked_return_type = "import('./contract.mjs').OfflineReason | undefined")]
+    pub fn offline_reason(&self) -> Option<String> {
+        let reason = self.0.offline_reason()?;
+        serde_json::to_value(reason)
+            .ok()?
+            .as_str()
+            .map(String::from)
+    }
     pub fn connected(&mut self) {
         self.0.connected();
     }

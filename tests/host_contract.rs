@@ -53,6 +53,7 @@ fn contract() -> Value {
     outputs.subschema_for::<NetworkClock>();
     outputs.subschema_for::<InstalledCharger>();
     outputs.subschema_for::<BusinessReport>();
+    outputs.subschema_for::<kwt_ocpp::OfflineReason>();
     outputs.subschema_for::<types::CommandResponseType>();
     outputs.subschema_for::<types::CommandResultType>();
     outputs.subschema_for::<types::EvseStatus>();

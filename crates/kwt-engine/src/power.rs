@@ -67,6 +67,20 @@ impl Default for Transformer {
 
 impl Transformer {
     pub const FIRE_IGNITION_OVERLOAD_SECONDS: f32 = 30.0;
+    const WARNING_C: f32 = 75.;
+    const CRITICAL_C: f32 = 90.;
+    const VISUAL_MARGIN_C: f32 = 3.;
+
+    /// Load shedding for both measured and scripted temperature excursions.
+    pub fn throttle_at(temp_c: f32) -> f32 {
+        if temp_c >= Self::CRITICAL_C {
+            0.25
+        } else if temp_c >= Self::WARNING_C {
+            1. - 0.5 * (temp_c - Self::WARNING_C) / (Self::CRITICAL_C - Self::WARNING_C)
+        } else {
+            1.
+        }
+    }
 
     /// Fraction of the simulated overload countdown shared by the power
     /// system and the gauge on this transformer.
@@ -98,11 +112,11 @@ impl Transformer {
     }
 
     pub fn is_warning(&self) -> bool {
-        self.current_temp_c >= 75.0
+        self.current_temp_c >= Self::WARNING_C
     }
 
     pub fn is_critical(&self) -> bool {
-        self.current_temp_c >= 90.0
+        self.current_temp_c >= Self::CRITICAL_C
     }
 
     pub fn is_overloaded(&self) -> bool {
@@ -122,23 +136,23 @@ impl Transformer {
     pub fn update_visual_tier(&mut self) {
         self.visual_tier = match self.visual_tier {
             TransformerVisualTier::Normal => {
-                if self.current_temp_c >= 78.0 {
+                if self.current_temp_c >= Self::WARNING_C + Self::VISUAL_MARGIN_C {
                     TransformerVisualTier::Warning
                 } else {
                     TransformerVisualTier::Normal
                 }
             }
             TransformerVisualTier::Warning => {
-                if self.current_temp_c >= 93.0 {
+                if self.current_temp_c >= Self::CRITICAL_C + Self::VISUAL_MARGIN_C {
                     TransformerVisualTier::Critical
-                } else if self.current_temp_c < 72.0 {
+                } else if self.current_temp_c < Self::WARNING_C - Self::VISUAL_MARGIN_C {
                     TransformerVisualTier::Normal
                 } else {
                     TransformerVisualTier::Warning
                 }
             }
             TransformerVisualTier::Critical => {
-                if self.current_temp_c < 87.0 {
+                if self.current_temp_c < Self::CRITICAL_C - Self::VISUAL_MARGIN_C {
                     TransformerVisualTier::Warning
                 } else {
                     TransformerVisualTier::Critical

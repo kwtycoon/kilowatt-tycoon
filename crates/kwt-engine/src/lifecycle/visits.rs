@@ -3,7 +3,10 @@ use super::selection::{collect_charger_candidates, find_best_alternative_charger
 use super::*;
 use crate::{
     charger::ChargerType,
-    driver::{ChargingSession, ConnectorOperation, PlugPhase, VehicleMovement},
+    charging::OutletUpdate,
+    faults::{Handshake, ConnectionResult},
+    driver::{ChargingSession, ConnectorOperation, FaultRetry, PlugPhase, VehicleMovement},
+    session::Progress,
     technician::TechnicianState,
 };
 use bevy::ecs::system::SystemParam;
@@ -26,6 +29,13 @@ impl Connections<'_, '_> {
         self.holds
             .as_ref()
             .is_none_or(|holds| holds.allows(charger, visit))
+    }
+
+    /// Supervised arrivals still need an explicit permit after seating
+    /// the lead. A roaming app is the other supported token path.
+    fn accepts<O>(&self, charger: Entity, unit: &Charger<O>, driver: &Driver) -> bool {
+        unit.can_accept_driver() || (unit.accepts_token()
+            && (driver.is_roaming || self.control.get(charger).is_ok_and(|c| c.supervised)))
     }
 
     fn ready<O>(
@@ -66,10 +76,16 @@ impl Connections<'_, '_> {
         charger: Entity,
         unit: &mut Charger<O>,
         maintenance: f32,
-        time: f32,
+        (time, total_time): (f32, f32),
     ) -> bool {
         if !self.allows(charger, &driver.id) {
             return false;
+        }
+        if let Handshake::Unplug { fails } = driver.handshake {
+            if self.attached(occupant) {
+                return false;
+            }
+            driver.handshake = Handshake::Replug { fails };
         }
         if !self.ready(
             commands,
@@ -85,6 +101,24 @@ impl Connections<'_, '_> {
             && !control.admits(occupant, unit.connectors.engaged)
         {
             return false;
+        }
+        match unit.handshake(driver, total_time) {
+            ConnectionResult::Ready => {}
+            ConnectionResult::Waiting => return false,
+            result @ (ConnectionResult::Faulted | ConnectionResult::Rejected) => {
+                if result == ConnectionResult::Faulted {
+                    commands.write_message(ChargerFaultEvent {
+                        charger_entity: charger,
+                        charger_id: unit.id.clone(),
+                        fault_type: crate::charger::FaultType::CommunicationError,
+                        auto_remediated: false,
+                    });
+                }
+                if driver.state == DriverState::LeftAngry {
+                    commands.write_message(driver.departure(occupant, 0.));
+                }
+                return false;
+            }
         }
         driver.state = DriverState::Charging;
         unit.is_charging = true;
@@ -103,10 +137,10 @@ impl Connections<'_, '_> {
     }
 }
 
-/// Both hosts stop the session and release the queue on timeout. The host
-/// supplies local amenities and weather, and decides how to score a departure.
+/// A timeout closes an active meter before departure. Waiting drivers have
+/// no meter and must never stop another car charging at their assigned bay.
 #[derive(SystemParam)]
-pub struct Patience<'w, 's, O: Send + Sync + 'static> {
+pub struct Patience<'w, 's, O: Send + Sync + 'static, F: Component> {
     connections: Connections<'w, 's>,
     drivers: Query<
         'w,
@@ -117,26 +151,27 @@ pub struct Patience<'w, 's, O: Send + Sync + 'static> {
             &'static mut VehicleMovement,
             Option<&'static ChargingSession>,
             &'static BelongsToSite,
+            Option<&'static F>,
         ),
     >,
     chargers: Query<'w, 's, &'static mut Charger<O>>,
     left: MessageWriter<'w, DriverLeftEvent>,
 }
 
-impl<O: Send + Sync + 'static> Patience<'_, '_, O> {
-    pub fn advance<S>(
+impl<O: Send + Sync + 'static, F: Component> Patience<'_, '_, O, F> {
+    pub fn advance<S: VisitSites>(
         mut self,
         sites: &mut S,
         seconds: f32,
         manoeuvre_seconds: f32,
-        at: impl Fn(&mut S, SiteId) -> Option<(&mut ChargerQueue, f32)>,
-        mut on_timeout: impl FnMut(),
+        factor: impl Fn(&S, SiteId) -> Option<f32>,
+        mut on_timeout: impl FnMut(&mut S, SiteId, Option<OutletUpdate<O, F>>) -> f32,
     ) {
-        for (entity, mut driver, mut movement, session, owner) in &mut self.drivers {
+        for (entity, mut driver, mut movement, session, owner, contract) in &mut self.drivers {
             if self.connections.busy(entity) {
                 continue;
             }
-            let Some((queue, multiplier)) = at(sites, owner.site_id) else {
+            let Some(multiplier) = factor(sites, owner.site_id) else {
                 continue;
             };
             let ratio = session
@@ -146,18 +181,36 @@ impl<O: Send + Sync + 'static> Patience<'_, '_, O> {
             if !driver.patience_expired(seconds / 60., manoeuvre_seconds, multiplier, ratio) {
                 continue;
             }
-            if let Some(e) = driver.assigned_charger
-                && let Ok(mut charger) = self.chargers.get_mut(e)
-            {
-                charger.stop_session();
+            let mut outlet = driver
+                .assigned_charger
+                .filter(|_| driver.state == DriverState::Charging)
+                .and_then(|e| self.chargers.get_mut(e).ok().map(|c| (e, c)));
+            let sale = outlet.as_mut().and_then(|(charger_entity, charger)| {
+                if driver.unbilled_kwh() <= 0. {
+                    charger.stop_session();
+                    return None;
+                }
+                charger.connectors.interrupted = true;
+                Some(OutletUpdate {
+                    driver_entity: entity,
+                    charger_entity: *charger_entity,
+                    driver: &mut driver,
+                    charger,
+                    contract,
+                    progress: Progress::Interrupted,
+                })
+            });
+            let revenue = on_timeout(sites, owner.site_id, sale);
+            if let Some(site) = sites.visit_site(owner.site_id) {
+                let mut departure = driver.abandon(
+                    entity,
+                    &mut movement,
+                    site.queue,
+                    self.connections.attached(entity),
+                );
+                departure.revenue = revenue;
+                self.left.write(departure);
             }
-            self.left.write(driver.abandon(
-                entity,
-                &mut movement,
-                queue,
-                self.connections.attached(entity),
-            ));
-            on_timeout();
         }
     }
 }
@@ -199,6 +252,7 @@ fn switch(
     driver.assigned_charger = Some(entity);
     driver.assigned_bay = Some(bay);
     driver.just_switched_charger = true;
+    driver.handshake = Handshake::Initial;
     driver.state = DriverState::Arriving;
     driver.zero_power_seconds = 0.;
     movement.phase = MovementPhase::Arriving;
@@ -273,7 +327,7 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
             if tech_state.blocks_charger(entity) {
                 driver.state = DriverState::Frustrated;
                 driver.patience -= 30.;
-            } else if unit.can_accept_driver() {
+            } else if connections.accepts(entity, &unit, &driver) {
                 connections.start(
                     commands,
                     id,
@@ -281,8 +335,10 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
                     entity,
                     &mut unit,
                     site.maintenance,
-                    now,
+                    (now, total_time),
                 );
+            } else if unit.self_test.is_some() {
+                continue;
             } else if let Some(fault_type) = unit.current_fault {
                 driver.state = DriverState::Frustrated;
                 driver.patience -= 30.;
@@ -298,7 +354,9 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
             } else if !connections.attached(id) {
                 let candidates = collect_charger_candidates(chargers, connections.holds.as_deref());
                 if let Some((alt, bay)) = find_best_alternative_charger(
-                    &candidates,
+                    candidates.iter().filter(|candidate| {
+                    chargers.get(candidate.entity).is_ok_and(|(_, c, _)| connections.accepts(candidate.entity, c, &driver))
+                }),
                     owner.site_id,
                     driver.port(),
                     Some(entity),
@@ -316,7 +374,7 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
     }
 
     /// Promote a waiting driver to a bay or start service in place.
-    pub fn promote(&mut self, site: VisitSite, now: f32) {
+    pub fn promote(&mut self, site: VisitSite, time: (f32, f32)) {
         let Self {
             commands,
             connections,
@@ -337,7 +395,7 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
                 continue;
             }
 
-            if !charger.can_book() {
+            if !charger.can_book_token() {
                 continue;
             }
 
@@ -364,6 +422,7 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
                     owner.site_id == site.parking.id
                         && d.state == DriverState::Queued
                         && connections.allows(charger_entity, &d.id)
+                        && connections.accepts(charger_entity, &charger, d)
                         && charger.head_for(d.port()).is_some()
                         && content.accepts_vehicle(d.vehicle_type)
                         && (d.waiting_tile.is_some() || d.assigned_bay == Some(bay))
@@ -399,8 +458,11 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
                     charger_entity,
                     &mut charger,
                     site.maintenance,
-                    now,
+                    time,
                 ) {
+                    if driver.state != DriverState::Queued {
+                        site.queue.leave_all_queues(driver_entity);
+                    }
                     continue;
                 }
             }
@@ -414,7 +476,7 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
         &mut self,
         sites: &mut impl VisitSites,
         index: &ChargerIndex,
-        now: f32,
+        time: (f32, f32),
         delta: f32,
         left: &mut MessageWriter<DriverLeftEvent>,
         mut failed: impl FnMut(),
@@ -438,6 +500,35 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
             let Some(site) = sites.visit_site(owner.site_id) else {
                 continue;
             };
+            // Billed for a charge a fault ended. One look for another free
+            // charger, once the lead is back on the old one, then home.
+            if driver.seeking_after_fault() {
+                if connections.attached(id) {
+                    continue;
+                }
+                let alternative = find_best_alternative_charger(
+                    candidates.iter().filter(|candidate| {
+                    chargers.get(candidate.entity).is_ok_and(|(_, c, _)| connections.accepts(candidate.entity, c, &driver))
+                }),
+                    owner.site_id,
+                    driver.port(),
+                    driver.assigned_charger,
+                    tech_state,
+                    &occupied,
+                    site.parking.grid,
+                )
+                .filter(|(alt, _)| chargers.get(*alt).is_ok_and(|(_, c, _)| c.can_book_token()));
+                if let Some((alt, bay)) = alternative {
+                    occupied.push((owner.site_id, bay));
+                    switch(commands, id, &mut driver, &mut movement, alt, bay);
+                    driver.fault_retry = FaultRetry::Moved;
+                } else {
+                    driver.fault_retry = FaultRetry::Moved;
+                    left.write(driver.abandon(id, &mut movement, site.queue, false));
+                    failed();
+                }
+                continue;
+            }
             if frustrated {
                 driver.patience -= delta * 2.;
             }
@@ -457,11 +548,11 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
             }
             if let Some(entity) = driver.assigned_charger
                 && let Ok((_, mut unit, _)) = chargers.get_mut(entity)
-                && unit.current_fault.is_none()
+                && (unit.current_fault.is_none() || connections.accepts(entity, &unit, &driver))
                 && !unit.is_disabled
                 && !tech_state.blocks_charger(entity)
             {
-                if unit.can_accept_driver()
+                if connections.accepts(entity, &unit, &driver)
                     && connections.start(
                         commands,
                         id,
@@ -469,7 +560,7 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
                         entity,
                         &mut unit,
                         site.maintenance,
-                        now,
+                        time,
                     )
                 {
                     driver.zero_power_seconds = 0.;
@@ -484,7 +575,9 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
                 continue;
             }
             let alternative = find_best_alternative_charger(
-                &candidates,
+                candidates.iter().filter(|candidate| {
+                    chargers.get(candidate.entity).is_ok_and(|(_, c, _)| connections.accepts(candidate.entity, c, &driver))
+                }),
                 owner.site_id,
                 driver.port(),
                 driver.assigned_charger,
@@ -493,7 +586,7 @@ impl<O: Send + Sync + 'static> Visits<'_, '_, O> {
                 site.parking.grid,
             );
             if let Some((alt, bay)) = alternative
-                && chargers.get(alt).is_ok_and(|(_, c, _)| c.can_book())
+                && chargers.get(alt).is_ok_and(|(_, c, _)| c.can_book_token())
             {
                 if let Some(old) = driver.assigned_charger
                     && let Ok((_, mut unit, _)) = chargers.get_mut(old)

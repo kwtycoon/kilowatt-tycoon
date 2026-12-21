@@ -285,6 +285,7 @@ pub(in crate::ui) fn handle_toast_clicks(
             Intent::Collection(kind) => modal.show(RecordsPage::Badge(kind)),
             Intent::Do(NoticeAction::MuteTips) => tips.dismissed_all = true,
             Intent::Do(NoticeAction::Inspect(_)) => {} // Same checked FaultRow input as Operations.
+            Intent::Do(NoticeAction::Retry(..)) => {}  // Approved by approve_retry_clicks.
             #[cfg(feature = "v2")]
             Intent::Do(NoticeAction::Station(_)) => {} // Resolved with the current projection.
             Intent::Do(action) if card.day == clock.day && msg.site == sites.viewed_site_id => {

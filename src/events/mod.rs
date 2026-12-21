@@ -30,6 +30,7 @@ impl Plugin for EventsPlugin {
             .add_message::<TicketEscalatedEvent>()
             .add_message::<RemoteActionRequestEvent>()
             .add_message::<RemoteActionResultEvent>()
+            .add_message::<RestartFinishedEvent>()
             .add_message::<CashChangedEvent>()
             .add_message::<ReputationChangedEvent>()
             .add_message::<GameEndedEvent>()
@@ -114,6 +115,14 @@ pub struct RemoteActionResultEvent {
     pub charger_id: String,
     pub action: RemoteAction,
     pub success: bool,
+}
+
+/// A timed restart ended. A failed one leaves the fault in place.
+#[derive(Event, Message, Debug, Clone)]
+pub struct RestartFinishedEvent {
+    pub charger_entity: Entity,
+    pub charger_id: String,
+    pub outcome: kwt_engine::faults::RestartOutcome,
 }
 
 // ============ Economy Events ============

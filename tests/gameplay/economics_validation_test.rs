@@ -1051,7 +1051,7 @@ fn test_video_ad_expected_value() {
 fn make_charger_with_hours(tier: ChargerTier, hours: f32) -> Charger {
     Charger {
         tier,
-        operating_hours: hours,
+        operating_hours: f64::from(hours),
         ..Default::default()
     }
 }
@@ -1085,44 +1085,11 @@ fn test_fault_probability_caps_with_wear() {
 }
 
 #[test]
-fn test_fault_probability_at_key_operating_hours() {
-    let delta = 1.0;
-    let mtbf = ChargerTier::Standard.mtbf_hours(); // 50h
-
-    let hours_and_expected_max_mult: Vec<(f32, f32)> = vec![
-        (0.0, 1.1),         // Fresh: ~1.0x
-        (mtbf, 2.0),        // 1x MTBF: ~1.8x
-        (2.0 * mtbf, 2.5),  // 2x MTBF: ~2.3x
-        (5.0 * mtbf, 3.1),  // 5x MTBF: ~3.0x (near cap)
-        (10.0 * mtbf, 3.1), // 10x MTBF: still ~3.0x (capped)
-    ];
-
-    let base_prob = make_charger_with_hours(ChargerTier::Standard, 0.0).fault_probability(delta);
-
-    for (hours, max_mult) in hours_and_expected_max_mult {
-        let c = make_charger_with_hours(ChargerTier::Standard, hours);
-        let prob = c.fault_probability(delta);
-        let mult = if base_prob > 0.0 {
-            prob / base_prob
-        } else {
-            1.0
-        };
-        println!(
-            "  {:.0}h ({:.1}x MTBF): prob={:.4}, multiplier={:.2}x",
-            hours,
-            hours / mtbf,
-            prob,
-            mult
-        );
-        assert!(
-            mult <= max_mult,
-            "At {:.0}h ({:.1}x MTBF), multiplier {:.2}x exceeds expected max {:.1}x",
-            hours,
-            hours / mtbf,
-            mult,
-            max_mult
-        );
-    }
+fn test_fault_probability_ages_to_half_again() {
+    let odds = |hours| make_charger_with_hours(ChargerTier::Standard, hours).fault_probability(1.0);
+    let ratio = |hours| odds(hours) / odds(0.0);
+    assert!((1.3..1.35).contains(&ratio(168.0)), "{}", ratio(168.0));
+    assert!((ratio(5000.0) - 1.5).abs() < 0.001);
 }
 
 // ============ Maintenance Slider Tests ============
@@ -1153,8 +1120,8 @@ fn test_maintenance_investment_reduces_fault_rate() {
     );
 
     assert!(
-        (mult_zero - 2.0).abs() < 0.01,
-        "$0/hr should be 2.0x, got {:.2}",
+        (mult_zero - 1.5).abs() < 0.01,
+        "$0/hr should be 1.5x, got {:.2}",
         mult_zero
     );
     assert!(
@@ -1164,13 +1131,13 @@ fn test_maintenance_investment_reduces_fault_rate() {
         mult_zero
     );
     assert!(
-        mult_default < 1.5,
-        "$10/hr should be < 1.5x, got {:.2}",
+        (mult_default - 1.0).abs() < 0.01,
+        "$10/hr is the baseline, got {:.2}",
         mult_default
     );
     assert!(
-        mult_high < 0.5,
-        "$30/hr should be < 0.5x, got {:.2}",
+        (mult_high - 0.6).abs() < 0.01,
+        "$30/hr should be 0.6x, got {:.2}",
         mult_high
     );
 }
@@ -1322,57 +1289,15 @@ fn test_maintenance_opex_is_real_cost() {
 
 // ============ Cable Theft Rebalance Tests ============
 
-#[test]
-fn test_theft_base_chance_reduced() {
-    // BASE_THEFT_CHANCE_PER_HOUR should be 0.008 (reduced from 0.021)
-    // We can't import the const directly, but we can verify the economic impact
-    let base_chance_per_hour = 0.008_f32;
-    let hours_per_day = 24.0;
-    let expected_daily_robberies = base_chance_per_hour * hours_per_day;
-
-    println!(
-        "Expected robberies per day (no night mult, no protection): {:.2}",
-        expected_daily_robberies
-    );
-
-    // With the base chance, we expect < 1 robbery per day on average (no night mult)
-    assert!(
-        expected_daily_robberies < 0.5,
-        "Base theft chance should result in < 0.5 robberies/day without night multiplier, got {:.2}",
-        expected_daily_robberies
-    );
+fn attempts_per_day(level: u8) -> f32 {
+    (0..24).map(|hour| kilowatt_tycoon::systems::theft_probability(level, hour, 1.)).sum()
 }
 
 #[test]
-fn test_theft_chance_scales_with_challenge_level() {
-    // Challenge level multipliers from the implementation
-    let level_multipliers: Vec<(u8, f32, f32)> = vec![
-        (1, 0.25, 0.30), // Level 1: 0.25x
-        (2, 0.60, 0.65), // Level 2: 0.6x
-        (3, 1.00, 1.05), // Level 3: 1.0x
-        (4, 1.25, 1.30), // Level 4: 1.25x
-        (5, 1.50, 1.55), // Level 5: 1.5x
-    ];
-
-    for (level, expected_min, expected_max) in level_multipliers {
-        let mult = match level {
-            0..=1 => 0.25_f32,
-            2 => 0.6,
-            3 => 1.0,
-            4 => 1.25,
-            _ => 1.5,
-        };
-        assert!(
-            mult >= expected_min && mult <= expected_max,
-            "Level {} multiplier {:.2} should be in [{:.2}, {:.2}]",
-            level,
-            mult,
-            expected_min,
-            expected_max
-        );
+fn theft_attempts_include_night_risk_in_the_daily_target() {
+    for (level, days) in [(1, 30.), (2, 21.), (3, 14.), (4, 10.), (5, 7.)] {
+        assert!((attempts_per_day(level) * days - 1.).abs() < 0.00001);
     }
-
-    println!("Challenge level scaling verified: L1=0.25x, L3=1.0x, L5=1.5x");
 }
 
 #[test]
@@ -1397,8 +1322,7 @@ fn test_cable_theft_cost_vs_daily_revenue() {
     let daily_revenue = daily_sessions * avg_session_kwh * margin;
 
     // Expected theft losses with security + anti-theft
-    // Base chance 0.008/hr * 24h * challenge_level 1.5 * security 0.25 * anti-theft 0.5
-    let theft_chance_per_day = 0.008 * 24.0 * 1.5 * 0.25 * 0.5;
+    let theft_chance_per_day = attempts_per_day(5) * 0.25 * 0.5;
     let avg_cable_cost = 1750.0; // 150kW DCFC cable
     let daily_theft_cost = theft_chance_per_day * avg_cable_cost;
     let theft_pct = (daily_theft_cost / daily_revenue) * 100.0;

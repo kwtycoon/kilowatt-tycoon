@@ -222,6 +222,38 @@ One endpoint corresponds to one physical cabinet. Its two possible leads share o
 
 The two versions share a transaction lifecycle and map the same real session onto their respective [1.6J messages](https://ocpp-spec.org/schemas/v1.6/) and [2.0.1 messages](https://ocpp-spec.org/schemas/v2.0.1/). A 1.6 start requires the actual CSMS-assigned transaction number. A 2.0.1 transaction retains its station-issued ID and sequence. After a [lost radio link](#lost-radio-links), a power cut or a reset the station repeats an unanswered call itself. After any other lost connection it doesn't. Inspect `in_flight()` and reconcile it with the peer.
 
+### Power and the socket
+
+KWT owns the power. Never track it in the host. Open a breaker with [`setBreaker`](EMBEDDING.md#control-charger-power) and let the OCPP station follow on its next `sync`.
+
+- Open a socket only while `station.reachable()` is true, and close it once it is false.
+- Use `station.offline_reason()` for the close reason and the log. It returns an `OfflineReason` (`PowerOff`, `Restarting`, `LinkLost` or `Retired`) and is undefined while the station is reachable.
+- Call `station.disconnected()` when a real socket closes. Never call it to stand in for a power cut. That leaves the charger powered and registered.
+- Never discard queued messages. The station keeps the stored starts, stops and readings and sends them after the new boot.
+
+```js
+import { OfflineReason } from '@kwt/host/node'
+
+station.sync(company)
+if (socket && !station.reachable()) {
+  const reason = station.offline_reason()
+  log(reason === OfflineReason.PowerOff ? 'charger lost power' : 'charger offline: ' + reason)
+  socket.close(1000, reason)
+} else if (!socket && station.reachable()) {
+  socket = openSocket(station)
+}
+```
+
+`socket.onclose` calls `station.disconnected()`, and `openSocket` calls `station.connected()` once it is open.
+
+| Action | Kind | Charger | On return |
+| --- | --- | --- | --- |
+| Disable (`availability`) | Administrative | Powered, stays connected and reports `Unavailable`. | Nothing to redo. |
+| Breaker | Physical | Silent at once. A car stops with `PowerLoss`. | One new `BootNotification`, 2.0.1 reason `PowerUp`, then the stored stop. |
+| Lost link | Radio or internet | Powered, a car keeps charging. | Reconnect without a boot. The stored messages go out. |
+
+[Lost radio links](#lost-radio-links) gives the order of steps after each `sync`, and [power loss and resets](#power-loss-and-resets) covers resets.
+
 ### Lost radio links
 
 A charger can [lose its radio link](RF.md#what-ocpp-sees) while it keeps its power and a car keeps charging. `station.reachable()` covers both power and radio, so one rule is enough. After every `sync`, in this order:
@@ -238,18 +270,18 @@ The station does the rest. It stores starts, stops and readings with the time th
 
 ### Power loss and resets
 
-A [breaker operation](EMBEDDING.md#control-charger-power) in the host or a connected game changes the same physical installation. Synchronize the adapter after commands and every simulation tick, even with the socket closed. The [same rule](#lost-radio-links) applies. During a controlled reset `reachable()` stays true until the reply has left and any open call is answered, but it always turns false before the charger is back. The stop of a `Soft` or `Immediate` reset goes out first too, unless older messages are still waiting. Otherwise it follows the new boot. On physical loss the station goes silent immediately. When it is reachable again, reconnect and forward the new boot exchange. `station.powered()` tells a power cut from a lost link. An ordinary transport reconnect preserves registration.
+A [breaker operation](EMBEDDING.md#control-charger-power) in the host or a connected game changes the same physical installation. Synchronize the adapter after commands and every simulation tick, even with the socket closed. The [same rule](#lost-radio-links) applies. During a controlled reset `reachable()` stays true until the reply has left and any open call is answered, but it always turns false before the charger is back. The stop of a `Soft` or `Immediate` reset goes out first too, unless older messages are still waiting. Otherwise it follows the new boot. On physical loss the station goes silent immediately. When it is reachable again, reconnect and forward the new boot exchange. `station.powered()` tells a power cut from a lost link, and `station.offline_reason()` names why the station is unreachable. An ordinary transport reconnect preserves registration. [Power and the socket](#power-and-the-socket) sums up the host's part.
 
 | Request | Effect during a visit | Registration |
 | --- | --- | --- |
 | Open a branch or the main | Cut delivery immediately. Keep the final register and report `PowerLoss` on return. | Boot on physical restoration. OCPP 2.0.1 reports `PowerUp`. |
 | OCPP 1.6J `Hard` | Interrupt and report `HardReset` after boot. | Power cycle and register again. |
-| OCPP 1.6J `Soft` | Report `SoftReset` before reboot when the link is available. | Register again. An idle soft reset can reboot at once. |
+| OCPP 1.6J `Soft` | Report `SoftReset` before reboot when the link is available. | Power cycle and register again, idle or not. |
 | OCPP 2.0.1 `Immediate` | End with `ImmediateReset` and trigger `ResetCommand`. | Power cycle and boot with `RemoteReset`. |
-| OCPP 2.0.1 `OnIdle` | Reply `Scheduled` while occupied and wait for physical release. | Reboot once idle. |
+| OCPP 2.0.1 `OnIdle` | Reply `Scheduled` while occupied and wait for physical release. | Power cycle once idle. |
 | OCPP 2.0.1 reset with `evseId: 1` | Apply the requested timing to just the EVSE. | Keep the controller registered and the link open. |
 
-A timed cycle lasts `RESTART_TICKS` (one simulated second). A manual breaker takes precedence. A call that is still unanswered by then follows the new boot with the same ID. One interrupted visit produces a single settlement at the last physical meter reading.
+Every reset is a real restart. The charger is down for one game minute after a soft reset (`Soft`, `OnIdle`) and three after a hard one (`Hard`, `Immediate`). `ResetMode::ticks()` gives the length and `RESTART_TICKS` the longest. The game's own Reboot is the same restart: soft, or hard for a firmware fault. While it restarts the charger takes no car, its outlet is `isolated` with `restart` set, OCPI shows it `INOPERATIVE`, and it doesn't report `ChargerReset`. It ends with `charger_power_changed` and a new boot. About one restart in twenty leaves a software fault in place, drawn from the seeded fault stream. Scripted faults always clear. A manual breaker takes precedence and ends the restart. A call that is still unanswered by then follows the new boot with the same ID. One interrupted visit produces a single settlement at the last physical meter reading.
 
 For dynamic load management, both versions accept integer `stackLevel` values from 0 through `OCPP_MAX_STACK_LEVEL` (200). The separate `OCPP_MAX_PROFILES` limit is 64 installed profiles. Read `ChargeProfileMaxStackLevel` via 1.6J GetConfiguration or `SmartChargingCtrlr.ProfileStackLevel` via 2.0.1 GetVariables. A higher active stack takes priority within its scope and purpose. Clearing or expiring that profile reveals the next applicable one. Operator and utility ceilings remain in force.
 

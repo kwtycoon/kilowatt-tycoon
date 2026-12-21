@@ -795,6 +795,80 @@ mod tests {
         assert_eq!(shares(grid, Some([7; 32])), (0., 0.));
     }
 
+    // Decision 9 in spec/CHARGER_FAULTS.md. A year of First Street with
+    // eight chargers and an SUV in every bay, scanned every ten minutes.
+    #[cfg(feature = "northstar")]
+    #[test]
+    fn first_street_rarely_drops_one_charger_and_loses_the_internet_weekly() {
+        use crate::headless::{Layout, Maps};
+        const WEEKS: u32 = 52;
+        let site = SiteId(1);
+        let plan = Layout::EightBay.installed(Maps::Bundled).unwrap();
+        let mut world = World::new();
+        for bay in plan.grid.get_parking_bays() {
+            let driver = Driver {
+                vehicle_type: VehicleType::Suv,
+                state: DriverState::Charging,
+                assigned_bay: Some(bay),
+                ..default()
+            };
+            let parked = VehicleMovement {
+                phase: MovementPhase::Parked,
+                ..default()
+            };
+            let at = SiteGrid::grid_to_world(bay.0, bay.1).extend(0.);
+            world.spawn((
+                driver,
+                parked,
+                BelongsToSite::new(site),
+                Transform::from_translation(at),
+            ));
+        }
+        for &(pad, _) in &plan.units {
+            let grid_position = Some(pad);
+            let charger = Charger::<()> {
+                grid_position,
+                ..default()
+            };
+            world.spawn((charger, BelongsToSite::new(site)));
+        }
+        let grid = plan.grid;
+        let pads: Vec<_> = plan.units.iter().map(|&(pad, _)| pad).collect();
+        let scans = move |mut sources: RadioSources<()>| {
+            let mut rf = RfEnvironment::default();
+            let (mut drops, mut outage_days, mut weakest) = (0, 0, f32::MAX);
+            let mut was_down = vec![false; pads.len()];
+            for day in 0..WEEKS * 7 {
+                let mut outage = false;
+                for step in 0..144 {
+                    let conditions = RadioConditions {
+                        hour: step / 6,
+                        now: (day * 144 + step) as f32 * 600.,
+                        seed: Some([7; 32]),
+                        ..at(0)
+                    };
+                    let parked = sources.scan(site, &grid, &mut rf, conditions);
+                    assert_eq!(parked, 8);
+                    outage |= rf.internet_down;
+                    for (&pad, was) in pads.iter().zip(&mut was_down) {
+                        weakest = weakest.min(rf.charger(Some(pad)).sinr_db());
+                        let down = !rf.internet_down && rf.link(Some(pad)) == LinkState::Offline;
+                        drops += u32::from(down && !*was);
+                        *was = down;
+                    }
+                }
+                outage_days += u32::from(outage);
+            }
+            (drops, outage_days as f32 / (WEEKS * 7) as f32, weakest)
+        };
+        let (drops, outage_days, weakest) = world.run_system_once(scans).unwrap();
+        // Every bay stays far above the 2 dB a link needs, so the drift
+        // never takes one charger offline on its own.
+        assert!(weakest > 20., "{weakest} dB");
+        assert_eq!(drops, 0);
+        assert!((0.1..0.2).contains(&outage_days), "{outage_days} of days");
+    }
+
     // Vehicles and masts come from unordered storage. A restored site has to
     // produce the same snapshot, down to the last byte.
     #[test]

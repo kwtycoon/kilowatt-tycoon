@@ -3,7 +3,7 @@ use super::*;
 use kwt_engine::driver::Model;
 use kwt_engine::{
     headless::{AgreedRate, LabourPercent, StationPhase},
-    technician::{RepairRequest, Technician},
+    technician::{Booking, RepairRequest, RepairResolution, ServiceCall, Technician},
 };
 use std::collections::BTreeMap;
 
@@ -75,6 +75,31 @@ impl Station {
         Some(self.active_request(self.entity(outlet).ok()?)?.id.0)
     }
 
+    /// A missed booking cannot hold a healthy cabinet out of service.
+    /// Fault repairs keep their original request for later approval.
+    pub(super) fn release_service(&mut self, id: RepairRequestId) {
+        let now = self.tick() as f32 / HZ as f32;
+        let repairs = self.world().resource::<StationRepairs>();
+        let Some(request) = repairs.get(id).filter(|r| {
+            r.service.is_some() && r.status == RepairRequestStatus::OpenDiscovered
+        }) else {
+            return;
+        };
+        let entity = request.charger_entity;
+        self.world_mut().resource_mut::<StationRepairs>()
+            .resolve(id, now, RepairResolution::Cancelled);
+        if let Some(mut c) = self.world_mut().get_mut::<Charger>(entity)
+            && c.connectors.callout == Some(id)
+        {
+            c.connectors.callout = None;
+        }
+        if let Some(index) = (0..self.observations().outlets.len())
+            .find(|&index| self.entity(index) == Ok(entity))
+        {
+            self.sync_outlet(index, entity);
+        }
+    }
+
     pub(super) fn send_worker(&mut self, outlet: usize, incident: u64) -> Result<(), &'static str> {
         let job = self
             .active_request(self.entity(outlet)?)
@@ -108,6 +133,39 @@ impl Station {
 }
 
 impl Network {
+    /// Reserve the live cabinet and the shared worker together. Prices come
+    /// from Company, never from a client-supplied parts list or duration.
+    pub fn book_service(
+        &mut self,
+        charger: ChargerId,
+        estimate: ServiceCall<LabourPercent>,
+    ) -> Result<CommandStatus, &'static str> {
+        let site = charger.location;
+        let station = self.sites.get_mut(&site.0).ok_or("unknown site")?;
+        let outlet = station.outlet_index(charger)?;
+        let view = &station.observations().outlets[outlet];
+        if view.contact.is_some() || view.reservation.is_some() || view.withdrawing {
+            return Err("bay occupied");
+        }
+        let entity = station.entity(outlet)?;
+        let now = self.tick as f32 / HZ as f32;
+        let request = station.world_mut().resource_scope(|w, mut registry: Mut<StationRepairs>| {
+            let mut c = w.get_mut::<Charger>(entity)?;
+            if c.customer_blocks_work(None) || c.reserved_for_service() || c.is_restarting() {
+                return None;
+            }
+            registry.reserve_service(&mut c, Booking {
+                entity, site, request: None, estimate, occupied: false,
+            }, now)
+        }).ok_or("service unavailable")?;
+        let result = self.dispatch_repair(charger, request.0, 1);
+        if result.is_err() {
+            self.sites.get_mut(&site.0).unwrap().release_service(request);
+        }
+        self.refresh_charger(charger)?;
+        result
+    }
+
     /// Book a field visit with the one network technician. Both a game
     /// player and an authorized host use these same calendar operations.
     pub fn dispatch_repair(

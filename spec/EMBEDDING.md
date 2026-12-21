@@ -66,16 +66,16 @@ A site needs `site` and `layout`. Omit `arrivals_until` for continuous traffic. 
 
 ## Control charger power
 
-A trusted host can use the same installation IDs as the game and OCPP adapters. These helpers take a live Company and return the command outcome. Use the ID from `readEquipment(company)` for the selected installation.
+A trusted host can use the same installation IDs as the game and OCPP adapters. `setBreaker` and `setMainBreaker` take a live Company and return the command outcome. Use the ID from `readEquipment(company)` for the selected installation.
 
 ```js
-import { operate, OperationKind, ResetMode } from '@kwt/host/node'
+import {
+  CommandStatus, operate, OperationKind, readEquipment, ResetMode, setBreaker, setMainBreaker,
+} from '@kwt/host/node'
 
-export const setBreaker = (company, charger, open) =>
-  operate(company, { kind: OperationKind.Breaker, charger, open })
-
-export const setMain = (company, location, open) =>
-  operate(company, { kind: OperationKind.MainBreaker, location, open })
+const { id: charger } = readEquipment(company)[0]
+if (setBreaker(company, charger, true).status !== CommandStatus.Applied) throw new Error('Breaker refused')
+setMainBreaker(company, charger.location, false)
 
 export const cycle = (company, charger) =>
   operate(company, { kind: OperationKind.PowerCycle, charger, mode: ResetMode.Immediate })
@@ -83,7 +83,7 @@ export const cycle = (company, charger) =>
 
 Pass `true` to open and `false` to close. Closing the main leaves open branches off. An open handle blocks automatic restart. Check the outcome against `CommandStatus` and follow the [physical transitions](NETWORK_INTERFACE.md#consume-a-consistent-stream). Connected players use `PlayerInputKind.Breaker` or `PlayerInputKind.MainBreaker` with their current control grant. Only a trusted host can request a timed cycle.
 
-The SDK exports `RESTART_TICKS`, `OCPP_MAX_STACK_LEVEL` and `OCPP_MAX_PROFILES` from the same contract. See [power loss and resets](PROTOCOL_INTEGRATION.md#power-loss-and-resets) for transport handling and dynamic load management.
+The SDK exports `RESTART_TICKS`, `OCPP_MAX_STACK_LEVEL` and `OCPP_MAX_PROFILES` from the same contract. See [power and the socket](PROTOCOL_INTEGRATION.md#power-and-the-socket) for what the host does with the OCPP connection, and [power loss and resets](PROTOCOL_INTEGRATION.md#power-loss-and-resets) for resets and dynamic load management.
 
 ## Campaign locations and installed layouts
 

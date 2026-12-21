@@ -99,6 +99,35 @@ mod tests {
         assert_ne!(read(1, (3, 2)), read(1, (2, 3)));
     }
 
+    /// Separate drops a week for a link this far above the 2 dB a link
+    /// needs, sampled every five minutes.
+    fn drops_a_week(margin_db: f32) -> f32 {
+        const WEEKS: u32 = 20;
+        let mut drops = 0;
+        for x in 0..10 {
+            let mut was_down = false;
+            for step in 0..WEEKS * 7 * 288 {
+                let down = margin_db + outages(1, step as f32 * 300.).swing_db((x, 4)) < 0.;
+                drops += u32::from(down && !was_down);
+                was_down = down;
+            }
+        }
+        drops as f32 / (10 * WEEKS) as f32
+    }
+
+    // A sound link never drops. A weaker one drops more and more often,
+    // until it is down so much that its drops merge.
+    #[test]
+    fn weaker_links_drop_more_often() {
+        assert_eq!(drops_a_week(18.), 0.);
+        let weekly = [12., 10., 8., 6., 4.].map(|sinr| drops_a_week(sinr - 2.));
+        assert!(weekly.is_sorted(), "{weekly:?}");
+        let [twelve, ten, eight, ..] = weekly;
+        assert!(twelve < 0.4, "{twelve}");
+        assert!((0.8..1.8).contains(&ten), "{ten}");
+        assert!((4.5..7.).contains(&eight), "{eight}");
+    }
+
     #[test]
     fn mobile_outages_are_long_rare_and_covered_by_a_second_mast() {
         for chance in [0.15, 0.38] {

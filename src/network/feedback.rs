@@ -43,7 +43,7 @@ impl Target {
             Action::Reboot { fault_revision, .. } => Some(Self::Fault(id, *fault_revision)),
             Action::Dispatch { .. }
             | Action::Hero {
-                order: Order::Repair { .. },
+                order: Order::Repair { .. } | Order::Restart { .. },
             } => Some(Self::Fault(id, outlet(frame, id)?.fault_revision)),
             _ => None,
         }
@@ -58,6 +58,9 @@ enum Completion {
     Stop(SessionId),
     Withdraw(ChargerId),
     Repair(ChargerId, u64, u32),
+    // Elective work creates a fresh incident at booking. Only a newer
+    // request at this same installation can complete the response.
+    Rack(ChargerId, Option<u64>),
 }
 
 impl Completion {
@@ -130,6 +133,12 @@ impl Completion {
             // AvailabilityChanged records the request. Actual withdrawal
             // can be much later, once the existing lead has been released.
             Self::Withdraw(id) => outlet(id)?.disabled.then_some(Ok("Withdrawn from service")),
+            Self::Rack(id, previous) => {
+                let job = frame.calendar.orders.values()
+                    .filter(|j| j.charger_id == id && previous.is_none_or(|n| j.incident > n))
+                    .min_by_key(|j| j.incident)?;
+                Self::Repair(id, job.incident, 1).reported(frame)
+            }
             Self::Repair(id, incident, attempt) => {
                 // Attempts advance on departure. A booked job can be
                 // cancelled or miss its window while still in the queue.
@@ -162,6 +171,7 @@ pub(crate) fn action_label(action: &Action) -> &'static str {
         Action::Hero { order } => match order {
             Order::Guard { .. } => "Guard charger",
             Order::Repair { .. } => "Hero repair",
+            Order::Restart { .. } => "Hero restart",
             Order::Cart { .. } => "Parts cart",
             Order::Restock => "Restock",
             Order::Recall => "Recall hero",
@@ -187,6 +197,7 @@ pub(crate) fn action_label(action: &Action) -> &'static str {
             _ => "Station",
         },
         Action::Dispatch { .. } => "Technician",
+        Action::ServiceRack { offer, .. } => crate::ui::fault_text::rack_action(offer.work),
         Action::Reboot { .. } => "Reboot",
         Action::CableProtection { .. } => "Cable protection",
     }
@@ -249,6 +260,11 @@ impl Request {
                         .and_then(|s| Operation::bind(SiteId(c.site), &s.outlets, input).ok())
                         .as_ref()
                         .map_or(Completion::Immediate, Completion::for_operation),
+                    Action::ServiceRack { .. } => c.charger_id.map_or(Completion::Immediate, |id| {
+                        let prior = frame.calendar.orders.values().filter(|j| j.charger_id == id)
+                            .map(|j| j.incident).max();
+                        Completion::Rack(id, prior)
+                    }),
                     Action::Dispatch { incident, .. } => {
                         c.charger_id.map_or(Completion::Immediate, |id| {
                             let attempt = frame
@@ -458,7 +474,7 @@ impl Session {
                             Completion::Decline(_) => "Waiting for disconnect",
                             Completion::Stop(_) => "Waiting for charging to stop",
                             Completion::Withdraw(_) => "After this visit",
-                            Completion::Repair(..) => "Service requested",
+                            Completion::Repair(..) | Completion::Rack(..) => "Service requested",
                             Completion::Immediate => "Pending",
                         },
                     );

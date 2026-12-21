@@ -65,6 +65,8 @@ impl ConnectorOperation {
         use crate::driver::DriverState::*;
         *powered |= driver.state == Charging;
         matches!(driver.state, Leaving | Complete | LeftAngry)
+            || matches!(driver.handshake, crate::faults::Handshake::Unplug { .. })
+            || driver.seeking_after_fault()
             || driver.assigned_charger != Some(self.charger)
             || (driver.state != Charging && (*powered || !accepting))
     }

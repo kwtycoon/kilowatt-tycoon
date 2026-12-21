@@ -106,6 +106,17 @@ pub fn hero_repair_system(
     ) else {
         return;
     };
+    if !fault.requires_technician() {
+        // A power cycle at the cabinet. It is not a repair.
+        let recovery = site
+            .site_upgrades
+            .oem_tier
+            .reliability_recovery_multiplier();
+        c.restart_on_site(now, recovery);
+        completion.notify(&mut commands, id, &c.id, &mut game, 0.);
+        hero.guard_only();
+        return;
+    }
     // Freeing a customer's stuck plug does not service the cabinet.
     if fault != FaultType::StuckConnector
         && let Some(hero) = profile.character

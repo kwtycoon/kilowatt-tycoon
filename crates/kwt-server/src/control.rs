@@ -348,7 +348,7 @@ impl Station {
                     || control.permit.is_some()
                     || c.is_charging
                     || w.get::<Binding>(id).unwrap().attempt != attempt
-                    || (allow && (control.withdraw || !c.can_book()))
+                    || (allow && (control.withdraw || !c.can_book_token()))
                 {
                     return Err("stale or blocked start");
                 }

@@ -19,9 +19,6 @@ use crate::systems::sprite::{
     RobberLootBubble, SecurityAlertBubble, StealingSparkVfx, StolenCableSprite, TheftAlarmVfx,
 };
 
-/// Base probability of a cable theft per game-hour per site.
-const BASE_THEFT_CHANCE_PER_HOUR: f32 = 0.008;
-
 /// Night-time multiplier (10 PM - 5 AM) — 4x higher chance at night.
 const NIGHT_MULTIPLIER: f32 = 4.0;
 
@@ -30,16 +27,19 @@ const STEAL_DURATION_MIN: f32 = 1800.0;
 /// Maximum stealing duration in game seconds (1 hour 15 minutes).
 const STEAL_DURATION_MAX: f32 = 4500.0;
 
-/// Track the first-day theft modifier across all stations in this company.
-#[derive(Resource, Default)]
-pub struct DailyRobberyTracker {
-    pub robbery_triggered_today: bool,
-    pub last_day: u32,
+/// Expected attempts on an unprotected site, integrated across 17 daytime
+/// and seven higher-risk nighttime hours. Arrival rolls are independent.
+pub fn theft_probability(challenge: u8, hour: u32, hours: f32) -> f32 {
+    let interval_days = match challenge {
+        0..=1 => 30.,
+        2 => 21.,
+        3 => 14.,
+        4 => 10.,
+        _ => 7.,
+    };
+    let weight = if (5..22).contains(&hour) { 1. } else { NIGHT_MULTIPLIER };
+    weight * hours / ((17. + 7. * NIGHT_MULTIPLIER) * interval_days)
 }
-
-// ─────────────────────────────────────────────────────
-//  cable_theft_system — random trigger
-// ─────────────────────────────────────────────────────
 
 /// Periodically checks whether a robber should spawn at each site.
 /// Spawn chance scales with site challenge level and is reduced by security
@@ -55,7 +55,6 @@ pub fn cable_theft_system(
     multi_site: Res<MultiSiteManager>,
     image_assets: Res<ImageAssets>,
     images: Res<Assets<Image>>,
-    mut robbery_tracker: ResMut<DailyRobberyTracker>,
     tutorial_state: Option<Res<crate::resources::TutorialState>>,
 ) {
     if game_clock.is_paused() {
@@ -68,25 +67,6 @@ pub fn cable_theft_system(
 
     let delta_hours = (time.delta_secs() * game_clock.speed.multiplier()) / 3600.0;
     if delta_hours <= 0.0 {
-        return;
-    }
-
-    // Reset tracker on new day (informational only, no forced spawn)
-    if game_clock.day != robbery_tracker.last_day {
-        robbery_tracker.robbery_triggered_today = false;
-        robbery_tracker.last_day = game_clock.day;
-    }
-
-    // Night boost
-    let hour = game_clock.hour();
-    let night_mult = if !(5..22).contains(&hour) {
-        NIGHT_MULTIPLIER
-    } else {
-        1.0
-    };
-
-    let base_chance = BASE_THEFT_CHANCE_PER_HOUR * night_mult * delta_hours;
-    if base_chance <= 0.0 {
         return;
     }
 
@@ -105,16 +85,10 @@ pub fn cable_theft_system(
         return;
     }
 
-    // Scale by challenge level: level 1 = 0.25x, level 3 = 1.0x, level 5 = 1.5x
-    let challenge_mult = match site_state.challenge_level {
-        0..=1 => 0.25,
-        2 => 0.6,
-        3 => 1.0,
-        4 => 1.25,
-        _ => 1.5,
-    };
-
-    let mut site_chance = base_chance * challenge_mult;
+    if game_clock.campaign_day() <= 3 && site_state.archetype == crate::resources::SiteArchetype::ParkingLot {
+        return;
+    }
+    let mut site_chance = theft_probability(site_state.challenge_level, game_clock.hour(), delta_hours);
 
     // Each security system multiplies spawn chance by 0.25 (diminishing returns)
     let cam_count = site_state.grid.security_system_count();
@@ -132,16 +106,7 @@ pub fn cable_theft_system(
         site_chance *= 0.5;
     }
 
-    // No robberies during the first 12 game-hours of Day 1 (grace period).
-    if game_clock.day == 1 && game_clock.hour() < 12 {
-        return;
-    }
-
-    // Day 1 guarantee: force a robber unless there's a security system
-    let force_spawn =
-        game_clock.day == 1 && !robbery_tracker.robbery_triggered_today && cam_count == 0;
-
-    if !force_spawn && rng.random::<f32>() >= site_chance {
+    if rng.random::<f64>() >= f64::from(site_chance) {
         return;
     }
 
@@ -215,8 +180,6 @@ pub fn cable_theft_system(
         GlobalTransform::default(),
         BelongsToSite { site_id },
     ));
-
-    robbery_tracker.robbery_triggered_today = true;
 
     info!(
         "\"{}\" ({:?}) spawned at ({:.0},{:.0}), targeting charger {} at ({:.0},{:.0})",

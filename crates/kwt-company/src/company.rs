@@ -23,6 +23,7 @@ mod construction;
 pub use activity::{Activity, Fact, HISTORY};
 mod hero;
 mod service;
+pub use service::{RackOffer, RackWork};
 #[cfg(test)]
 mod tests;
 mod thermal;
@@ -83,6 +84,10 @@ pub enum Action {
         outlet: usize,
         incident: u64,
     },
+    ServiceRack {
+        outlet: usize,
+        offer: RackOffer,
+    },
     Reboot {
         outlet: usize,
         fault_revision: u64,
@@ -121,11 +126,15 @@ impl Action {
     fn charger_id(&self, outlets: &[Outlet]) -> Result<Option<ChargerId>, &'static str> {
         let i = match *self {
             Action::Dispatch { outlet, .. }
+            | Action::ServiceRack { outlet, .. }
             | Action::Reboot { outlet, .. }
             | Action::CableProtection { outlet, .. }
             | Action::Hero {
                 order:
-                    Order::Guard { outlet } | Order::Cart { outlet } | Order::Repair { outlet, .. },
+                    Order::Guard { outlet }
+                    | Order::Cart { outlet }
+                    | Order::Repair { outlet, .. }
+                    | Order::Restart { outlet },
             }
             | Action::Operate {
                 input:
@@ -155,6 +164,7 @@ pub struct CompanyFrame {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Property<O = CharacterKind> {
     pub cabinets: Vec<Charger<O>>,
+    pub rack_offers: Vec<Option<RackOffer>>,
     /// Active incidents whose parts have already been paid for.
     pub prepaid_parts: Vec<u64>,
     pub upgrades: SiteUpgrades,
@@ -197,9 +207,9 @@ pub struct Company {
 }
 
 impl Company {
-    pub const CHECKPOINT_VERSION: u32 = 3;
+    pub const CHECKPOINT_VERSION: u32 = 4;
     /// The browser and host must use compatible snapshots and game commands.
-    pub const INTERFACE_VERSION: u32 = 10;
+    pub const INTERFACE_VERSION: u32 = 11;
 
     /// The shared command and snapshot contract. Layout revisions identify the
     /// bundled plans, independently of the campaign and protocol save formats.
@@ -512,6 +522,9 @@ impl Company {
             Action::CableProtection { .. } => {
                 return Err("cable protection is only available in solo play");
             }
+            Action::ServiceRack { outlet, offer } => {
+                return self.service_rack(command.charger_id.ok_or("missing charger")?, *outlet, *offer);
+            }
             Action::Reboot {
                 outlet,
                 fault_revision,
@@ -679,6 +692,9 @@ impl Company {
                 .collect();
             entry["property"] = json!(Property::<()> {
                 cabinets: station.cabinet_readings(),
+                rack_offers: (0..station.observations().outlets.len())
+                    .map(|outlet| self.rack_offer(id, outlet).map(|(offer, _)| offer))
+                    .collect(),
                 prepaid_parts: (0..physical.pads.len())
                     .filter_map(|i| station.incident(i))
                     .filter(|&incident| hero::parts_paid(station, incident))

@@ -83,6 +83,8 @@ pub enum Operation {
         charger: ChargerId,
         mode: ResetMode,
     },
+    /// The player's restart: a soft power cycle, or a hard one for a
+    /// firmware fault.
     Reset {
         charger: ChargerId,
     },
@@ -427,8 +429,7 @@ impl Station {
             }
             Reset { charger } => {
                 let i = self.outlet_index(charger)?;
-                self.reset(i)?;
-                return Ok(CommandStatus::Applied);
+                return self.reset(i);
             }
             Unlock { attempt } => {
                 let i = self.connected(attempt)?;

@@ -267,7 +267,7 @@ fn test_charger_state_display_names() {
     assert_eq!(ChargerState::Available.display_name(), "Available");
     assert_eq!(ChargerState::Charging.display_name(), "Charging");
     assert_eq!(ChargerState::Warning.display_name(), "Warning");
-    assert_eq!(ChargerState::Offline.display_name(), "Offline");
+    assert_eq!(ChargerState::Offline.display_name(), "Out of service");
     assert_eq!(ChargerState::Disabled.display_name(), "Disabled");
 }
 
@@ -296,9 +296,9 @@ fn test_remote_action_cooldowns() {
 
 #[test]
 fn test_remote_action_success_rates() {
-    // Both reboots always succeed
-    assert_eq!(RemoteAction::SoftReboot.success_rate(), 1.0);
-    assert_eq!(RemoteAction::HardReboot.success_rate(), 1.0);
+    // About one reboot in twenty fails
+    assert_eq!(RemoteAction::SoftReboot.success_rate(), 0.95);
+    assert_eq!(RemoteAction::HardReboot.success_rate(), 0.95);
 
     // Disable always succeeds
     assert_eq!(RemoteAction::Disable.success_rate(), 1.0);
@@ -1210,14 +1210,11 @@ fn test_detect_tier_auto_remediates_software_fault_after_delay() {
 
     {
         let charger = app.world().get::<Charger>(charger_entity).unwrap();
-        assert_eq!(
-            charger.current_fault, None,
-            "Detect should auto-remediate software faults once the delay elapses"
-        );
-        assert!(
-            !charger.fault_discovered,
-            "Auto-remediation should leave no discovered fault behind"
-        );
+        assert_eq!(charger.current_fault, Some(FaultType::CommunicationError));
+        let restart = charger.restart.expect("O&M starts a timed restart");
+        assert!(restart.automatic);
+        assert_eq!(restart.remaining_secs, kwt_engine::faults::VISIBLE_RESTART_SECS);
+        assert!(charger.fault_discovered);
     }
 }
 
@@ -1324,14 +1321,11 @@ fn test_detect_tier_driver_discovered_software_fault_still_auto_remediates() {
 
     {
         let charger = app.world().get::<Charger>(charger_entity).unwrap();
-        assert_eq!(
-            charger.current_fault, None,
-            "Detect should still auto-remediate after the delay even if a driver found the fault first"
-        );
-        assert!(
-            !charger.fault_discovered,
-            "The driver discovery path should not strand a discovered manual reboot behind O&M Detect"
-        );
+        assert_eq!(charger.current_fault, Some(FaultType::CommunicationError));
+        let restart = charger.restart.expect("O&M starts a timed restart");
+        assert!(restart.automatic);
+        assert_eq!(restart.remaining_secs, kwt_engine::faults::VISIBLE_RESTART_SECS);
+        assert!(charger.fault_discovered);
     }
 }
 
@@ -1657,10 +1651,10 @@ fn test_fault_discovered_flag_prevents_duplicate_events() {
     // emitting the event. This test mainly verifies the flag persists correctly.
 }
 
-/// Test that when a technician fails to repair a charger and O&M Software is active,
-/// a new dispatch event is automatically triggered for retry.
+/// Even with O&M Optimize, a second visit after a failed repair waits for
+/// the player's approval.
 #[test]
-fn test_om_auto_redispatch_on_repair_failure() {
+fn test_om_optimize_waits_for_approval_after_a_failed_repair() {
     let mut app = create_test_app();
 
     // Add required messages
@@ -1734,6 +1728,7 @@ fn test_om_auto_redispatch_on_repair_failure() {
     // Due to probabilistic failure (20% at default $10/hr maintenance), we need many iterations
     let mut auto_redispatch_occurred = false;
     let mut repair_failed_at_least_once = false;
+    let mut failed_request = None;
 
     for _iteration in 0..200 {
         let request_id = create_repair_request(
@@ -1806,10 +1801,9 @@ fn test_om_auto_redispatch_on_repair_failure() {
                     .any(|q| q.charger_entity == charger_entity)
             };
 
-            if queue_has_charger {
-                auto_redispatch_occurred = true;
-                break; // Success! Found what we're looking for
-            }
+            auto_redispatch_occurred |= queue_has_charger;
+            failed_request = Some(request_id);
+            break;
         }
     }
 
@@ -1818,13 +1812,32 @@ fn test_om_auto_redispatch_on_repair_failure() {
         "Expected at least one repair failure in 200 iterations (20% failure rate at default maintenance)"
     );
     assert!(
-        auto_redispatch_occurred,
-        "Expected auto-dispatch to queue charger when repair fails with O&M Software active"
+        !auto_redispatch_occurred,
+        "A failed visit must not send the technician again by itself"
+    );
+    let request_id = failed_request.unwrap();
+    let event = {
+        let requests = app.world().resource::<RepairRequestRegistry>();
+        assert_eq!(
+            requests.get(request_id).unwrap().status,
+            RepairRequestStatus::NeedsRetry
+        );
+        assert_eq!(requests.awaiting_approval().count(), 1);
+        requests.approve_retry(request_id).unwrap()
+    };
+    app.world_mut().resource_mut::<TechnicianState>().set_idle();
+    app.world_mut().write_message(event);
+    app.update();
+    let requests = app.world().resource::<RepairRequestRegistry>();
+    assert_ne!(
+        requests.get(request_id).unwrap().status,
+        RepairRequestStatus::NeedsRetry,
+        "an approved retry is dispatched"
     );
 }
 
-/// Test that retryable failed work survives the leaving-site transition and
-/// becomes a fresh dispatch once the technician is idle again.
+/// Failed work survives the leaving-site transition, waits for the player,
+/// and becomes a fresh dispatch once approved.
 #[test]
 fn test_failed_repair_retry_returns_after_leaving_site() {
     let mut app = create_test_app();
@@ -1886,6 +1899,18 @@ fn test_failed_repair_retry_returns_after_leaving_site() {
             .chain(),
     );
 
+    app.update();
+    assert_eq!(
+        app.world().resource::<TechnicianState>().status(),
+        TechStatus::Idle,
+        "nobody goes back without the player's approval"
+    );
+    let event = app
+        .world()
+        .resource::<RepairRequestRegistry>()
+        .approve_retry(request_id)
+        .unwrap();
+    app.world_mut().write_message(event);
     app.update();
 
     let tech_state = app.world().resource::<TechnicianState>();
@@ -2607,26 +2632,38 @@ fn test_cleanup_sold_charger_cancels_active_repair_request() {
 }
 
 #[test]
-fn test_reboot_always_succeeds_regardless_of_roll() {
+fn test_a_bad_roll_fails_the_reboot_once_it_ends() {
+    use kwt_engine::faults::{RestartOutcome, VISIBLE_RESTART_SECS};
     let mut charger = create_test_charger("CHG-001", ChargerType::DcFast);
     charger.current_fault = Some(FaultType::CommunicationError);
 
-    // Even the worst possible roll (0.99) should succeed for a reboot
+    // The restart starts, and the charger takes no car while it runs.
     let result = try_execute_action(&mut charger, RemoteAction::SoftReboot, 0.99).unwrap();
     assert!(result.success);
-    assert!(result.fault_resolved);
-    assert!(charger.current_fault.is_none());
+    assert!(!result.fault_resolved);
+    assert!(charger.is_restarting() && !charger.can_accept_driver());
+    assert_eq!(
+        charger.advance_restart(VISIBLE_RESTART_SECS),
+        Some(RestartOutcome::Failed(FaultType::CommunicationError))
+    );
+    assert_eq!(charger.current_fault, Some(FaultType::CommunicationError));
 }
 
 #[test]
-fn test_hard_reboot_always_succeeds() {
+fn test_hard_reboot_clears_firmware_when_it_ends() {
+    use kwt_engine::faults::{RestartOutcome, VISIBLE_RESTART_SECS};
     let mut charger = create_test_charger("CHG-001", ChargerType::DcFast);
     charger.current_fault = Some(FaultType::FirmwareFault);
 
-    let result = try_execute_action(&mut charger, RemoteAction::HardReboot, 0.99).unwrap();
+    let result = try_execute_action(&mut charger, RemoteAction::HardReboot, 0.).unwrap();
     assert!(result.success);
-    assert!(result.fault_resolved);
-    assert!(charger.current_fault.is_none());
+    assert_eq!(charger.current_fault, Some(FaultType::FirmwareFault));
+    assert_eq!(charger.advance_restart(1.), None);
+    assert_eq!(
+        charger.advance_restart(VISIBLE_RESTART_SECS - 1.),
+        Some(RestartOutcome::Cleared(FaultType::FirmwareFault))
+    );
+    assert!(charger.current_fault.is_none() && charger.can_accept_driver());
 }
 
 #[test]

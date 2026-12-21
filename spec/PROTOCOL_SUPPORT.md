@@ -16,7 +16,7 @@ The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtri
 
 | Version | Action | Caller | Handling | Fields and effect | Limits and failure | Test |
 | --- | --- | --- | --- | --- | --- | --- |
-| Both | Authorize | Station | Simulated | Tag or token for a fitted visit, then an admission decision | Negative approval blocks the attempt | Visit |
+| Both | Authorize | Station | Simulated | Tag or token for a fitted visit, then an admission decision | Negative approval blocks the attempt. Without a link the station refuses every new driver, even from its local list or cache | Visit |
 | Both | BootNotification | Station | Simulated | Cabinet identity, registration result and interval | Pending or rejected registration delays normal activity | Boot |
 | Both | CancelReservation | Central | Simulated | Reservation ID scoped to the cabinet, release the hold | Unknown or stale hold rejected | Control |
 | 2.0.1 | CertificateSigned | Central | Host | Certificate chain and optional certificate type | Host reply or NotSupported | Wire |
@@ -57,7 +57,7 @@ The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtri
 | 2.0.1 | NotifyDisplayMessages | Station | Host | Request ID and message list | Host sends valid data or the call is rejected | Wire |
 | 2.0.1 | NotifyEVChargingNeeds | Station | Host | EVSE ID and vehicle requirements | Host sends valid data or the call is rejected | Wire |
 | 2.0.1 | NotifyEVChargingSchedule | Station | Host | EVSE, timestamp and schedule | Host sends valid data or the call is rejected | Wire |
-| 2.0.1 | NotifyEvent | Station | Host | Timestamp, sequence and events | Host sends valid data or the call is rejected | Wire |
+| 2.0.1 | NotifyEvent | Station | Simulated | An `Alerting` event when a fault is raised and a `cleared` one when it ends: component, variable, `techCode` and `techInfo`. The host may also send valid data | Only the fault as it stands when connected. One that came and went offline is never sent | Visit |
 | 2.0.1 | NotifyMonitoringReport | Station | Host | Request ID, timestamp, sequence and monitoring data | Host sends valid data or the call is rejected | Wire |
 | 2.0.1 | NotifyReport | Station | Simulated | Request ID, timestamp and Actual values | Generated for nonempty reports, no general device model | Config |
 | 2.0.1 | PublishFirmware | Central | Host | Location, checksum, request ID and retry policy | Host reply or NotSupported | Wire |
@@ -69,7 +69,7 @@ The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtri
 | 2.0.1 | RequestStopTransaction | Central | Simulated | Station transaction ID, stop that live session | Unknown or finished transaction rejected | Visit |
 | 2.0.1 | ReservationStatusUpdate | Station | Simulated | Reservation ID and Expired on hold expiry | No end notification for ordinary use | Wire |
 | Both | ReserveNow | Central | Simulated | Bound token, reservation ID, scope and expiry, request a hold | Reject bad binding or expiry, report occupied, unavailable or faulted equipment | Control |
-| Both | Reset | Central | Simulated | [Hard, Soft, Immediate and OnIdle](PROTOCOL_INTEGRATION.md#power-loss-and-resets), including EVSE 1 in 2.0.1 | Reject invalid scope, service holds or an unpowered cabinet | Control |
+| Both | Reset | Central | Simulated | [Hard, Soft, Immediate and OnIdle](PROTOCOL_INTEGRATION.md#power-loss-and-resets), including EVSE 1 in 2.0.1. Down one game minute soft, three hard, then register again | Reject invalid scope, service holds, an unpowered or restarting cabinet, or a reset on cooldown | Control |
 | 2.0.1 | SecurityEventNotification | Station | Host | Event type, timestamp and optional technical data | Host sends valid data or the call is rejected | Wire |
 | Both | SendLocalList | Central | Simulated | Full or differential update, version and authorization records | Reject stale version or oversized batch | Config |
 | Both | SetChargingProfile | Central | Simulated | Scope, purpose, stack 0–200 and periods, apply one OCPP ceiling | 64 installed profiles. Unsupported schedule, stale transaction or invalid selector rejected | Visit, Limit |
@@ -81,7 +81,7 @@ The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtri
 | 2.0.1 | SetVariables | Central | Simulated | Component, variable and Actual value, change exposed settings | Per-item errors for unsupported attribute, name or value | Config |
 | 2.0.1 | SignCertificate | Station | Host | Certificate signing request and optional type | Host sends valid data or the call is rejected | Wire |
 | 1.6J | StartTransaction | Station | Simulated | Lead, tag, opening Wh and time, record returned transaction number | Negative reply cannot create a second visit. Stored while offline | Start |
-| Both | StatusNotification | Station | Simulated | Status of installed leads, fault code or connector state | Reports observed state only. After an outage only the current one | Visit |
+| Both | StatusNotification | Station | Simulated | Status of installed leads, fault code or connector state. `Unavailable` while restarting. A payment fault during a charge stays `Charging` with `ReaderFailure` in 1.6, and turns `Faulted` once idle | Reports observed state only. After an outage only the current one | Visit |
 | 1.6J | StopTransaction | Station | Simulated | Original number, closing Wh, time and reason | Close only the associated transaction. Stored while offline | Visit |
 | 2.0.1 | TransactionEvent | Station | Simulated | Station ID for the transaction, sequence, reason, meter, timestamps and `offline` | Started, Updated and Ended belong to one physical session. Stored while offline, with fewer Updated events after a long outage | Visit |
 | Both | TriggerMessage | Central | Simulated | Boot, status, heartbeat, meter, supported device status or active transaction event | Reject invalid scope or absent transaction, delegate other triggers | Config |
@@ -90,6 +90,18 @@ The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtri
 | Both | UpdateFirmware | Central | Host | Firmware location, retrieval time and version-specific metadata | Host reply or NotSupported | Device |
 
 ### Tested profile
+
+Faults use these codes. OCPP 2.0.1 sends the same `techCode` in its NotifyEvent, on the named component and variable. ChargeX codes go in 1.6 as `vendorId` `https://chargex.inl.gov` and `vendorErrorCode`.
+
+| Fault | OCPP 1.6 `errorCode` | ChargeX | OCPP 2.0.1 component and variable |
+| --- | --- | --- | --- |
+| Car communication | `EVCommunicationError` | | `Connector.Problem` |
+| Payment terminal | `ReaderFailure` | | `TokenReader.Problem` |
+| Firmware | `InternalError` | | `ChargingStation.Problem` |
+| Ground fault | `GroundFailure` | `CX002` | `RCD.Tripped` |
+| Cable damage | `OtherError` | `CX001` | `Connector.Problem` |
+| Stuck connector | `ConnectorLockFailure` | | `ConnectorPlugRetentionLock.Problem` |
+| Cable theft | `OtherError` | `CX026` | `Connector.Problem` |
 
 The adapter maps the [exposed settings](../crates/kwt-ocpp/src/configuration.rs) to heartbeat, meter sampling, remote authorization, cache, local list and preauthorization controls. Reports describe this subset. The adapter remembers host-reported firmware, log and diagnostic status for a trigger. It cannot perform an upload, a certificate exchange, an ISO 15118 negotiation or a firmware update on its own.
 
@@ -106,7 +118,7 @@ List reads support offset, limit, inclusive date_from and exclusive date_to. Inv
 | Module | Role | Operation | Handling | Fields and effect | Limits and failure | Test |
 | --- | --- | --- | --- | --- | --- | --- |
 | credentials | RECEIVER | In GET, POST, PUT, DELETE | Host | Register, read, rotate or unregister using `credentials` and host-owned registration state | Check role triples and hub_party_id, require the configured EMSP, store secrets outside the adapter | Discovery |
-| locations | SENDER | In GET, out PUT and PATCH | Simulated | Location list, ID, EVSE UID, connector number and advertised status, `UNKNOWN` while the charger has no [link](RF.md#what-ocpp-sees) | No remote inventory writes, unknown equipment missing | Projection |
+| locations | SENDER | In GET, out PUT and PATCH | Simulated | Location list, ID, EVSE UID, connector number and advertised status, `UNKNOWN` while the charger has no [link](RF.md#what-ocpp-sees), `INOPERATIVE` while it restarts, `OUTOFORDER` only when a fault stops it being used | No remote inventory writes, unknown equipment missing | Projection |
 | tariffs | SENDER | In GET, out PUT and DELETE | Simulated | List or tariff ID, publish prices and retire replaced tariffs | No inbound tariff edit, unknown ID missing | Projection |
 | sessions | SENDER | In GET, out PUT | Simulated | One ID across RESERVATION, ACTIVE and COMPLETED, including after a move | Unused holds finish with zero cost and no CDR | Projection |
 | sessions | SENDER | In PUT charging_preferences | Simulated | REGULAR paces requested kWh to departure, FAST releases the preference ceiling | Reports missing departure or energy and impossible goals. CHEAP and GREEN return PROFILE_TYPE_NOT_SUPPORTED. No discharge | Profile |

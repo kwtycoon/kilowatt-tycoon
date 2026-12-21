@@ -36,6 +36,138 @@ fn frame(host: &mut Company) -> Snapshot {
     serde_json::from_str(&host.snapshot_for(|_| true).to_string()).unwrap()
 }
 
+mod rack {
+    use super::*;
+    use kwt_server::{Scenario, TechnicianPlan, operations::Status};
+
+    fn game() -> Company {
+        let mut host = Company::new(vec![station(1, kwt_server::Layout::Express)]).unwrap();
+        host.configure_scenario(Scenario {
+            technician: Some(TechnicianPlan {
+                available_from: 1,
+                available_until: 600 * HZ,
+                travel_ticks: 3 * HZ,
+                repair_ticks: 3 * HZ as u32,
+            }),
+            ..Default::default()
+        }).unwrap();
+        host.step();
+        host
+    }
+
+    fn alter(host: &mut Company, edit: impl FnOnce(&mut Charger)) {
+        let station = host.network.sites.get_mut(&1).unwrap();
+        let id = station.observations().outlets[0].charger_id;
+        let entity = station.entity(0).unwrap();
+        let mut cabinet = station.world_mut().get_mut::<Charger>(entity).unwrap();
+        assert!(cabinet.rack_spec().count >= 2);
+        edit(&mut cabinet);
+        host.network.refresh_charger(id).unwrap();
+    }
+
+    fn bind(host: &mut Company, work: RackWork) -> GameCommand {
+        let snapshot = frame(host);
+        let site = &snapshot.sites[0];
+        let offer = site.property.rack_offers[0].unwrap();
+        assert_eq!(offer.work, work);
+        GameCommand::bind(snapshot.network_id, 1, site.installation, &site.outlets,
+            Action::ServiceRack { outlet: 0, offer }).unwrap()
+    }
+
+    #[test]
+    fn free_reset_is_bound_to_one_trip_and_can_restore_an_entire_cabinet() {
+        let mut host = game();
+        let trip = |c: &mut Charger| {
+            let count = c.rack_spec().count;
+            for m in &mut c.rack.modules[..count] {
+                m.tripped = true;
+                m.heat = 1.;
+            }
+        };
+        alter(&mut host, trip);
+        assert_eq!(frame(&mut host).sites[0].property.rack_offers[0], None);
+        for _ in 0..50 * HZ { host.step(); }
+        let old = bind(&mut host, RackWork::Reset);
+        host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+        let cash = host.campaign.game.cash;
+        assert_eq!(host.execute_game(&old).status, CommandStatus::Applied);
+        assert_eq!(host.campaign.game.cash, cash);
+        assert!(host.network.calendar.orders.is_empty());
+        assert!(frame(&mut host).sites[0].property.cabinets[0].can_book());
+        alter(&mut host, |c| c.rack.modules[0].tripped = true);
+        let next = bind(&mut host, RackWork::Reset);
+        assert!(host.play(&old).is_err());
+        host.play(&next).unwrap();
+        assert!(host.play(&next).is_err());
+        assert!(frame(&mut host).sites[0].property.cabinets[0].rack_degraded());
+        for _ in 0..65 * HZ { host.step(); }
+        assert!(!frame(&mut host).sites[0].property.cabinets[0].rack_degraded());
+    }
+
+    #[test]
+    fn rack_quotes_hold_one_bay_and_settle_once_across_restores() {
+        for work in [RackWork::CleanFilter, RackWork::ReplaceFilter, RackWork::ServiceModules] {
+            let mut host = game();
+            alter(&mut host, |c| match work {
+                RackWork::ServiceModules => c.rack.modules[0].wear = 0.91,
+                RackWork::ReplaceFilter => {
+                    c.rack.filter.zones = [0.91; 3];
+                    c.rack.filter.embedded = 0.7;
+                }
+                _ => c.rack.filter.zones = [0.85; 3],
+            });
+            let command = bind(&mut host, work);
+            let mut altered = command.clone();
+            let Action::ServiceRack { ref mut offer, .. } = altered.action else { unreachable!() };
+            let ceiling = i64::from(offer.max_cents);
+            offer.max_cents -= 1;
+            assert!(host.play(&altered).is_err());
+            assert_eq!(host.execute_game(&command).status, CommandStatus::Pending);
+            assert!(host.play(&command).is_err());
+            let site = &frame(&mut host).sites[0];
+            assert!(site.property.cabinets[0].reserved_for_service());
+            assert_eq!(site.property.rack_offers[0], None);
+            assert_eq!(host.network.calendar.orders.len(), 1);
+            for t in 0..90 * HZ {
+                if t == 0 || t == HZ || t == 5 * HZ {
+                    host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+                }
+                host.step();
+                if host.network.calendar.orders.values().next().unwrap().status == Status::Resolved {
+                    break;
+                }
+            }
+            let job = host.network.calendar.orders.values().next().unwrap();
+            assert_eq!(job.status, Status::Resolved, "{work:?}");
+            let invoice = job.invoice_cents.unwrap();
+            assert!((1..=ceiling).contains(&invoice), "{work:?} {invoice} vs {ceiling}");
+            assert_eq!(host.business_report().repair_cost_cents, invoice);
+            let unit = &frame(&mut host).sites[0].property.cabinets[0];
+            assert!(unit.can_book() && !unit.rack_degraded() && !unit.rack.filter_due());
+            assert_eq!(unit.rack.filter.embedded, 0.);
+            assert_eq!(unit.rack.modules[0].wear, 0.);
+            host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+            assert!(host.play(&command).is_err());
+            assert_eq!(host.campaign.game.daily_history.current_day.dispatches, 1);
+            assert_eq!(host.business_report().repair_cost_cents, invoice);
+        }
+    }
+
+    #[test]
+    fn cancelling_an_elective_booking_reopens_the_bay_without_an_invoice() {
+        let mut host = game();
+        alter(&mut host, |c| c.rack.filter.zones = [1.; 3]);
+        let command = bind(&mut host, RackWork::CleanFilter);
+        host.play(&command).unwrap();
+        let order = host.network.calendar.orders.values().next().unwrap();
+        host.network.apply(&Command::Dispatch {
+            id: order.id.clone(), revision: order.revision, window: None,
+        }).unwrap();
+        assert!(frame(&mut host).sites[0].property.cabinets[0].can_book());
+        assert_eq!(host.business_report().repair_cost_cents, 0);
+    }
+}
+
 /// Two drivers wait in the same queue for the same tick. The environment
 /// scales their wait, while each driver's own patience level sets the loss.
 fn check_waiting_drivers(host: &mut Company, id: u32, factor: f32) {
@@ -719,6 +851,10 @@ fn stuck_visit_has_one_responder_and_a_free_release_survives_restore() {
             .values()
             .any(|v| v.stage == "stuck")
     );
+    let unit = station.world().get::<Charger>(station.entity(0).unwrap()).unwrap();
+    assert!(unit.idle.is_none(), "a trapped driver owes no idle fee");
+    let metered_revenue = unit.total_revenue;
+    assert!(metered_revenue > 0.);
     let incident = station.incident(0).unwrap();
     let bind = |action| {
         GameCommand::bind(
@@ -798,6 +934,7 @@ fn stuck_visit_has_one_responder_and_a_free_release_survives_restore() {
     assert_eq!(host.network.sites[&1].observations().exits, 1);
     assert_eq!(host.network.sites[&1].incident(0), None);
     assert!(!host.network.sites[&1].observations().outlets[0].jammed);
+    assert_eq!(host.network.sites[&1].observations().outlets[0].revenue, metered_revenue);
     assert!(host.network.calendar.orders.is_empty());
     assert_eq!(host.campaign.sites.owned_sites[&SiteId(1)].parts_cart, cart);
     assert_eq!(host.execute_game(&release).status, CommandStatus::Rejected);
@@ -1296,8 +1433,7 @@ fn reboot_cannot_clear_a_later_fault_without_a_technician_ticket() {
     host.configure_scenario(Scenario {
         faults: [
             fault(1, FaultType::CommunicationError),
-            fault(3, FaultType::CommunicationError),
-            fault(32 * HZ, FaultType::FirmwareFault),
+            fault(120 * HZ, FaultType::FirmwareFault),
         ]
         .into(),
         ..Default::default()
@@ -1319,41 +1455,53 @@ fn reboot_cannot_clear_a_later_fault_without_a_technician_ticket() {
         )
         .unwrap()
     };
+    let unit = |host: &Company| {
+        let s = &host.network.sites[&1];
+        s.world()
+            .get::<Charger>(s.entity(0).unwrap())
+            .unwrap()
+            .clone()
+    };
 
     host.step();
     let first = reboot(&host);
     assert_eq!(host.execute_game(&first).status, CommandStatus::Applied);
-    host.step();
-    host.step();
-    let second = reboot(&host);
+    // A soft restart keeps the charger down for a game minute.
+    assert!(unit(&host).is_restarting());
     let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
     assert_eq!(
-        host.execute_game(&second).reason.as_deref(),
-        Some("reset on cooldown")
+        host.execute_game(&first).reason.as_deref(),
+        Some("charger unpowered or restarting")
     );
-    for _ in 0..31 * HZ {
+    for _ in 0..60 * HZ {
+        host.step();
+    }
+    assert!(!unit(&host).is_restarting());
+    assert_eq!(unit(&host).current_fault, None);
+    assert_eq!(
+        host.execute_game(&first).reason.as_deref(),
+        Some("not a remote fault")
+    );
+    while unit(&host).current_fault.is_none() {
         host.step();
     }
     assert_eq!(
         host.execute_game(&first).reason.as_deref(),
         Some("fault changed")
     );
-    assert_eq!(host.execute_game(&second).status, CommandStatus::Applied);
-    for _ in 0..HZ {
-        host.step();
-    }
-    assert_eq!(
-        host.execute_game(&second).reason.as_deref(),
-        Some("fault changed")
-    );
+    // A firmware fault takes the three-minute hard restart.
     let hard = reboot(&host);
     assert_eq!(host.execute_game(&hard).status, CommandStatus::Applied);
-    let s = &host.network.sites[&1];
-    let c = s.world().get::<Charger>(s.entity(0).unwrap()).unwrap();
-    assert_eq!(c.current_fault, None);
     use kwt_engine::charger::RemoteAction;
-    assert!(c.is_on_cooldown(RemoteAction::HardReboot));
-    assert!(c.is_on_cooldown(RemoteAction::SoftReboot));
+    assert_eq!(
+        unit(&host).restart.map(|r| r.action),
+        Some(RemoteAction::HardReboot)
+    );
+    for _ in 0..180 * HZ {
+        host.step();
+    }
+    assert_eq!(unit(&host).current_fault, None);
+    assert!(!unit(&host).is_restarting());
 }
 
 #[test]
@@ -1440,6 +1588,120 @@ fn game_and_host_dispatch_use_the_same_calendar_and_charge_one_repair() {
     let cash = game.network.accounts.cash_cents;
     assert_eq!(metrics, game.business_report());
     assert_eq!(cash, game.network.accounts.cash_cents);
+}
+
+#[test]
+fn connected_dispatch_approves_one_failed_visit_after_restore() {
+    use kwt_engine::{
+        lifecycle::ScriptRandom,
+        technician::{Expense, TechStatus, TechnicianState},
+    };
+    use kwt_server::{FaultType, Scenario, ScheduledFault, TechnicianPlan, operations::Status};
+    use rand::Rng;
+
+    let mut host = Company::new(vec![station(1, kwt_server::Layout::Express)]).unwrap();
+    let charger = host.network.equipment().next().unwrap().id;
+    let work = 3 * HZ as u32;
+    host.configure_scenario(Scenario {
+        faults: [ScheduledFault {
+            tick: 1,
+            charger,
+            fault: FaultType::GroundFault,
+        }]
+        .into(),
+        technician: Some(TechnicianPlan {
+            available_from: 1,
+            available_until: 300 * HZ,
+            travel_ticks: 3 * HZ,
+            repair_ticks: work,
+        }),
+        ..Default::default()
+    })
+    .unwrap();
+    host.step();
+    for id in [UpgradeId::OemDetect, UpgradeId::OemOptimize] {
+        play(&mut host, 1, Action::Upgrade { id });
+    }
+    let incident = host.network.sites[&1].incident(0).unwrap();
+    let job = |host: &Company| {
+        let order = host.network.calendar.orders.values().next().unwrap();
+        (order.status, order.attempt)
+    };
+    // Fixed-length visits normally always succeed. Once the first visit
+    // starts, let it use the ordinary failure roll with a known low draw.
+    for _ in 0..90 * HZ {
+        host.step();
+        let w = host.network.sites.get_mut(&1).unwrap().world_mut();
+        if w.resource::<TechnicianState>().status() == TechStatus::Repairing {
+            w.resource_mut::<StationSite>().fixed_repair_ticks = None;
+            let rng = &mut w.resource_mut::<ScriptRandom>().0;
+            for _ in 0..256 {
+                if rng.clone().random::<f32>() < 0.05 {
+                    break;
+                }
+                rng.random::<f32>();
+            }
+            break;
+        }
+    }
+    for _ in 0..90 * HZ {
+        host.step();
+        if job(&host).0 == Status::NeedsRetry {
+            break;
+        }
+    }
+    assert_eq!(job(&host), (Status::NeedsRetry, 1));
+    host.network
+        .sites
+        .get_mut(&1)
+        .unwrap()
+        .world_mut()
+        .resource_mut::<StationSite>()
+        .fixed_repair_ticks = Some(work);
+    let first = host.business_report().repair_cost_cents;
+    assert!(first >= 20_000);
+    let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    for _ in 0..10 * HZ {
+        host.step();
+    }
+    assert_eq!(job(&host), (Status::NeedsRetry, 1));
+    assert_eq!(host.business_report().repair_cost_cents, first);
+    let command = GameCommand::bind(
+        host.network.id().clone(),
+        1,
+        0,
+        &host.network.sites[&1].observations().outlets,
+        Action::Dispatch {
+            outlet: 0,
+            incident,
+        },
+    )
+    .unwrap();
+    assert_eq!(host.execute_game(&command).status, CommandStatus::Pending);
+    assert_eq!(host.execute_game(&command).status, CommandStatus::Rejected);
+    for _ in 0..90 * HZ {
+        host.step();
+        if job(&host).0 == Status::Resolved {
+            break;
+        }
+    }
+    assert_eq!(job(&host), (Status::Resolved, 2));
+    assert_eq!(host.network.calendar.orders.len(), 1);
+    assert_eq!(host.campaign.game.daily_history.current_day.dispatches, 2);
+    assert_eq!(host.network.sites[&1].incident(0), None);
+    let second = host
+        .network
+        .calendar
+        .orders
+        .values()
+        .next()
+        .unwrap()
+        .invoice_cents
+        .unwrap();
+    assert!(second > 0);
+    let bill = &host.network.sites[&1].site().repair_bill;
+    assert!(matches!(bill.expenses(), [(Expense::Labour, ..)]));
+    assert_eq!(host.business_report().repair_cost_cents, first + second);
 }
 
 #[test]
@@ -2702,4 +2964,58 @@ fn contract_retainer_and_missed_visit_are_separate_from_charging_across_day_clos
         assert!(game.ledger.is_balanced());
         assert_eq!(snapshot.cash_cents, expected_cash);
     }
+}
+
+/// A software fault needs no parts and no incident. The hero walks over,
+/// power-cycles the cabinet and the fault clears for free.
+#[test]
+fn a_hero_restarts_a_software_fault_for_free() {
+    let mut host = quiet();
+    let station = host.network.sites.get_mut(&1).unwrap();
+    let unit = station.entity(0).unwrap();
+    station
+        .world_mut()
+        .get_mut::<Charger>(unit)
+        .unwrap()
+        .inject_fault(kwt_engine::charger::FaultType::FirmwareFault, 1.);
+    host.step();
+    assert_eq!(host.network.sites[&1].incident(0), None);
+    let cash = host.campaign.game.cash;
+    play(
+        &mut host,
+        1,
+        Action::Hero {
+            order: Order::Restart { outlet: 0 },
+        },
+    );
+    let mut restarted = false;
+    for _ in 0..60 * HZ {
+        host.step();
+        restarted |= host.campaign.heroes[&1].assignment.restarting();
+        let c = host.network.sites[&1].world().get::<Charger>(unit).unwrap();
+        if c.current_fault.is_none() {
+            break;
+        }
+    }
+    assert!(restarted);
+    let c = host.network.sites[&1].world().get::<Charger>(unit).unwrap();
+    assert_eq!(c.current_fault, None);
+    assert_eq!(host.campaign.game.cash, cash);
+    assert_eq!(
+        host.campaign.heroes[&1].assignment.activity,
+        HeroActivity::Guarding
+    );
+    // Nothing is left to restart.
+    let station = &host.network.sites[&1];
+    let order = GameCommand::bind(
+        host.network.id().clone(),
+        1,
+        station.site().installation,
+        &station.observations().outlets,
+        Action::Hero {
+            order: Order::Restart { outlet: 0 },
+        },
+    )
+    .unwrap();
+    assert_eq!(host.play(&order), Err("no software fault"));
 }

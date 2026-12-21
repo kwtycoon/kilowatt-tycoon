@@ -6,6 +6,7 @@ use crate::resources::{
 use bevy::prelude::*;
 use kwt_engine::{
     charger::FaultType,
+    faults::VISIBLE_RESTART_SECS,
     handling::PlugPhase,
     technician::{Expense, RepairLedger, RepairPolicy, field_parts},
 };
@@ -98,19 +99,30 @@ pub fn work<O, R: kwt_engine::technician::LabourRate>(
         }
         return None;
     }
+    let busy = c.customer_blocks_work(operation.map(|(_, phase)| phase));
+    let panel_ready = contact.is_none_or(|a| a.at_panel(site_id, id));
+    if let Some(fault) = c.current_fault.filter(|f| !f.requires_technician()) {
+        return restart(hero, c, fault, busy, panel_ready, seconds);
+    }
     let Some(fault) = c.current_fault.filter(FaultType::requires_technician) else {
         if hero.requested || hero.activity != HeroActivity::Guarding {
             hero.guard_only();
         }
         return None;
     };
-    let busy = c.customer_blocks_work(operation.map(|(_, phase)| phase));
+    // Time spent on a restart is not progress on a repair.
+    if hero
+        .fault
+        .is_some_and(|f| f != (fault, c.fault_occurred_at))
+    {
+        hero.guard_only();
+        return None;
+    }
     // An operator already posted here can respond to a raised hand. There
     // is no parts approval, and this grant expires with this occurrence.
     if fault == FaultType::StuckConnector {
         hero.requested = true;
     }
-    let panel_ready = contact.is_none_or(|a| a.at_panel(site_id, id));
     // A repair order belongs to one occurrence. A replacement fault or a
     // closed request must never inherit progress or spending approval.
     let request = registry.active_for_charger(id);
@@ -200,4 +212,37 @@ pub fn work<O, R: kwt_engine::technician::LabourRate>(
         registry.mark_dispatch_costs_recorded(request_id);
     }
     Some((fault, spare))
+}
+
+/// Power-cycle the cabinet for a software fault. It is free, needs no
+/// network and always works. The caller clears the fault when it is done.
+fn restart<O>(
+    hero: &mut HeroAssignment,
+    c: &kwt_engine::charger::Charger<O>,
+    fault: FaultType,
+    busy: bool,
+    panel_ready: bool,
+    seconds: f32,
+) -> Option<(FaultType, Option<Spare>)> {
+    let occurrence = (fault, c.fault_occurred_at);
+    if !hero.requested || hero.request.is_some() || hero.fault.is_some_and(|f| f != occurrence) {
+        if hero.requested || hero.activity != HeroActivity::Guarding {
+            hero.guard_only();
+        }
+        return None;
+    }
+    hero.fault = Some(occurrence);
+    hero.cost = 0.;
+    hero.duration = VISIBLE_RESTART_SECS;
+    if busy {
+        hero.activity = HeroActivity::Waiting;
+        return None;
+    }
+    if !panel_ready {
+        hero.activity = HeroActivity::Preparing;
+        return None;
+    }
+    hero.activity = HeroActivity::Repairing;
+    hero.elapsed += seconds;
+    (hero.elapsed >= hero.duration).then_some((fault, None))
 }

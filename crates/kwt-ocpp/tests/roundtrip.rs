@@ -1,8 +1,10 @@
 //! Exercise both negotiated subprotocols against the same physical fixture.
 //! Only the test harness plays the role of a CSMS.
 use kwt_engine::{grid::AmenityType, headless::StationSite};
-use kwt_ocpp::{Admission, CommandSource, Direction, Frame, Registration, Station, Version};
-use kwt_server::{Command, Config, HZ, Layout, Network, Operation, RESTART_TICKS};
+use kwt_ocpp::{
+    Admission, CommandSource, Direction, Frame, OfflineReason, Registration, Station, Version,
+};
+use kwt_server::{Command, Config, HZ, Layout, Network, Operation, RESTART_TICKS, ResetMode};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Write;
@@ -313,6 +315,69 @@ fn breaker_loss_silences_the_endpoint_and_boots_once_before_reporting_the_stop()
     }
 }
 
+#[test]
+fn a_breaker_reboots_the_charger_and_a_lost_link_only_reconnects_it() {
+    use kwt_ocpp::v16::Action::{BootNotification, MeterValues, StopTransaction};
+    use kwt_ocpp::v201::Action::TransactionEvent;
+    for version in BOTH {
+        // The host closes and opens the socket the same way for both.
+        let mut rig = Rig::new(version);
+        rig.until(|o| o.wh > 10.);
+        let (wh, at) = (rig.outlet().wh, rig.messages.len());
+        rig.breaker(true);
+        assert_eq!(rig.station.offline_reason(), Some(OfflineReason::PowerOff));
+        rig.station.disconnected();
+        for _ in 0..6 * HZ {
+            rig.step();
+        }
+        assert_eq!(rig.messages.len(), at);
+        rig.breaker(false);
+        assert_eq!(rig.station.offline_reason(), None);
+        rig.station.connected();
+        rig.flush();
+        assert_eq!(rig.messages[at].0, BootNotification.as_str());
+        if rig.modern() {
+            assert_eq!(rig.messages[at].1["reason"], "PowerUp");
+        }
+        assert_eq!(rig.count(BootNotification.as_str()), 2);
+        assert_eq!(rig.final_reading(), ("PowerLoss", rig.expected_meter(wh)));
+
+        let mut rig = Rig::new(version);
+        rig.until(|o| o.wh > 10.);
+        rig.signal(false);
+        assert_eq!(rig.station.offline_reason(), Some(OfflineReason::LinkLost));
+        assert!(rig.station.powered());
+        rig.station.disconnected();
+        let at = rig.messages.len();
+        // The car keeps charging and finishes while nobody hears it.
+        rig.until(|o| o.contact.is_none());
+        let wh = rig.outlet().wh;
+        assert_eq!(rig.messages.len(), at);
+        rig.signal(true);
+        let back = rig.network.tick;
+        assert_eq!(rig.station.offline_reason(), None);
+        rig.station.connected();
+        rig.flush();
+        assert_eq!(rig.count(BootNotification.as_str()), 1);
+        assert_eq!(rig.station.registration(), Registration::Accepted);
+        let (reason, meter) = rig.final_reading();
+        assert_ne!(reason, "PowerLoss");
+        assert_eq!(meter, rig.expected_meter(wh));
+        // Readings and the stop stored during the outage, in order.
+        let stored_actions = [
+            MeterValues.as_str(),
+            StopTransaction.as_str(),
+            TransactionEvent.as_str(),
+        ];
+        let stored: Vec<_> = rig.messages[at..]
+            .iter()
+            .filter(|(a, _)| stored_actions.contains(&a.as_str()))
+            .map(|(_, p)| event_tick(p))
+            .collect();
+        assert!(stored.len() >= 2 && stored.is_sorted() && stored.iter().all(|&t| t < back));
+    }
+}
+
 /// The time a message says its event happened, as a simulation tick.
 fn event_tick(payload: &Value) -> u64 {
     let at = payload.get("timestamp");
@@ -422,9 +487,9 @@ fn starts(action: &str, p: &Value) -> bool {
 }
 
 #[test]
-fn visits_completed_offline_are_reported_in_full_and_in_order() {
+fn a_visit_finished_offline_is_reported_in_full_and_no_new_car_starts() {
     for version in BOTH {
-        // The link can also drop while the first start waits for its answer.
+        // The link can also drop while the start waits for its answer.
         for unanswered in [false, true] {
             let mut rig = Rig::build(version, 1800);
             rig.station.set_admission(Admission::External);
@@ -439,17 +504,30 @@ fn visits_completed_offline_are_reported_in_full_and_in_order() {
                     });
                 }
             };
-            while unanswered && rig.exchange(starts).is_none() {
-                admit(&mut rig);
-                rig.network.step();
+            if unanswered {
+                while rig.exchange(starts).is_none() {
+                    admit(&mut rig);
+                    rig.network.step();
+                }
+            } else {
+                while !rig.outlet().charging {
+                    admit(&mut rig);
+                    rig.step();
+                }
             }
             rig.signal(false);
             let at = rig.messages.len();
-            while rig.outlet().receipts < 2 || rig.outlet().contact.is_some() {
-                admit(&mut rig);
+            // The car already charging finishes. Nobody else can start
+            // while the charger can't reach its network.
+            while rig.outlet().contact.is_some() {
                 rig.step();
             }
+            for _ in 0..30 * HZ {
+                rig.step();
+                assert!(rig.outlet().contact.is_none());
+            }
             assert_eq!(rig.messages.len(), at);
+            assert_eq!(rig.outlet().receipts, 1);
             rig.restore();
             rig.signal(true);
             let late: Vec<_> = rig.messages[at..]
@@ -466,26 +544,24 @@ fn visits_completed_offline_are_reported_in_full_and_in_order() {
             } else {
                 ["StartTransaction", "MeterValues", "StopTransaction"]
             };
-            assert!(names.len() > 12, "{names:?}");
+            assert!(names.len() > 3, "{names:?}");
             names.dedup();
-            assert_eq!(names, [visit, visit].concat());
-            // Every message belongs to its own visit.
-            let (mut visits, mut sequence) = (0, 0);
-            for (action, p) in late {
-                if starts(action, p) {
-                    (visits, sequence) = (visits + 1, 0);
-                } else if version == Version::V16 {
-                    assert_eq!(p["transactionId"], 72 + visits);
+            if unanswered {
+                assert_eq!(names, visit);
+            } else {
+                assert_eq!(names, visit[1..]);
+            }
+            for (sequence, (action, p)) in late.into_iter().enumerate() {
+                if version == Version::V16 && !starts(action, p) {
+                    assert_eq!(p["transactionId"], 73);
                 }
                 if version == Version::V201 {
-                    assert_eq!(
-                        (&p["offline"], &p["seqNo"]),
-                        (&json!(true), &json!(sequence))
-                    );
-                    sequence += 1;
+                    assert_eq!(p["offline"], json!(true));
+                    if unanswered {
+                        assert_eq!(p["seqNo"], json!(sequence));
+                    }
                 }
             }
-            assert_eq!(rig.outlet().receipts, 2);
             rig.restore();
         }
     }
@@ -862,7 +938,12 @@ fn remote_resets_during_delivery_honor_timing_final_meter_and_boot_order() {
         assert!(rig.outlet().isolated && rig.outlet().kw == 0.);
         assert_eq!(rig.end(), mode != "Hard");
         rig.restore();
-        for _ in 1..RESTART_TICKS {
+        let reset = if mode == "Soft" {
+            ResetMode::Soft
+        } else {
+            ResetMode::Immediate
+        };
+        for _ in 1..reset.ticks() {
             rig.step();
         }
         assert!(!rig.station.powered());
@@ -913,14 +994,14 @@ fn on_idle_survives_a_checkpoint_and_evse_reset_keeps_the_station_registered() {
         assert_eq!(rig.count("BootNotification"), 1);
         rig.until(|o| !o.charging && o.engaged.is_none());
         assert_eq!(rig.final_reading().0, "Local");
+        assert_eq!(rig.count("BootNotification"), 1);
+        // Once idle the charger restarts for a minute.
+        assert!(rig.outlet().isolated);
+        assert_eq!(rig.station.powered(), evse);
+        rig.restore();
+        rig.until(|o| !o.isolated);
         assert_eq!(rig.count("BootNotification"), if evse { 1 } else { 2 });
         assert_eq!(rig.station.registration(), Registration::Accepted);
-        if evse {
-            assert!(rig.outlet().isolated && rig.station.powered());
-            rig.restore();
-            rig.until(|o| !o.isolated);
-            assert_eq!(rig.count("BootNotification"), 1);
-        }
     }
 }
 
@@ -1422,6 +1503,10 @@ fn management_uses_real_operations_and_one_response_per_request() {
             json!({"type":"Soft"})
         };
         assert_eq!(r.ask("reset", "Reset", reset)["status"], "Accepted");
+        // Even an idle charger is down for a minute and registers again.
+        assert!(r.outlet().isolated && !r.station.reachable());
+        r.until(|o| !o.isolated);
+        assert_eq!(r.count("BootNotification"), 2);
         let availability = |enabled: bool| {
             let mode = if enabled { "Operative" } else { "Inoperative" };
             if modern {
@@ -1460,9 +1545,9 @@ fn management_uses_real_operations_and_one_response_per_request() {
         );
         r.station.bind_token("TAG", "expected").unwrap();
         let reserve = if modern {
-            json!({"evseId":1,"id":77,"expiryDateTime":"2026-01-01T00:01:00Z","idToken":{"idToken":"TAG","type":"Local"}})
+            json!({"evseId":1,"id":77,"expiryDateTime":"2026-01-01T00:10:00Z","idToken":{"idToken":"TAG","type":"Local"}})
         } else {
-            json!({"connectorId":1,"reservationId":77,"expiryDate":"2026-01-01T00:01:00Z","idTag":"TAG"})
+            json!({"connectorId":1,"reservationId":77,"expiryDate":"2026-01-01T00:10:00Z","idTag":"TAG"})
         };
         assert_eq!(
             r.ask("reserve", "ReserveNow", reserve)["status"],
@@ -1769,4 +1854,150 @@ fn the_csms_follows_the_cars_battery() {
         assert_eq!(sent.first(), battery.first());
         assert_eq!(sent.last(), battery.last());
     }
+}
+
+#[test]
+fn every_fault_has_its_own_code_and_a_valid_notify_event() {
+    use kwt_ocpp::v16::{ChargePointErrorCode::*, chargex_code, fault_to_ocpp_error as code};
+    use kwt_server::FaultType::*;
+    let expected = [
+        (CommunicationError, EVCommunicationError, None),
+        (PaymentError, ReaderFailure, None),
+        (FirmwareFault, InternalError, None),
+        (GroundFault, GroundFailure, Some("CX002")),
+        (CableDamage, OtherError, Some("CX001")),
+        (StuckConnector, ConnectorLockFailure, None),
+        (CableTheft, OtherError, Some("CX026")),
+    ];
+    for (fault, error, chargex) in expected {
+        assert_eq!((code(fault), chargex_code(fault)), (error, chargex));
+        for cleared in [false, true] {
+            let event = kwt_ocpp::v201::fault_event(fault, 4, cleared, NOW.into());
+            record(Version::V201, "NotifyEvent", &event, false);
+            let data = &event["eventData"][0];
+            assert_eq!(data["cleared"], cleared);
+            assert_eq!(data["trigger"], "Alerting");
+            assert_eq!(data["techInfo"], fault.display_name());
+        }
+    }
+}
+
+impl Rig {
+    fn inject(&mut self, fault: kwt_server::FaultType) {
+        let site = self.network.sites.get_mut(&1).unwrap();
+        let id = site.entity(0).unwrap();
+        let mut unit = site
+            .world_mut()
+            .get_mut::<kwt_engine::charger::Charger>(id)
+            .unwrap();
+        unit.inject_fault(fault, 0.);
+    }
+    fn last(&self, action: &str) -> &Value {
+        &self
+            .messages
+            .iter()
+            .rev()
+            .find(|(a, _)| a == action)
+            .unwrap()
+            .1
+    }
+}
+
+#[test]
+fn a_payment_fault_warns_while_the_car_finishes_and_a_restart_clears_it() {
+    for version in BOTH {
+        let mut rig = Rig::new(version);
+        rig.until(|o| o.wh > 10.);
+        rig.inject(kwt_server::FaultType::PaymentError);
+        rig.step();
+        assert!(rig.outlet().charging);
+        if rig.modern() {
+            let data = &rig.last("NotifyEvent")["eventData"][0];
+            assert_eq!(data["techCode"], "ReaderFailure");
+            assert_eq!(data["component"]["name"], "TokenReader");
+            assert_eq!(data["cleared"], false);
+            assert_eq!(
+                rig.last("StatusNotification")["connectorStatus"],
+                "Occupied"
+            );
+        } else {
+            // A warning on the lead in use: the car keeps charging.
+            let lead = rig
+                .outlet()
+                .contact
+                .as_ref()
+                .unwrap()
+                .attempt
+                .connector
+                .number;
+            let status = rig
+                .messages
+                .iter()
+                .rev()
+                .find(|(a, p)| a == "StatusNotification" && p["connectorId"] == lead)
+                .unwrap();
+            assert_eq!(status.1["status"], "Charging");
+            assert_eq!(status.1["errorCode"], "ReaderFailure");
+        }
+        rig.until(|o| o.contact.is_none());
+        assert_eq!(rig.final_reading().0, "Local");
+        let status = rig.last("StatusNotification");
+        if rig.modern() {
+            assert_eq!(status["connectorStatus"], "Available");
+            assert_eq!(rig.count("NotifyEvent"), 1);
+        } else {
+            assert_eq!(status["status"], "Available");
+            assert_eq!(status["errorCode"], "ReaderFailure");
+        }
+        let charger = rig.station.charger();
+        rig.operate(Operation::Reset { charger });
+        rig.flush();
+        assert_eq!(rig.outlet().status, kwt_server::ChargerStatus::Unavailable);
+        rig.until(|o| !o.isolated);
+        rig.flush();
+        assert_eq!(rig.count("BootNotification"), 2);
+        assert!(rig.outlet().active_fault.is_none());
+        let status = rig.last("StatusNotification");
+        if rig.modern() {
+            assert_eq!(status["connectorStatus"], "Available");
+            let data = &rig.last("NotifyEvent")["eventData"][0];
+            assert_eq!(
+                (&data["cleared"], &data["techCode"]),
+                (&json!(true), &json!("ReaderFailure"))
+            );
+            assert_eq!(rig.count("NotifyEvent"), 2);
+        } else {
+            assert_eq!(status["status"], "Available");
+            assert_eq!(status["errorCode"], "NoError");
+        }
+        rig.restore();
+    }
+}
+
+#[test]
+fn a_fault_that_comes_and_goes_offline_is_never_notified() {
+    let mut rig = Rig::build(Version::V201, 0);
+    rig.flush();
+    rig.signal(false);
+    rig.inject(kwt_server::FaultType::FirmwareFault);
+    rig.network.step();
+    let site = rig.network.sites.get_mut(&1).unwrap();
+    let id = site.entity(0).unwrap();
+    site.world_mut()
+        .get_mut::<kwt_engine::charger::Charger>(id)
+        .unwrap()
+        .restart_on_site(0., 1.);
+    rig.network.step();
+    rig.signal(true);
+    assert_eq!(rig.count("NotifyEvent"), 0);
+    // One still there when the link returns is reported then.
+    rig.signal(false);
+    rig.inject(kwt_server::FaultType::GroundFault);
+    rig.network.step();
+    rig.signal(true);
+    let data = &rig.last("NotifyEvent")["eventData"][0];
+    assert_eq!(
+        (&data["techCode"], &data["variable"]["name"]),
+        (&json!("GroundFailure"), &json!("Tripped"))
+    );
 }

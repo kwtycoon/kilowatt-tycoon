@@ -124,7 +124,8 @@ impl Repairs<'_> {
             let remaining = self.tech.repair_remaining()?;
             return (remaining < total).then(|| (1. - remaining / total).clamp(0., 1.));
         }
-        (c.current_fault.is_some_and(|f| f.requires_technician())
+        // The hero's repair or on-site restart of this cabinet.
+        (c.current_fault.is_some()
             && self.hero.guards(site.id, id)
             && self.hero.activity == HeroActivity::Repairing)
             .then(|| self.hero.progress())

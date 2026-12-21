@@ -54,6 +54,7 @@ pub enum RepairRequestStatus {
     WaitingAtSite,
     WalkingOnSite,
     Repairing,
+    /// A visit failed. Another one needs the player's approval.
     NeedsRetry,
     Resolved,
     Cancelled,

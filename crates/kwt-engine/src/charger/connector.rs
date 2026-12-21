@@ -33,6 +33,8 @@ pub struct Connectors {
     /// A failed disconnect holds the nose through retries and the wait for
     /// help. A generic cable fault or theft never sets this flag.
     pub jammed: bool,
+    /// The occupant makes a second release attempt before calling for help.
+    pub retry: Option<ReleaseRetry>,
     /// Physical identity stays with this head even when the opposite cable
     /// was the last one used.
     #[serde(default)]
@@ -65,10 +67,19 @@ pub struct Connectors {
     load_factor: f32,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct ReleaseRetry {
+    pub remaining: f32,
+    pub clears: bool,
+}
+
 impl<O> Charger<O> {
     /// Called only when the vehicle itself has been removed during cleanup.
     /// Never carry a customer assistance request into an empty bay.
     pub fn cancel_stuck_connector(&mut self) {
+        if self.connectors.retry.take().is_some() {
+            self.connectors.jammed = false;
+        }
         if self.current_fault == Some(FaultType::StuckConnector) {
             self.current_fault = None;
             self.fault_occurred_at = None;
@@ -155,6 +166,8 @@ impl<O> Charger<O> {
         self.idle = None;
         self.connectors.engaged = Some(head);
         self.connectors.jammed = false;
+        self.connectors.retry = None;
+        self.connectors.interrupted = false;
         let old_latch = self.connectors.heads[head].latch;
         let standard = self.lead_set().standard(head);
         self.connectors.heads[head].mate(standard, self.connectors.load_factor);
@@ -219,6 +232,7 @@ impl<O> Charger<O> {
     }
 
     pub fn fit_new_lead(&mut self, head: usize) {
+        self.failed_vehicle = None;
         self.connectors.heads[head] = LeadWear::default();
         self.connectors.revision[head] = self.connectors.revision[head].saturating_add(1);
     }
@@ -226,6 +240,7 @@ impl<O> Charger<O> {
     pub fn repair_connector(&mut self, fault: FaultType) {
         if fault == FaultType::StuckConnector {
             // The customer still has to withdraw and stow this same head.
+            self.connectors.retry = None;
             self.connectors.jammed = false;
         }
         if matches!(fault, FaultType::CableDamage | FaultType::CableTheft) {

@@ -123,6 +123,12 @@ For other hardware faults, select the equipment and choose **Bring cart** if nee
 
 If a technician takes the job, a hero posted there steps aside to watch or can leave to work elsewhere. Only one person handles a repair or frees a stuck plug.
 
+Software faults (communication, payment and firmware) need a restart, not parts. Choose **Soft reboot** or **Hard reboot** to restart the charger remotely. It takes about two seconds and shows **Restarting...** with a clock and bar above the cabinet. About one restart in twenty fails. The notice then says **Restart failed** and you can try again after the cooldown. A payment fault lets the car on the charger finish. Any other fault ends the charge and bills the energy already delivered. The driver tries one other free charger before leaving.
+
+You can also choose **Send** with your hero's name and **restart** to have them walk over and restart the cabinet for free. It always works, even when the charger has **No connection**. A charger without a connection shows a calm question mark above it and **No connection** in the inspector. It finishes the current car but no new car can start there. Only the whole site losing its internet posts a notice. An on-site restart clears the fault but does not bring the network back.
+
+If a technician cannot finish, the notice asks whether to send them again and shows the price. Choose **Send again** on the notice or on the charger. Nothing is charged until you approve.
+
 ### Connectors and wear
 
 Select a charger in **Build**. Where the model offers a choice, tap a plug face to choose the connector. The card shows the installed price. Open **Customize charger** for the finish and optional swivel guides. **Back to connectors** or **Esc** keeps those choices. You pay when you place the charger.

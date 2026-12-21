@@ -156,7 +156,10 @@ fn benefit(kind: CharacterKind) -> (&'static str, String) {
         ),
         CharacterPerk::EfficiencyFreak {
             downtime_multiplier: m,
-        } => ("wrench", format!("{:.0}% less downtime", 100. * (1. - m))),
+        } => (
+            "wrench",
+            format!("Repair work {:.0}% faster", 100. * (1. - m)),
+        ),
     }
 }
 fn surface(color: Color) -> impl Bundle {

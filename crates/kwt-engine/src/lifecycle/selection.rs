@@ -2,7 +2,7 @@ use super::*;
 use crate::{charger::ChargerType, technician::TechnicianState};
 /// Charger candidate snapshot for [`find_best_alternative_charger`].
 pub(super) struct ChargerCandidate {
-    entity: Entity,
+    pub(super) entity: Entity,
     site_id: SiteId,
     charger_type: ChargerType,
     leads: crate::charger::LeadSet,
@@ -24,8 +24,8 @@ pub(super) struct ChargerCandidate {
 ///
 /// Returns `(charger_entity, linked_bay_position)` so the caller can move
 /// the driver to the alternative bay.
-pub(super) fn find_best_alternative_charger(
-    candidates: &[ChargerCandidate],
+pub(super) fn find_best_alternative_charger<'a>(
+    candidates: impl IntoIterator<Item = &'a ChargerCandidate>,
     site_id: SiteId,
     vehicle: impl Into<VehiclePort>,
     exclude_entity: Option<Entity>,
@@ -97,7 +97,7 @@ pub(super) fn collect_charger_candidates<O: Send + Sync + 'static>(
             site_id: b.site_id,
             charger_type: c.charger_type,
             leads: c.lead_set(),
-            can_accept: c.can_book(),
+            can_accept: c.can_book_token(),
             rated_power_kw: c.rated_power_kw,
             grid_position: c.grid_position,
         })

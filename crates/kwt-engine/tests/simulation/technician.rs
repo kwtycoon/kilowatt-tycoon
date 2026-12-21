@@ -165,13 +165,7 @@ fn retry_charges_labour_twice_and_parts_once() {
     assert!(repair(&mut w, false, None).is_none());
     assert_eq!(w.resource::<TechnicianState>().job_time_elapsed, 1800.);
     let (report, next) = repair(&mut w, true, Some(0.)).unwrap();
-    assert_eq!(
-        report.result,
-        Attempt::Failed {
-            labour: 112.5,
-            auto_retry: true
-        }
-    );
+    assert_eq!(report.result, Attempt::Failed { labour: 112.5 });
     assert!(matches!(next, NextStop::Exit(_)));
     assert_eq!(
         w.get::<Charger>(a.entity).unwrap().current_fault,
@@ -185,7 +179,17 @@ fn retry_charges_labour_twice_and_parts_once() {
         1
     );
     w.resource_mut::<TechnicianState>().set_idle();
+    // Even with automatic dispatch, a second visit waits for the player.
     recover(&mut w, true);
+    dispatch(&mut w);
+    assert!(travel(&mut w, 0.).is_none());
+    let requests = w.resource::<RepairRequestRegistry>();
+    assert_eq!(requests.awaiting_approval().count(), 1);
+    let event = requests.approve_retry(a.id).unwrap();
+    w.run_system_once(move |mut service: FieldService<()>| {
+        service.admit(&event, 6001., |_, _| panic!("the first quote still holds"));
+    })
+    .unwrap();
     dispatch(&mut w);
     assert_eq!(travel(&mut w, 0.).unwrap().entity, a.entity);
     assert!(w.resource_mut::<TechnicianState>().begin_repairing());

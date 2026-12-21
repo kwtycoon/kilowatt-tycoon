@@ -340,7 +340,7 @@ fn spawn(
                             r.spawn(skin.label("OPERATOR",13.,MINT));
                         });
                         identity.spawn(skin.label(match kind{
-                            CharacterKind::Ant=>"30% less charger downtime",
+                            CharacterKind::Ant=>"Repair work 30% faster",
                             CharacterKind::Mallard=>"20% more walk-in customers",
                             CharacterKind::Raccoon=>"15% lower demand charges",
                         },16.,BODY));

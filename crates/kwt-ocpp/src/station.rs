@@ -20,6 +20,23 @@ pub enum Admission {
     External,
 }
 
+/// Why a station can't use a connection. Close the socket with it and
+/// log it. Only the first that applies counts, in this order.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum OfflineReason {
+    /// Sold or removed. It never comes back.
+    Retired,
+    /// No power at the controller, from a breaker or a site outage. It
+    /// registers afresh when power returns.
+    PowerOff,
+    /// A controlled reset. It registers afresh once it is back.
+    Restarting,
+    /// Powered, but no radio link or no internet. It keeps its registration.
+    LinkLost,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(super) enum Effect {
     Revoked,
@@ -148,6 +165,13 @@ enum Supply {
     },
 }
 
+/// The fault last reported in an OCPP 2.0.1 NotifyEvent.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+pub(super) struct Alert {
+    pub fault: FaultType,
+    pub event_id: u32,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Station {
     supply: Supply,
@@ -157,6 +181,11 @@ pub struct Station {
     pub(super) retired: bool,
     pub(super) status: ChargerStatus,
     pub(super) fault: Option<FaultType>,
+    /// What the central system was last told about the fault.
+    #[serde(default)]
+    pub(super) alert: Option<Alert>,
+    #[serde(default)]
+    pub(super) event_ids: u32,
     pub(super) meter_wh: f64,
     pub(super) power_kw: f32,
     pub(super) link: Link,
@@ -208,6 +237,8 @@ impl Station {
             },
             status: outlet.status,
             fault: outlet.active_fault,
+            alert: None,
+            event_ids: 0,
             meter_wh: outlet.wh,
             power_kw: outlet.kw,
             link: Link {
@@ -258,6 +289,18 @@ impl Station {
             }
             Supply::Off => false,
         }
+    }
+    /// Why [`Self::reachable`] is false, or `None` while it holds.
+    pub fn offline_reason(&self) -> Option<OfflineReason> {
+        if self.reachable() {
+            return None;
+        }
+        Some(match self.supply {
+            _ if self.retired => OfflineReason::Retired,
+            Supply::Off => OfflineReason::PowerOff,
+            Supply::Resetting { .. } => OfflineReason::Restarting,
+            Supply::Live => OfflineReason::LinkLost,
+        })
     }
     /// The socket is open and the charger can use it.
     pub(super) fn online(&self) -> bool {
@@ -354,7 +397,7 @@ impl Station {
         if !self.clock.accept(batch, tick)? {
             return Ok(());
         }
-        for record in &batch.events {
+        for (k, record) in batch.events.iter().enumerate() {
             if record.event.charger() != Some(self.charger()) {
                 continue;
             }
@@ -375,8 +418,14 @@ impl Station {
                     self.status = *status;
                     self.statuses(None);
                 }
-                FaultRaised { fault, .. } => self.fault = Some(*fault),
-                FaultCleared { .. } => self.fault = None,
+                FaultRaised { fault, .. } => {
+                    self.fault = Some(*fault);
+                    self.fault_changed(&batch.events[k + 1..], record.tick);
+                }
+                FaultCleared { .. } => {
+                    self.fault = None;
+                    self.fault_changed(&batch.events[k + 1..], record.tick);
+                }
                 ReservationCreated { reservation, .. } => {
                     self.reservation = Some(reservation.clone())
                 }
@@ -391,6 +440,26 @@ impl Station {
         self.clock.tick = tick;
         self.advance();
         Ok(())
+    }
+    /// A fault can change while the status stays the same, for example a
+    /// payment fault while a car charges. Report it unless a status or
+    /// another fault change follows at the same moment and reports it.
+    fn fault_changed(&mut self, later: &[kwt_server::NetworkEvent], tick: u64) {
+        let reported = later
+            .iter()
+            .take_while(|r| r.tick == tick)
+            .filter(|r| r.event.charger() == Some(self.charger()))
+            .any(|r| {
+                matches!(
+                    r.event,
+                    Transition::ChargerStatusChanged { .. }
+                        | Transition::FaultRaised { .. }
+                        | Transition::FaultCleared { .. }
+                )
+            });
+        if !reported {
+            self.statuses(None);
+        }
     }
     fn advance(&mut self) {
         self.refresh_limit();
@@ -441,7 +510,7 @@ impl Station {
         }
         if reset.is_some() {
             // Its reply, the open call and the final meter can still go out.
-            let until = self.clock.tick + RESTART_TICKS;
+            let until = self.clock.tick + reset.map_or(RESTART_TICKS, ResetMode::ticks);
             self.supply = Supply::Resetting { until };
         } else {
             self.supply = Supply::Off;
@@ -823,5 +892,100 @@ impl CommandSource for Station {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kwt_server::{Config, Layout};
+
+    fn station() -> Station {
+        let mut network = Network::new(vec![Config::accelerated(1, Layout::Express)]).unwrap();
+        network.step();
+        let charger = network.equipment().next().unwrap().id;
+        let epoch = "2026-01-01T00:00:00Z".parse().unwrap();
+        Station::new(&network, charger, Version::V201, epoch).unwrap()
+    }
+
+    /// The reason is set exactly when the station is unreachable.
+    fn reason(s: &Station) -> Option<OfflineReason> {
+        assert_eq!(s.offline_reason().is_none(), s.reachable());
+        s.offline_reason()
+    }
+
+    #[test]
+    fn a_live_station_needs_only_its_link() {
+        let mut s = station();
+        // A closed socket is the host's to open again.
+        assert_eq!(reason(&s), None);
+        s.link.online = true;
+        assert_eq!(reason(&s), None);
+        s.link.lost = true;
+        assert_eq!(reason(&s), Some(OfflineReason::LinkLost));
+        s.link.online = false;
+        assert_eq!(reason(&s), Some(OfflineReason::LinkLost));
+    }
+
+    #[test]
+    fn power_off_comes_before_a_lost_link() {
+        let mut s = station();
+        s.link.online = true;
+        s.supply = Supply::Off;
+        assert_eq!(reason(&s), Some(OfflineReason::PowerOff));
+        s.link.lost = true;
+        assert_eq!(reason(&s), Some(OfflineReason::PowerOff));
+    }
+
+    #[test]
+    fn a_reset_keeps_its_connection_until_the_reply_leaves() {
+        let mut s = station();
+        s.link.online = true;
+        s.supply = Supply::Resetting {
+            until: s.clock.tick + 10,
+        };
+        s.link.inbound.insert("r".into(), "Reset".into());
+        assert_eq!(reason(&s), None);
+        s.link.inbound.clear();
+        assert_eq!(reason(&s), Some(OfflineReason::Restarting));
+        s.link.lost = true;
+        assert_eq!(reason(&s), Some(OfflineReason::Restarting));
+    }
+
+    #[test]
+    fn a_retired_station_closes_after_its_last_message() {
+        let mut s = station();
+        s.retired = true;
+        s.link.online = true;
+        s.link.replies.push(Frame::Result {
+            id: "1".into(),
+            payload: json!({}),
+        });
+        assert_eq!(reason(&s), None);
+        s.link.replies.clear();
+        assert_eq!(reason(&s), Some(OfflineReason::Retired));
+        s.supply = Supply::Off;
+        s.link.lost = true;
+        assert_eq!(reason(&s), Some(OfflineReason::Retired));
+    }
+
+    #[test]
+    fn reasons_use_snake_case() {
+        let names = [
+            OfflineReason::Retired,
+            OfflineReason::PowerOff,
+            OfflineReason::Restarting,
+            OfflineReason::LinkLost,
+        ]
+        .map(|r| serde_json::to_value(r).unwrap());
+        assert_eq!(
+            names,
+            [
+                json!("retired"),
+                json!("power_off"),
+                json!("restarting"),
+                json!("link_lost")
+            ]
+        );
     }
 }

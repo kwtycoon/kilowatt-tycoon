@@ -900,23 +900,55 @@ fn a_reset_recovers_a_remote_fault_once_and_obeys_the_physical_cooldown() {
     assert_eq!(first(&n).status, ChargerStatus::Faulted);
     let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
     assert_eq!(issue(&mut n, Operation::Reset { charger }).status, Applied);
-    assert_eq!(first(&n).status, ChargerStatus::Available);
+    // The charger is down for a soft restart of one game minute.
+    assert_eq!(first(&n).status, ChargerStatus::Unavailable);
+    assert!(first(&n).isolated);
     let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
     assert_eq!(issue(&mut n, Operation::Reset { charger }).status, Rejected);
+    for _ in 1..ResetMode::Soft.ticks() {
+        n.step();
+    }
+    assert_eq!(first(&n).status, ChargerStatus::Unavailable);
+    let unit = |n: &Network| n.sites[&1].world().get::<Charger>(id).unwrap().clone();
+    assert!(unit(&n).is_restarting());
+    n.step();
+    assert!(!unit(&n).is_restarting());
+    assert_eq!(first(&n).status, ChargerStatus::Available);
     let events = n.events_since(cursor).unwrap().events;
+    let mode = Some(ResetMode::Soft);
     assert_eq!(
-        events.iter().map(|e| e.event.clone()).collect::<Vec<_>>(),
+        events
+            .iter()
+            .map(|e| e.event.clone())
+            .filter(|e| e.charger() == Some(charger))
+            .filter(|e| !matches!(e, Transition::FaultDetected { .. }))
+            .collect::<Vec<_>>(),
         vec![
             Transition::FaultRaised { charger, fault },
             Transition::ChargerStatusChanged {
                 charger,
                 status: ChargerStatus::Faulted
             },
-            Transition::ChargerReset { charger },
+            Transition::ChargerPowerChanged {
+                charger,
+                powered: false,
+                reset: mode
+            },
+            Transition::ChargerStatusChanged {
+                charger,
+                status: ChargerStatus::Unavailable
+            },
+            Transition::ChargerPowerChanged {
+                charger,
+                powered: true,
+                reset: mode
+            },
+            // Monitoring found the fault during the minute.
             Transition::FaultCleared {
                 charger,
                 fault,
-                reported: false
+                reported: true,
+                automatic: false
             },
             Transition::ChargerStatusChanged {
                 charger,
@@ -935,6 +967,101 @@ fn a_reset_recovers_a_remote_fault_once_and_obeys_the_physical_cooldown() {
             .as_deref(),
         Some("technician required")
     );
+}
+
+#[test]
+fn a_firmware_fault_takes_the_three_minute_restart() {
+    let mut n = network(false);
+    let charger = first(&n).charger_id;
+    let station = n.sites.get_mut(&1).unwrap();
+    let id = station.entity(0).unwrap();
+    station
+        .world_mut()
+        .get_mut::<Charger>(id)
+        .unwrap()
+        .inject_fault(FaultType::FirmwareFault, 0.);
+    n.step();
+    assert_eq!(issue(&mut n, Operation::Reset { charger }).status, Applied);
+    assert_eq!(
+        first(&n).restart,
+        Some(Restart::Cycling {
+            mode: ResetMode::Immediate,
+            until: n.tick + ResetMode::Immediate.ticks(),
+        })
+    );
+    for _ in 0..ResetMode::Soft.ticks() {
+        n.step();
+    }
+    assert_eq!(first(&n).status, ChargerStatus::Unavailable);
+    // The engine shows the same countdown as the supply.
+    let left = n.sites[&1]
+        .world()
+        .get::<Charger>(id)
+        .unwrap()
+        .restart
+        .unwrap();
+    assert!((left.remaining_secs - 120.).abs() < 0.1, "{left:?}");
+    step_until(&mut n, |n| first(n).restart.is_none());
+    assert_eq!(first(&n).status, ChargerStatus::Available);
+    assert!(first(&n).active_fault.is_none());
+}
+
+#[test]
+fn a_reset_during_a_charge_bills_it_and_takes_no_car_until_it_ends() {
+    let mut n = network(false);
+    step_until(&mut n, |n| first(n).kw > 20.);
+    let charger = first(&n).charger_id;
+    let wh = first(&n).wh;
+    assert_eq!(issue(&mut n, Operation::Reset { charger }).status, Applied);
+    step_until(&mut n, |n| !first(n).charging);
+    assert_eq!(first(&n).receipts, 1);
+    assert!(first(&n).revenue > 0. && first(&n).wh >= wh);
+    assert_eq!(first(&n).status, ChargerStatus::Unavailable);
+    let station = &n.sites[&1];
+    let id = station.entity(0).unwrap();
+    assert!(
+        !station
+            .world()
+            .get::<Charger>(id)
+            .unwrap()
+            .can_accept_driver()
+    );
+}
+
+#[test]
+fn opening_the_breaker_ends_a_restart() {
+    let mut n = network(false);
+    let charger = first(&n).charger_id;
+    assert_eq!(issue(&mut n, Operation::Reset { charger }).status, Applied);
+    let breaker = |open| Operation::Breaker { charger, open };
+    assert_eq!(issue(&mut n, breaker(true)).status, Applied);
+    let station = &n.sites[&1];
+    let id = station.entity(0).unwrap();
+    assert!(!station.world().get::<Charger>(id).unwrap().is_restarting());
+    assert_eq!(issue(&mut n, breaker(false)).status, Applied);
+    n.step();
+    assert_eq!(first(&n).status, ChargerStatus::Available);
+}
+
+#[test]
+fn a_payment_fault_lets_the_car_finish_and_keeps_token_service_available() {
+    let mut n = network(false);
+    step_until(&mut n, |n| first(n).kw > 20.);
+    let charger = first(&n).charger_id;
+    let station = n.sites.get_mut(&1).unwrap();
+    let id = station.entity(0).unwrap();
+    station
+        .world_mut()
+        .get_mut::<Charger>(id)
+        .unwrap()
+        .inject_fault(FaultType::PaymentError, 0.);
+    n.step();
+    assert_eq!(first(&n).active_fault, Some(FaultType::PaymentError));
+    assert_eq!(first(&n).status, ChargerStatus::Charging);
+    step_until(&mut n, |n| first(n).contact.is_none());
+    assert_eq!(first(&n).receipts, 1);
+    assert_eq!(first(&n).status, ChargerStatus::Available);
+    assert_eq!(n.outlet(charger).unwrap().active_fault, Some(FaultType::PaymentError));
 }
 
 #[test]
@@ -1176,7 +1303,7 @@ fn reservation_expiry_and_retries_have_one_effect() {
 }
 
 #[test]
-fn automatic_repair_in_one_tick_preserves_both_edges_without_an_operator_alarm() {
+fn monitoring_runs_one_real_cycle_and_survives_restore() {
     let mut n = network(false);
     let charger = first(&n).charger_id;
     let cursor = n.event_cursor();
@@ -1192,22 +1319,25 @@ fn automatic_repair_in_one_tick_preserves_both_edges_without_an_operator_alarm()
         .unwrap()
         .inject_fault(fault, 0.);
     n.step();
+    assert_eq!(first(&n).status, ChargerStatus::Unavailable);
+    assert_eq!(first(&n).active_fault, Some(fault));
+    assert!(first(&n).fault_reported);
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    assert_eq!(issue(&mut n, Operation::Reset { charger }).status, Rejected);
+    for _ in 1..ResetMode::Soft.ticks() {
+        n.step();
+    }
+    assert!(first(&n).isolated);
+    n.step();
     assert_eq!(first(&n).status, ChargerStatus::Available);
     assert_eq!(first(&n).active_fault, None);
-    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
-    n.step();
     let events = n.events_since(cursor).unwrap().events;
-    assert_eq!(events.len(), 2);
-    assert_eq!(events[0].event, Transition::FaultRaised { charger, fault });
-    assert_eq!(
-        events[1].event,
-        Transition::FaultCleared {
-            charger,
-            fault,
-            reported: false
-        }
-    );
-    assert_eq!(events[0].tick, events[1].tick);
+    let raised = events.iter().find(|e| e.event == Transition::FaultRaised { charger, fault }).unwrap();
+    let cleared: Vec<_> = events.iter().filter(|e| e.event == Transition::FaultCleared {
+        charger, fault, reported: true, automatic: true
+    }).collect();
+    assert_eq!(cleared.len(), 1);
+    assert_eq!(cleared[0].tick - raised.tick, ResetMode::Soft.ticks());
 }
 
 #[test]
@@ -1360,4 +1490,20 @@ fn subscriptions_and_replacement_never_erase_lifetime_meter_readings() {
             .iter()
             .all(|o| o.wh == 0.)
     );
+}
+
+#[test]
+fn a_bad_card_reader_allows_a_new_token_but_still_requires_approval() {
+    let mut n = network(true);
+    let station = n.sites.get_mut(&1).unwrap();
+    let id = station.entity(0).unwrap();
+    station.world_mut().get_mut::<Charger>(id).unwrap().inject_fault(FaultType::PaymentError, 0.);
+    let Contact { visit, attempt, .. } = waiting(&mut n);
+    assert_eq!(first(&n).wh, 0.);
+    assert_eq!(issue(&mut n, Operation::Start {attempt, visit}).status, Pending);
+    step_until(&mut n, |n| first(n).kw > 0.);
+    assert_eq!(first(&n).active_fault, Some(FaultType::PaymentError));
+    step_until(&mut n, |n| first(n).contact.is_none());
+    assert_eq!(first(&n).receipts, 1);
+    assert_eq!(first(&n).status, ChargerStatus::Available);
 }

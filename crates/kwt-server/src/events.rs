@@ -107,8 +107,9 @@ pub enum Transition {
     FaultCleared {
         charger: ChargerId,
         fault: FaultType,
-        /// Instant automatic repairs can clear before anyone is notified.
+        /// A self-test can clear the fault before anyone is notified.
         reported: bool,
+        automatic: bool,
     },
     LimitChanged {
         charger: ChargerId,

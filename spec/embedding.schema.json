@@ -2432,6 +2432,31 @@
       ],
       "type": "string"
     },
+    "OfflineReason": {
+      "description": "Why a station can't use a connection. Close the socket with it and\nlog it. Only the first that applies counts, in this order.",
+      "oneOf": [
+        {
+          "const": "retired",
+          "description": "Sold or removed. It never comes back.",
+          "type": "string"
+        },
+        {
+          "const": "power_off",
+          "description": "No power at the controller, from a breaker or a site outage. It\nregisters afresh when power returns.",
+          "type": "string"
+        },
+        {
+          "const": "restarting",
+          "description": "A controlled reset. It registers afresh once it is back.",
+          "type": "string"
+        },
+        {
+          "const": "link_lost",
+          "description": "Powered, but no radio link or no internet. It keeps its registration.",
+          "type": "string"
+        }
+      ]
+    },
     "Operation": {
       "description": "Use these stable targets across steps, subscriptions and refits.\nThe old indexed Input remains available for synchronous local fixtures.",
       "oneOf": [
@@ -2714,6 +2739,7 @@
         },
         {
           "additionalProperties": false,
+          "description": "The player's restart: a soft power cycle, or a hard one for a\nfirmware fault.",
           "properties": {
             "charger": {
               "$ref": "#/definitions/ChargerId"
@@ -3007,6 +3033,26 @@
             "outlet",
             "incident",
             "price"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Power-cycle the cabinet for a software fault. Free, and works\nwithout a network connection.",
+          "properties": {
+            "order": {
+              "const": "restart",
+              "type": "string"
+            },
+            "outlet": {
+              "format": "uint",
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "required": [
+            "order",
+            "outlet"
           ],
           "type": "object"
         },
@@ -4183,7 +4229,7 @@
       "CALL_ERROR": 4,
       "CALL_RESULT": 3
     },
-    "restart_ticks": 30,
+    "restart_ticks": 5400,
     "tick_hz": 30
   }
 }

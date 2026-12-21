@@ -10,7 +10,7 @@ use crate::{
     charging::{DeliverySite, DeliveryTick, StationCharging},
     clock::{GameClock, GameSpeed},
     dispatch::{DispatchSettings, DispatchSite, Service, SolarExportPolicy, StationDispatch},
-    driver::DriverState,
+    driver::{Driver, DriverState},
     equipment::SiteInstallation,
     faults::{ChargerOperations, FaultConditions, FaultDepartures, Monitoring, StationFaults},
     grid::SiteGrid,
@@ -39,12 +39,23 @@ pub enum StationPhase {
     Depart,
 }
 
+/// A server installs this marker to drive both the power circuit and the
+/// restart timer itself. A standalone station still runs monitored restarts.
+#[derive(Resource)]
+pub struct ExternalRestarts;
+
 /// Scripted stations advance wear without drawing random incidents by default.
 #[derive(Resource, Default)]
 pub struct FaultRolls(pub Option<rand_chacha::ChaCha12Rng>);
 impl FaultRolls {
     pub fn seeded(seed: u64) -> Self {
         Self(Some(rand_chacha::ChaCha12Rng::seed_from_u64(seed)))
+    }
+
+    /// A roll in `0..1` for a remote restart. Scripted faults always give 0,
+    /// so every restart works.
+    pub fn restart_roll(&mut self) -> f32 {
+        self.0.as_mut().map_or(0., rand::Rng::random)
     }
 }
 
@@ -443,9 +454,16 @@ fn arrive(
 }
 fn promote(mut visits: Visits<()>, mut s: ResMut<StationSite>, clock: Res<GameClock>) {
     let id = s.id;
-    visits.promote(s.visit_site(id).unwrap(), clock.game_time);
+    visits.promote(s.visit_site(id).unwrap(), (clock.game_time, clock.total_game_time));
 }
-fn enforce(mut units: ChargerOperations<()>, clock: Res<GameClock>, time: Res<Time>) {
+fn enforce(mut units: ChargerOperations<()>, clock: Res<GameClock>, time: Res<Time>, s: Res<StationSite>, external: Option<Res<ExternalRestarts>>) {
+    if external.is_none() {
+        units.restarts(time.delta_secs(), |_, unit, outcome| {
+            if let crate::faults::RestartOutcome::Cleared(_) = outcome {
+                unit.finish_reboot(clock.total_game_time, s.monitoring.remote_recovery.unwrap_or(1.));
+            }
+        });
+    }
     units.enforce(clock.total_game_time);
     units.cooldown(time.delta_secs());
 }
@@ -473,6 +491,7 @@ fn wear(
     clock: Res<GameClock>,
     time: Res<Time>,
     mut rolls: ResMut<FaultRolls>,
+    external: Option<Res<ExternalRestarts>>,
     mut faults: MessageWriter<ChargerFaultEvent>,
 ) {
     units.wear(
@@ -482,6 +501,7 @@ fn wear(
         |_| {
             Some(FaultConditions {
                 maintenance_investment: s.maintenance,
+                pace: crate::faults::FaultPace::Connected,
                 grid: &s.grid,
             })
         },
@@ -492,6 +512,13 @@ fn wear(
         |_| Monitoring {
             staff: s.monitoring.staff || s.grid.restaurants() > 0,
             ..s.monitoring
+        },
+        |unit| {
+            if external.is_none() && let Some(action) = unit.automatic_restart()
+                && unit.begin_restart(action, action.restart_seconds(), rolls.restart_roll()) == crate::faults::RemoteResult::Restarting
+            {
+                unit.mark_automatic_restart();
+            }
         },
         |_, e| {
             faults.write(e);
@@ -504,17 +531,27 @@ fn eject(mut departures: FaultDepartures<()>, mut left: MessageWriter<DriverLeft
         left.write(e);
     });
 }
-fn patience(patience: Patience<()>, mut site: ResMut<StationSite>, time: Res<Time>) {
+fn patience(
+    patience: Patience<(), AgreedRate>,
+    mut site: ResMut<StationSite>,
+    time: Res<Time>,
+    clock: Res<GameClock>,
+) {
     patience.advance(
         &mut *site,
         time.delta_secs(),
         time.delta_secs(),
-        |s, _| {
-            let factor =
-                s.policy.waiting_cost_factor * s.weather.current_weather.patience_multiplier();
-            Some((&mut s.queue, factor))
+        |s, id| {
+            (id == s.id).then(|| {
+                s.policy.waiting_cost_factor * s.weather.current_weather.patience_multiplier()
+            })
         },
-        || {},
+        |s, _, sale| {
+            sale.map_or(0., |u| {
+                s.settle_meter(u.charger, u.driver, u.contract, clock.game_time)
+                    .1
+            })
+        },
     );
 }
 fn recover(
@@ -528,7 +565,7 @@ fn recover(
     visits.recover(
         &mut *s,
         &index,
-        clock.game_time,
+        (clock.game_time, clock.total_game_time),
         time.delta_secs(),
         &mut left,
         || {},
@@ -597,6 +634,26 @@ pub struct AgreedRate {
     pub price: f32,
 }
 
+impl StationSite {
+    fn settle_meter(
+        &mut self,
+        charger: &mut Charger,
+        driver: &mut Driver,
+        contract: Option<&AgreedRate>,
+        time: f32,
+    ) -> (f32, f32) {
+        let receipt = charger.close_meter(
+            driver,
+            time,
+            self.pricing.flat.price_kwh,
+            contract.map(|f| (f.id.as_str(), f.price)),
+        );
+        self.meter.energy.settled += f64::from(receipt.energy_kwh);
+        self.revenue += f64::from(receipt.revenue);
+        (receipt.energy_kwh, receipt.revenue)
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn charge(
     tech: Res<TechnicianState>,
@@ -624,34 +681,19 @@ fn charge(
             let d = u.driver;
             let completion = match u.progress {
                 Progress::Interrupted => None,
-                Progress::Delivered(step) if step.gave_up => None,
                 Progress::Delivered(_) if d.state == DriverState::LeftAngry => {
                     left.write(d.departure(u.driver_entity, 0.));
                     return;
                 }
                 Progress::Delivered(step) if step.complete => {
-                    let jammed = rolls
-                        .0
-                        .as_mut()
-                        .is_some_and(|rng| c.check_connector_jam(clock.total_game_time, rng));
-                    let outcome = d.complete_visit(c, jammed);
-                    if outcome == Completion::Unpaid {
-                        outcome.release(&mut commands, u.driver_entity, d, 0., &mut left);
-                        return;
+                    if let Some(rng) = rolls.0.as_mut() {
+                        c.check_connector_jam(clock.total_game_time, rng);
                     }
-                    Some(outcome)
+                    Some(d.complete_visit(c))
                 }
                 _ => return,
             };
-            let receipt = c.close_meter(
-                d,
-                clock.game_time,
-                s.pricing.flat.price_kwh,
-                u.contract.map(|f| (f.id.as_str(), f.price)),
-            );
-            let (kwh, revenue) = (receipt.energy_kwh, receipt.revenue);
-            s.meter.energy.settled += f64::from(kwh);
-            s.revenue += f64::from(revenue);
+            let (kwh, revenue) = s.settle_meter(c, d, u.contract, clock.game_time);
             if let Some(outcome) = completion {
                 c.recover_reliability_session(1.);
                 s.sessions += 1;
@@ -662,7 +704,7 @@ fn charge(
                     revenue,
                 });
                 outcome.release(&mut commands, u.driver_entity, d, revenue, &mut left);
-            } else {
+            } else if !d.seeking_after_fault() {
                 left.write(d.departure(u.driver_entity, revenue));
             }
         },

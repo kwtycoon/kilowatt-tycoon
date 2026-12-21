@@ -582,7 +582,9 @@ fn a_transient_fault_reaches_both_activity_logs_once_even_between_frames() {
             .unwrap();
         app.update();
         let history = app.world().get::<NoticeHistory>(root).unwrap();
-        for ending in ["offline", "fault cleared"] {
+        // A fault is named, never called offline.
+        assert!(!history.recent().iter().any(|r| r.title.contains("offline")));
+        for ending in [" · Ground Fault", "fault cleared"] {
             assert_eq!(
                 history
                     .recent()

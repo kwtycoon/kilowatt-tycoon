@@ -4,6 +4,74 @@ use kwt_server::{
 };
 
 #[test]
+fn a_long_pause_settles_once_across_restore() {
+    let mut network = Network::new(vec![Config {
+        arrivals_until: 1,
+        ..Config::accelerated(7, Layout::Express)
+    }])
+    .unwrap();
+    let id = network.equipment().next().unwrap().id;
+    for _ in 0..90 * HZ {
+        network.step();
+        if network.outlet(id).unwrap().wh > 100. {
+            break;
+        }
+    }
+    let outlet = network.outlet(id).unwrap();
+    let wh = outlet.wh;
+    assert!(wh > 100.);
+    let session = outlet.contact.as_ref().unwrap().session.unwrap();
+    let command = Command::Operate {
+        network_id: network.id().clone(),
+        operation: Operation::SetSuspended {
+            session,
+            suspended: true,
+        },
+    };
+    assert_eq!(network.execute(&command).status, CommandStatus::Applied);
+    let cursor = network.event_cursor();
+    let cash = network.accounts.cash_cents;
+    for _ in 0..119 * HZ {
+        network.step();
+    }
+    assert!(network.accounts.postings.is_empty());
+    network = Network::restore(&network.checkpoint().unwrap()).unwrap();
+    for _ in 0..2 * HZ {
+        network.step();
+    }
+    let outlet = network.outlet(id).unwrap();
+    assert_eq!((outlet.wh, outlet.receipts), (wh, 1));
+    assert_eq!(outlet.paused_session, None);
+    assert!(outlet.revenue > 0.);
+    let revenue = outlet.revenue;
+    network = Network::restore(&network.checkpoint().unwrap()).unwrap();
+    for _ in 0..20 * HZ {
+        network.step();
+    }
+    let stops: Vec<_> = network
+        .events_since(cursor)
+        .unwrap()
+        .events
+        .into_iter()
+        .filter_map(|event| match event.event {
+            Transition::ChargingStopped {
+                reading,
+                interrupted,
+                revenue,
+                ..
+            } => Some((reading.session, reading.energy_wh, interrupted, revenue)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(stops, [(session, wh, true, Some(revenue))]);
+    assert_eq!(network.accounts.postings.len(), 1);
+    assert_eq!(
+        network.accounts.cash_cents - cash,
+        (100. * revenue).round() as i64
+    );
+}
+
+#[test]
 fn previous_session_commands_cannot_affect_a_later_customer_after_restore() {
     let network_id = NetworkId::new("driver-change").unwrap();
     let mut network = Network::with_id(

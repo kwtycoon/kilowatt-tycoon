@@ -9,7 +9,7 @@ pub enum CharacterPerk {
     UtilityInsider { demand_charge_multiplier: f32 },
     /// +20% more walk-in customers
     CustomerMagnet { demand_multiplier: f32 },
-    /// Downtime reduced by 30%
+    /// Repair work takes 30% less time
     EfficiencyFreak { downtime_multiplier: f32 },
 }
 
@@ -30,7 +30,7 @@ impl CharacterPerk {
                 "Demand charges are reduced by 15%. Years of working at the utility company taught this operator how to smooth out peak loads before the meter even notices."
             }
             CharacterPerk::CustomerMagnet { .. } => "+20% More Walk-in Customers",
-            CharacterPerk::EfficiencyFreak { .. } => "Downtime reduced by 30%",
+            CharacterPerk::EfficiencyFreak { .. } => "Repair work 30% faster",
         }
     }
 }

@@ -178,7 +178,7 @@ impl Desk<'_, '_> {
                 &mut self.game,
                 &mut unit,
                 Some(site),
-                &d,
+                &mut d,
                 fleet,
                 self.clock.game_time,
             )

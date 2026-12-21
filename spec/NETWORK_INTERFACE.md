@@ -57,7 +57,7 @@ The trusted Rust entry point is `network.execute(&command)` or `company.execute(
 | --- | --- |
 | `authorize` | Approve or decline a supervised, seated visit by attempt and visit. A decline sends the driver through normal release. |
 | `start` | Request admission of that same named, connected visit. Starting never creates a vehicle or bypasses service holds. Unsupervised sites already start automatically. |
-| `set_suspended` | Set `suspended` to true or false for the exact `session`. A pause holds power at zero until resume or settlement. It keeps the same meter and open bill. Resume preserves other ceilings, which can still prevent delivery. Duplicate settings and commands for retired sessions are rejected. |
+| `set_suspended` | Set `suspended` to true or false for the exact `session`. A pause holds power at zero and keeps the meter open. After 120 consecutive game seconds below 0.1 kW the driver leaves and pays for energy already delivered. Resume preserves other ceilings, which can still prevent delivery. Duplicate settings and commands for retired sessions are rejected. |
 | `stop` | Interrupt the matching active session using the engine's settlement and release path. |
 | `limit` | Set an outlet ceiling. Zero is a cap. Null clears it. Optional `until` is an exclusive tick boundary. |
 | `import`, `operator_import` | Set the utility or operator ceiling at a site's AC meter in kW. The lower active ceiling applies. Each source has an independent optional `until` tick. Zero blocks purchases and null clears only the named source. A player’s `Input::Import` always binds to `operator_import`. |

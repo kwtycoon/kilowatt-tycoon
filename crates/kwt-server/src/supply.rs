@@ -1,10 +1,14 @@
 //! An open breaker is a persistent physical disconnect. Remote availability,
 //! session pauses and power ceilings have independent owners and lifetimes.
 use super::*;
-use kwt_engine::{control::OutletControl, rf::LinkState};
+use kwt_engine::{
+    charger::RemoteAction, control::OutletControl, faults::RestartOutcome, headless::FaultRolls,
+    rf::LinkState,
+};
 
-/// One simulated second with no supply during a controller power cycle.
-pub const RESTART_TICKS: u64 = HZ;
+/// The longest a charger stays down for a reset: a hard restart of three
+/// game minutes.
+pub const RESTART_TICKS: u64 = 180 * HZ;
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,6 +28,25 @@ impl ResetMode {
 
     fn on_idle(self) -> bool {
         matches!(self, Self::OnIdle | Self::EvseOnIdle)
+    }
+
+    /// A hard reset cuts the power at once and restarts everything.
+    pub fn hard(self) -> bool {
+        matches!(self, Self::Immediate | Self::EvseImmediate)
+    }
+
+    /// The engine's restart behind this reset.
+    pub fn action(self) -> RemoteAction {
+        if self.hard() {
+            RemoteAction::HardReboot
+        } else {
+            RemoteAction::SoftReboot
+        }
+    }
+
+    /// How long the charger is down: one game minute soft, three hard.
+    pub fn ticks(self) -> u64 {
+        self.action().restart_seconds() as u64 * HZ
     }
 }
 
@@ -46,10 +69,7 @@ impl Outlet {
         let disconnected = main_open || self.breaker_open;
         let valid_restart = match self.restart {
             Some(Restart::Cycling { mode, until }) => {
-                !disconnected
-                    && mode != ResetMode::OnIdle
-                    && until > now
-                    && until - now <= RESTART_TICKS
+                !disconnected && until > now && until - now <= mode.ticks()
             }
             Some(Restart::Waiting { mode }) => !disconnected && mode.on_idle(),
             None => true,
@@ -110,6 +130,14 @@ impl Station {
             }
             changes.push((i, entity, isolated));
         }
+        let interrupted: Vec<_> = if open {
+            let range = index.map_or(0..obs.outlets.len(), |i| i..i + 1);
+            range
+                .filter(|&i| matches!(obs.outlets[i].restart, Some(Restart::Cycling { .. })))
+                .collect()
+        } else {
+            Vec::new()
+        };
         {
             let mut obs = self.world_mut().resource_mut::<Observations>();
             if let Some(i) = index {
@@ -128,6 +156,11 @@ impl Station {
             }
         }
         self.emit(Transition::BreakerChanged { charger, open });
+        // Cutting the power ends a restart early.
+        for i in interrupted {
+            let entity = self.entity(i)?;
+            self.count_down(entity, 0);
+        }
         for (i, entity, isolated) in changes {
             self.set_supply(i, entity, isolated, None);
         }
@@ -193,7 +226,8 @@ impl Station {
             }
             if unit.reserved_for_service()
                 || unit.current_fault.is_some_and(|f| f.requires_technician())
-                || unit.is_on_cooldown(unit.reboot_action())
+                || unit.is_on_cooldown(mode.action())
+                || unit.is_restarting()
             {
                 return Err("reset unavailable");
             }
@@ -201,23 +235,19 @@ impl Station {
                 Some(Restart::Waiting { mode });
             return Ok(CommandStatus::Pending);
         }
-        if matches!(mode, ResetMode::OnIdle | ResetMode::Soft) && !busy {
-            self.reset(i)?;
-            return Ok(CommandStatus::Applied);
-        }
         self.start_cycle(i, id, mode)?;
         Ok(CommandStatus::Applied)
     }
 
+    /// Every reset, from the game or from OCPP, is the same physical
+    /// restart. The charger is down for [`ResetMode::ticks`], then powers up
+    /// and registers again.
     fn start_cycle(&mut self, i: usize, id: Entity, mode: ResetMode) -> Result<(), &'static str> {
         let until = self
             .tick()
-            .checked_add(RESTART_TICKS)
+            .checked_add(mode.ticks())
             .ok_or("clock exhausted")?;
-        self.restart_controller(
-            id,
-            matches!(mode, ResetMode::Immediate | ResetMode::EvseImmediate),
-        )?;
+        self.restart_controller(id, mode)?;
         self.world_mut().resource_mut::<Observations>().outlets[i].restart =
             Some(Restart::Cycling { mode, until });
         self.set_supply(i, id, true, Some(mode));
@@ -229,19 +259,16 @@ impl Station {
             let outlet = &self.observations().outlets[i];
             match outlet.restart {
                 Some(Restart::Waiting { mode }) if !outlet.charging && outlet.engaged.is_none() => {
-                    let charger = outlet.charger_id;
                     let id = self.entity(i).expect("installed charger");
                     // A new service hold takes precedence over a scheduled reset.
-                    if mode.evse_only() {
-                        let _ = self.start_cycle(i, id, mode);
-                    } else if self.restart_controller(id, false).is_ok() {
-                        self.world_mut().resource_mut::<Observations>().outlets[i].restart = None;
-                        self.emit(Transition::ChargerReset { charger });
-                        self.sync_outlet(i, id);
-                    }
+                    let _ = self.start_cycle(i, id, mode);
                 }
-                Some(Restart::Cycling { mode, until }) if until <= self.tick() => {
+                Some(Restart::Cycling { mode, until }) => {
                     let id = self.entity(i).expect("installed charger");
+                    self.count_down(id, until.saturating_sub(self.tick()));
+                    if until > self.tick() {
+                        continue;
+                    }
                     // A technician can take the cabinet out of service during
                     // the cycle. Recheck the interlock before each closing.
                     if self
@@ -259,8 +286,51 @@ impl Station {
                     self.world_mut().resource_mut::<Observations>().outlets[i].restart = None;
                     self.set_supply(i, id, false, Some(mode));
                 }
+                None if outlet.active_fault.is_some() && self.site().monitoring.remote_recovery.is_some() => {
+                    let id = self.entity(i).expect("installed charger");
+                    let Some(action) = self.world().get::<Charger>(id).and_then(Charger::automatic_restart) else {
+                        continue;
+                    };
+                    let mode = match action {
+                        RemoteAction::HardReboot => ResetMode::Immediate,
+                        _ => ResetMode::Soft,
+                    };
+                    if self.start_cycle(i, id, mode).is_ok() {
+                        self.world_mut().get_mut::<Charger>(id).unwrap().mark_automatic_restart();
+                    }
+                }
                 _ => {}
             }
         }
+    }
+
+    /// Keep the engine's restart in step with the supply, `left` ticks
+    /// before it ends. At zero the restart ends, and a cleared fault counts
+    /// as recovered.
+    pub(super) fn count_down(&mut self, id: Entity, left: u64) {
+        let now = self.tick() as f32 / HZ as f32;
+        let recovery = self.site().monitoring.remote_recovery.unwrap_or(1.);
+        let mut unit = self
+            .world_mut()
+            .get_mut::<Charger>(id)
+            .expect("installed charger");
+        let Some(restart) = unit.restart else {
+            return;
+        };
+        let left = left as f32 / HZ as f32;
+        let seconds = if left > 0. {
+            restart.remaining_secs - left
+        } else {
+            restart.remaining_secs
+        };
+        if let Some(RestartOutcome::Cleared(_)) = unit.advance_restart(seconds) {
+            unit.finish_reboot(now, recovery);
+        }
+    }
+
+    /// A roll for a restart, from the seeded fault stream. Remote commands
+    /// must not perturb the traffic.
+    pub(super) fn restart_roll(&mut self) -> f32 {
+        self.world_mut().resource_mut::<FaultRolls>().restart_roll()
     }
 }

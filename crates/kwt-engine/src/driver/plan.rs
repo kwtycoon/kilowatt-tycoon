@@ -51,7 +51,7 @@ impl Driver {
         let verdict = if left <= 0. {
             Some(Verdict::OutOfTime)
         } else if power_kw < MIN_USEFUL_KW {
-            // The zero-power timer owns this, and does not bill the driver.
+            // The zero-power timer handles this even on visits without a plan.
             None
         } else {
             let battery = self.battery();
@@ -107,6 +107,7 @@ mod tests {
             rated_kw,
             seconds: 1.,
             interrupted: false,
+            faulted: false,
             closed: false,
             servicing: false,
             operational: true,

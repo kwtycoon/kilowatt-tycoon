@@ -7,6 +7,7 @@ use kilowatt_tycoon::{
     components::{BelongsToSite, Charger, Driver, DriverMood, DriverState, VehicleType},
     resources::{GameClock, SelectedChargerEntity, SiteGrid, SiteState, marina},
 };
+use kwt_engine::rf::LinkState;
 use std::f32::consts::FRAC_PI_2;
 
 mod trail;
@@ -80,6 +81,8 @@ struct Art {
     alarm: Handle<Image>,
     pool: Handle<Image>,
     wrench: Handle<Image>,
+    clock: Handle<Image>,
+    unknown: Handle<Image>,
 }
 
 impl Art {
@@ -92,6 +95,8 @@ impl Art {
             alarm: server.load("kw://v2/art/reactions/alarm.png"),
             pool: server.load("kw://v2/art/reactions/pool.png"),
             wrench: server.load("kw://v2/art/icons/wrench.png"),
+            clock: server.load("kw://v2/art/icons/clock.png"),
+            unknown: server.load("kw://v2/art/icons/help.png"),
         }
     }
 
@@ -144,6 +149,27 @@ fn badge_width(depth: f32, focal: f32, height: f32) -> f32 {
 fn reported_fault(unit: &Charger) -> bool {
     unit.current_fault.is_some() && (unit.fault_is_detected || unit.fault_discovered)
 }
+
+/// Conditions that are not faults get a calm marker instead of the alarm.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Calm {
+    /// A remote restart, with its progress from 0 to 1.
+    Restarting(f32),
+    /// No network link. Shown only while no fault is reported.
+    NoConnection,
+}
+
+fn calm(unit: &Charger) -> Option<Calm> {
+    if let Some(r) = &unit.restart {
+        Some(Calm::Restarting(r.progress()))
+    } else if unit.link == LinkState::Offline && !reported_fault(unit) {
+        Some(Calm::NoConnection)
+    } else {
+        None
+    }
+}
+
+const CALM: Color = Color::srgb_u8(121, 196, 243);
 
 impl Reactions<'_, '_> {
     pub(super) fn clear(&mut self, commands: &mut Commands) {
@@ -240,7 +266,11 @@ impl Reactions<'_, '_> {
         }
         self.trails.finish(at, layer);
         for (id, c, owner, visible) in &self.units {
-            if owner.site_id != site.id || !reported_fault(c) || visible.is_some_and(|v| !v.get()) {
+            let calm = calm(c);
+            if owner.site_id != site.id
+                || !(reported_fault(c) || calm.is_some())
+                || visible.is_some_and(|v| !v.get())
+            {
                 continue;
             }
             let Some(pad) = c.grid_position else { continue };
@@ -264,6 +294,21 @@ impl Reactions<'_, '_> {
                         );
                     }
                     layer.progress(Some(id), anchor, size, fill);
+                    reserve(id, center, size);
+                }
+                continue;
+            }
+            if let Some(calm) = calm {
+                if !has_pin {
+                    let center = anchor + up * 0.55 * size;
+                    let image = match calm {
+                        Calm::Restarting(fill) => {
+                            layer.progress(Some(id), anchor, size, fill);
+                            &art.clock
+                        }
+                        Calm::NoConnection => &art.unknown,
+                    };
+                    layer.billboard(Some(id), center, Vec2::splat(0.8 * size), Some(image), CALM);
                     reserve(id, center, size);
                 }
                 continue;
@@ -319,6 +364,27 @@ mod tests {
         assert!(reported_fault(&unit));
         unit.current_fault = None;
         assert!(!reported_fault(&unit));
+    }
+
+    #[test]
+    fn restarts_and_lost_links_are_calm_not_alarms() {
+        let mut unit = Charger::default();
+        assert_eq!(calm(&unit), None);
+        unit.link = LinkState::Offline;
+        assert_eq!(calm(&unit), Some(Calm::NoConnection));
+        // A reported fault keeps its alarm while the link is down.
+        unit.current_fault = Some(FaultType::PaymentError);
+        unit.fault_discovered = true;
+        assert_eq!(calm(&unit), None);
+        unit.link = LinkState::Online;
+        unit.restart = Some(kwt_engine::faults::Restart {
+            action: kwt_engine::charger::RemoteAction::SoftReboot,
+            remaining_secs: 0.5,
+            total_secs: 2.,
+            clears: true,
+            automatic: false,
+        });
+        assert_eq!(calm(&unit), Some(Calm::Restarting(0.75)));
     }
 
     #[test]

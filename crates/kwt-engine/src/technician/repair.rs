@@ -21,9 +21,17 @@ pub struct RepairOutcome {
 
 #[derive(Debug, PartialEq)]
 pub enum Attempt {
-    Repaired { cost: f32 },
-    Serviced { cost: f32 },
-    Failed { labour: f32, auto_retry: bool },
+    Repaired {
+        cost: f32,
+    },
+    Serviced {
+        cost: f32,
+    },
+    /// The fault is still there. Another visit waits for the player's
+    /// approval, see [`RepairRequestRegistry::approve_retry`].
+    Failed {
+        labour: f32,
+    },
 }
 
 impl<O> Charger<O> {
@@ -51,7 +59,7 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
             }
         }
         c.fault_discovered = false;
-        c.reboot_attempts = 0;
+        c.recovery = Default::default();
         c.fault_occurred_at = None;
         c.fault_detected_at = None;
         c.fault_is_detected = true;
@@ -173,10 +181,7 @@ impl<O: Send + Sync + 'static, R: LabourRate> FieldService<'_, '_, O, R> {
         let result = if request.service.is_none() && !releasing && roll() < policy.failure_chance {
             self.registry.mark_retry_needed(a.id, Some(now));
             self.tech.clear_active_request();
-            Attempt::Failed {
-                labour,
-                auto_retry: policy.auto_dispatch,
-            }
+            Attempt::Failed { labour }
         } else if c.current_fault.is_none() {
             self.registry.resolve(a.id, now, RepairResolution::Resolved);
             Attempt::Serviced { cost }

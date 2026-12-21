@@ -134,7 +134,10 @@ pub fn spawn_hacker_attack_toast(
                     .and_then(|id| damage.get(id).ok())
                     .map(|c| format!("Charger {} cable cut", c.id.trim_start_matches("chg_")))
                     .unwrap_or_else(|| "Charging cable cut".into());
-                (title, "The bay is offline. Send your hero or a technician.")
+                (
+                    title,
+                    "The bay is out of service. Send your hero or a technician.",
+                )
             }
             HackerAttackType::TransformerOverload => (
                 "Power controls hacked".into(),

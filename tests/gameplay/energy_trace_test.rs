@@ -3,8 +3,8 @@
 use bevy::{ecs::system::RunSystemOnce, prelude::*};
 use kilowatt_tycoon::{
     components::{
-        BelongsToSite, Charger, ChargerTier, ConnectorStandard, Driver, DriverState, LeadSet,
-        VehicleType,
+        BelongsToSite, ChargePlan, Charger, ChargerTier, ConnectorStandard, Driver, DriverState,
+        LeadSet, VehicleMovement, VehicleType,
     },
     events::*,
     openadr::{OpenAdrMessageQueue, openadr_system},
@@ -16,6 +16,7 @@ use kilowatt_tycoon::{
     resources::*,
     systems::*,
 };
+use kwt_engine::control::OutletControl;
 use serde_json::Value;
 fn setup(export: Option<SolarExportPolicy>, event: bool) -> App {
     let mut app = App::new();
@@ -258,6 +259,115 @@ fn one_tick_and_interrupted_sales_each_close_exactly_once() {
         game.ledger.verify_cash(game.cash).unwrap();
         assert_eq!(close_day(&mut app).charging_revenue, cost as f32);
     }
+}
+
+#[test]
+fn a_driver_giving_up_posts_one_partial_sale_and_one_failure() {
+    for limit in [0., 30.] {
+        let mut app = setup(None, false);
+        let (unit, car) = add_mcs(&mut app, 200., 1);
+        let opening = app.world().resource::<GameState>().cash;
+        app.world_mut().get_mut::<Driver>(car).unwrap().plan = Some(ChargePlan::new(30.));
+        step(&mut app);
+        app.world_mut().entity_mut(unit).insert(OutletControl {
+            ceiling_kw: Some(limit),
+            ..default()
+        });
+        step(&mut app);
+        assert!(app.world().get::<Charger>(unit).unwrap().receipt.is_none());
+        step(&mut app);
+        step(&mut app);
+        let d = app.world().get::<Driver>(car).unwrap();
+        assert_eq!(d.state, DriverState::LeftAngry);
+        assert_eq!(d.unbilled_kwh(), 0.);
+        let c = app.world().get::<Charger>(unit).unwrap();
+        let r = c.receipt.as_ref().unwrap();
+        assert!(r.interrupted && r.revenue > 0.);
+        assert_eq!((r.serial, c.session_count), (1, 0));
+        assert_eq!(r.energy_kwh, d.charge_received_kwh);
+        assert_eq!(
+            site(&app).utility_meter.energy.settled,
+            f64::from(r.energy_kwh)
+        );
+        assert_eq!(site(&app).sessions_today, 0);
+        let game = app.world().resource::<GameState>();
+        assert_eq!((game.sessions_completed, game.sessions_failed), (0, 1));
+        assert_eq!(game.cash, opening + r.revenue);
+        let records: Vec<_> = app
+            .world()
+            .resource::<Ocpi>()
+            .log
+            .rows
+            .iter()
+            .filter(|l| l.action == "CDR POST")
+            .collect();
+        assert_eq!(records.len(), 1);
+        let cdr: Value = serde_json::from_str(&records[0].msg).unwrap();
+        assert!((cdr["total_energy"].as_f64().unwrap() - f64::from(r.energy_kwh)).abs() < 0.0001);
+    }
+}
+
+#[test]
+fn impatience_settles_only_the_drivers_own_meter() {
+    let mut app = setup(None, false);
+    app.add_systems(
+        Update,
+        patience_system
+            .after(charging_system)
+            .before(utility_billing_system),
+    );
+    let (unit, car) = add_mcs(&mut app, 200., 1);
+    let opening = app.world().resource::<GameState>().cash;
+    app.world_mut().entity_mut(car).insert((
+        VehicleMovement::default(),
+        FleetVehicle {
+            contract_id: "fleet".into(),
+            contracted_price_per_kwh: 0.25,
+            company_color: Color::WHITE,
+            service_from: 0.,
+            outcome_recorded: false,
+        },
+    ));
+    app.world_mut().spawn((
+        Driver {
+            assigned_charger: Some(unit),
+            state: DriverState::Queued,
+            patience: 0.,
+            ..default()
+        },
+        VehicleMovement::default(),
+        BelongsToSite::new(SiteId(1)),
+    ));
+    step(&mut app);
+    let c = app.world().get::<Charger>(unit).unwrap();
+    assert!(c.is_charging && c.receipt.is_none());
+    assert_eq!(app.world().resource::<GameState>().cash, opening);
+    app.world_mut().get_mut::<Driver>(car).unwrap().patience = 0.;
+    step(&mut app);
+    let departure = app
+        .world()
+        .resource::<Messages<DriverLeftEvent>>()
+        .iter_current_update_messages()
+        .find(|e| e.driver_entity == car)
+        .unwrap();
+    assert!(departure.angry);
+    let paid = departure.revenue;
+    assert!((paid - 8.).abs() < 0.0001);
+    step(&mut app);
+    let c = app.world().get::<Charger>(unit).unwrap();
+    let r = c.receipt.as_ref().unwrap();
+    assert!(r.interrupted && !c.is_charging);
+    assert_eq!((r.serial, r.revenue), (1, paid));
+    assert!((r.energy_kwh - 32.).abs() < 0.0001);
+    assert_eq!(r.contract.as_deref(), Some("fleet"));
+    let game = app.world().resource::<GameState>();
+    assert_eq!((game.sessions_completed, game.sessions_failed), (0, 2));
+    assert_eq!(game.cash, opening + 8.);
+    assert_eq!(
+        site(&app).utility_meter.energy.settled,
+        f64::from(r.energy_kwh)
+    );
+    assert_eq!(close_day(&mut app).charging_revenue, 8.);
 }
 
 #[test]

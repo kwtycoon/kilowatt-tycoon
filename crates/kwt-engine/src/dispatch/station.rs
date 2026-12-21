@@ -340,7 +340,7 @@ impl Lineup<'_> {
             charger
                 .opened_at
                 .get_or_insert((self.settings.timestamp - self.settings.seconds).max(0.));
-        } else {
+        } else if !charger.connectors.interrupted {
             charger.opened_at = None;
         }
         // Booking controls may be off for a service test. A physical

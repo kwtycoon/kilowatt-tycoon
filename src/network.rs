@@ -4,7 +4,7 @@ use bevy::prelude::*;
 use kwt_engine::headless::{Maps, Plan};
 use kwt_server::{Layout, NetworkId, Operation, Transition};
 
-pub use company::{Action, Company, CompanyFrame, GameCommand, Hero, Order, Property};
+pub use company::{Action, Company, CompanyFrame, GameCommand, Hero, Order, Property, RackOffer, RackWork};
 use kwt_company::company;
 mod feedback;
 mod notices;
@@ -303,6 +303,35 @@ impl Session {
             .as_ref()
             .filter(|_| self.fraction < 1.)
             .or_else(|| self.latest())
+    }
+
+    pub fn rack_offer(&self, pad: Option<(i32, i32)>) -> Option<RackOffer> {
+        let pad = pad?;
+        let site = self.displayed_frame()?.sites.iter().find(|s| Some(s.id) == self.viewed)?;
+        let index = site.outlets.iter().position(|o| o.pad == pad)?;
+        *site.property.rack_offers.get(index)?
+    }
+
+    /// Both charger menus show the job at the displayed tick. A historical
+    /// failure on the same pad cannot authorize a new incident.
+    pub fn awaiting_repair_approval(&self, pad: Option<(i32, i32)>) -> bool {
+        let (Some(frame), Some(pad)) = (self.displayed_frame(), pad) else {
+            return false;
+        };
+        let Some(site) = frame.sites.iter().find(|s| Some(s.id) == self.viewed) else {
+            return false;
+        };
+        let Some((i, outlet)) = site.outlets.iter().enumerate().find(|(_, o)| o.pad == pad) else {
+            return false;
+        };
+        let Some(&Some(incident)) = site.incidents.get(i) else {
+            return false;
+        };
+        frame.calendar.orders.values().any(|job| {
+            job.charger_id == outlet.charger_id
+                && job.incident == incident
+                && job.status == kwt_server::operations::Status::NeedsRetry
+        })
     }
 
     fn sample(&self) -> Option<Site> {

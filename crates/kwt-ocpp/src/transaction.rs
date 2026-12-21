@@ -188,6 +188,12 @@ impl Station {
     }
     fn authorize(&mut self) {
         let Some(plug) = &self.plug else { return };
+        // Without its network the charger takes no new driver, not even one
+        // on its local list or in its cache.
+        if self.link.lost {
+            self.decide(plug.attempt.number, false);
+            return;
+        }
         if let Some(allow) = self.config.local(&plug.token, self.clock.now()) {
             if allow {
                 self.begin();

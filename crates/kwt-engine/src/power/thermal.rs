@@ -133,12 +133,8 @@ impl ThermalStep<'_> {
 
         let throttle = if outage {
             0.
-        } else if !self.shed_load {
-            1.
-        } else if hottest_temp >= 90. {
-            0.25
-        } else if hottest_temp >= 75. {
-            1.0 - 0.5 * ((hottest_temp - 75.0) / 15.0)
+        } else if self.shed_load {
+            Transformer::throttle_at(hottest_temp)
         } else {
             1.
         };

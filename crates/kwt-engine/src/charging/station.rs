@@ -87,11 +87,12 @@ impl<O: Send + Sync + 'static, F: Component> StationCharging<'_, '_, O, F> {
                 rated_kw: spec.rated_kw * spec.efficiency,
                 seconds: tick.seconds,
                 interrupted: charger.connectors.interrupted,
+                faulted: charger.current_fault.is_some() || charger.is_restarting(),
                 closed: tick.closed,
                 servicing: blocked(charger_entity),
                 operational: charger.can_deliver_power(),
             };
-            let progress = driver.advance_charge(step, || {
+            let mut progress = driver.advance_charge(step, || {
                 contract
                     .is_none()
                     .then(|| site.retail_rate(tick.end, tick.seconds))
@@ -118,8 +119,10 @@ impl<O: Send + Sync + 'static, F: Component> StationCharging<'_, '_, O, F> {
                         }
                     }
                     if delivery.gave_up {
-                        // Settled by the host as a partial sale.
+                        // Account for the last interval above, then use the
+                        // same partial sale path in both hosts.
                         charger.connectors.interrupted = true;
+                        progress = Progress::Interrupted;
                     } else if driver.state == DriverState::LeftAngry {
                         charger.stop_session();
                     }
@@ -145,7 +148,7 @@ impl<O> Charger<O> {
     /// site accounts consume the same kWh, amount and interruption flag.
     pub fn close_meter(
         &mut self,
-        driver: &Driver,
+        driver: &mut Driver,
         time: f32,
         price: f32,
         contract: Option<(&str, f32)>,
@@ -162,6 +165,7 @@ impl<O> Charger<O> {
             price,
             contract,
         );
+        driver.settle();
         self.stop_session();
         // The opening reading above excludes this sale. Advance physical
         // totals once, including partial delivery on an interruption.

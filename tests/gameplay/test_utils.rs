@@ -125,6 +125,8 @@ pub fn create_test_driver(id: &str) -> Driver {
         is_roaming: false,
         zero_power_seconds: 0.0,
         just_switched_charger: false,
+        billed_kwh: 0.0,
+        fault_retry: Default::default(),
         inlet: None,
     }
 }

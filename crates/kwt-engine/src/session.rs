@@ -37,6 +37,8 @@ pub struct ChargeStep {
     pub rated_kw: f32,
     pub seconds: f32,
     pub interrupted: bool,
+    /// A fault or restart, not the driver or the site, ended the charge.
+    pub faulted: bool,
     pub closed: bool,
     pub servicing: bool,
     pub operational: bool,
@@ -56,7 +58,7 @@ pub struct Delivery {
     pub connected_fraction: f32,
     /// The driver has the energy they wanted, or has no more time to spend.
     pub complete: bool,
-    /// The driver stopped a slow charge, and owes for the energy received.
+    /// The driver gave up on this outlet with energy still to pay for.
     pub gave_up: bool,
 }
 
@@ -78,8 +80,12 @@ impl Driver {
         retail_rate: impl FnOnce() -> Option<f32>,
     ) -> Progress {
         if step.interrupted {
-            self.state = DriverState::LeftAngry;
             self.waiting_tile = None;
+            if step.faulted {
+                self.after_fault();
+            } else {
+                self.state = DriverState::LeftAngry;
+            }
             return Progress::Interrupted;
         }
         // The closing sweep will settle the remaining sessions.
@@ -114,6 +120,7 @@ impl Driver {
         } else {
             self.zero_power_seconds += step.seconds;
             if self.zero_power_seconds >= ZERO_POWER_TOLERANCE_GAME_SECONDS {
+                gave_up = self.unbilled_kwh() > 0.;
                 self.state = DriverState::LeftAngry;
                 self.waiting_tile = None;
             }
@@ -144,16 +151,17 @@ impl Driver {
     }
 
     /// Contract visits retain the dispatch price for the whole delivery.
+    /// Energy settled on an earlier receipt is not billed again.
     pub fn receipt(
         &self,
         reading: ClosingReading,
         closing_price: f32,
         contract: Option<(&str, f32)>,
     ) -> OutletReceipt {
-        let energy = self.charge_received_kwh;
+        let energy = self.charge_received_kwh - self.billed_kwh;
         let revenue = match contract {
             Some((_, rate)) => energy * rate,
-            None => self.retail.total(energy, closing_price),
+            None => self.retail.total(self.charge_received_kwh, closing_price),
         };
         OutletReceipt {
             serial: reading.previous_serial + 1,
@@ -169,6 +177,13 @@ impl Driver {
             interrupted: reading.interrupted,
         }
     }
+
+    /// Mark everything received so far as billed. A later receipt on
+    /// another charger starts from here.
+    pub fn settle(&mut self) {
+        self.billed_kwh = self.charge_received_kwh;
+        self.retail.restart_at(self.charge_received_kwh);
+    }
 }
 
 #[cfg(test)]
@@ -182,6 +197,7 @@ mod tests {
             rated_kw: 150.,
             seconds: 60.,
             interrupted: false,
+            faulted: false,
             closed: false,
             servicing: false,
             operational: true,

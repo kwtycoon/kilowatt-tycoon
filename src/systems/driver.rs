@@ -212,7 +212,7 @@ pub fn queue_assignment_system(
         && let Some(id) = sites.viewed_site_id
         && let Some(site) = sites.visit_site(id)
     {
-        visits.promote(site, clock.game_time);
+        visits.promote(site, (clock.game_time, clock.total_game_time));
     }
 }
 
@@ -246,14 +246,28 @@ pub(super) fn record_interruption(game: &mut GameState) {
     record_failure(game, INTERRUPTION_REP);
 }
 
-/// One settlement path for full sessions, closing time and a deliberate
-/// supply interruption. The latter bills only energy already transferred
-/// and never qualifies as a successful customer or contract delivery.
+/// A supply interruption uses the standard failure penalty. A timeout
+/// scores the driver's departure separately, including the heat penalty.
 pub(super) fn settle_meter(
     game: &mut GameState,
     charger: &mut Charger,
     site: Option<&mut SiteState>,
-    driver: &Driver,
+    driver: &mut Driver,
+    fleet: Option<&crate::resources::FleetVehicle>,
+    time: f32,
+) -> f32 {
+    if charger.connectors.interrupted {
+        record_interruption(game);
+    }
+    post_meter(game, charger, site, driver, fleet, time)
+}
+
+/// Post a partial or completed sale to the same site and company accounts.
+fn post_meter(
+    game: &mut GameState,
+    charger: &mut Charger,
+    site: Option<&mut SiteState>,
+    driver: &mut Driver,
     fleet: Option<&crate::resources::FleetVehicle>,
     time: f32,
 ) -> f32 {
@@ -275,7 +289,6 @@ pub(super) fn settle_meter(
         charger.pending_ad_revenue = 0.;
     }
     if interrupted {
-        record_interruption(game);
         if energy <= 0. {
             return 0.;
         }
@@ -368,7 +381,10 @@ pub fn charging_system(
                         fleet,
                         game_clock.game_time,
                     );
-                    left_events.write(driver.departure(driver_entity, revenue));
+                    // A driver who tries another charger leaves later.
+                    if !driver.seeking_after_fault() {
+                        left_events.write(driver.departure(driver_entity, revenue));
+                    }
                     return;
                 }
                 Progress::Delivered(delivery) => delivery,
@@ -385,57 +401,17 @@ pub fn charging_system(
             );
 
             if delivery.complete {
-                // Check for connector jam BEFORE completing the session
-                let jammed =
-                    check_connector_jam(charger, game_clock.total_game_time, tutorial_fix_active);
-
-                let completion = driver.complete_visit(charger, jammed);
-                if jammed && completion == Completion::Assisted {
+                let quiet = super::charger::incident_pace(&game_clock, site_state)
+                    == kwt_engine::faults::FaultPace::Quiet && charger.connector_jam_chance < 1.;
+                let jammed = check_connector_jam(charger, game_clock.total_game_time, tutorial_fix_active || quiet);
+                let completion = driver.complete_visit(charger);
+                if jammed && completion == Completion::Assisted && charger.connectors.retry.is_none() {
                     fault_events.write(ChargerFaultEvent {
                         charger_entity,
                         charger_id: charger.id.clone(),
                         fault_type: FaultType::StuckConnector,
                         auto_remediated: false,
                     });
-                } else if completion == Completion::Unpaid {
-                    record_failure(&mut game_state, -5);
-                    completion.release(&mut commands, driver_entity, driver, 0., &mut left_events);
-                    // Check if O&M Software is active - if so, emit fault event immediately
-                    let has_om_software = site_state.site_upgrades.has_om_software();
-                    if has_om_software {
-                        // O&M upgrade: immediate notification
-                        charger.report_fault(game_clock.total_game_time);
-                        let fault_type = charger.current_fault.unwrap(); // Safe because jam just set it
-                        fault_events.write(ChargerFaultEvent {
-                            charger_entity,
-                            charger_id: charger.id.clone(),
-                            fault_type,
-                            auto_remediated: false,
-                        });
-                        info!(
-                            "  O&M Software detected connector jam immediately on {}",
-                            charger.id
-                        );
-                    } else {
-                        info!(
-                            "  Connector jam on {} will be discovered when next driver arrives",
-                            charger.id
-                        );
-                    }
-
-                    return;
-                }
-
-                // Physical handling has a single release and already made
-                // its jam roll above. Preserve the classic post-session event
-                // for stations without the physical connection controller.
-                if charger.connectors.engaged.is_none()
-                    && check_connector_jam(charger, game_clock.total_game_time, tutorial_fix_active)
-                {
-                    info!(
-                        "Connector jammed on {} after {} session",
-                        charger.id, driver.id
-                    );
                 }
 
                 let is_commercial = matches!(
@@ -501,7 +477,7 @@ pub fn charging_system(
 
 /// Campaign amenities, weather, marketing and reputation affect waiting.
 pub fn patience_system(
-    patience: Patience<CharacterKind>,
+    patience: Patience<CharacterKind, crate::resources::FleetVehicle>,
     clock: Res<GameClock>,
     time: Res<Time>,
     mut game: ResMut<GameState>,
@@ -522,13 +498,25 @@ pub fn patience_system(
         time.delta_secs() * clock.speed.multiplier(),
         time.delta_secs() * clock.speed.visual_multiplier(),
         |sites, id| {
-            let site = sites.get_site_mut(id)?;
+            let site = sites.get_site(id)?;
             let factor = site.service_strategy.patience_multiplier()
                 * weather.patience_multiplier()
                 * (1. / site.site_upgrades.demand_multiplier());
-            Some((&mut site.charger_queue, factor))
+            Some(factor)
         },
-        || record_failure(&mut game, penalty),
+        |sites, id, sale| {
+            record_failure(&mut game, penalty);
+            sale.map_or(0., |u| {
+                post_meter(
+                    &mut game,
+                    u.charger,
+                    sites.get_site_mut(id),
+                    u.driver,
+                    u.contract,
+                    clock.game_time,
+                )
+            })
+        },
     );
 }
 
@@ -545,7 +533,7 @@ pub fn frustrated_driver_system(
         visits.recover(
             &mut *sites,
             &index,
-            clock.game_time,
+            (clock.game_time, clock.total_game_time),
             time.delta_secs() * clock.speed.multiplier(),
             &mut left,
             || record_failure(&mut game, -5),

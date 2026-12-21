@@ -37,7 +37,7 @@ The charger's WebSocket closes as soon as its link drops, and a new one opens wh
 | Commands from the CSMS | Can't arrive | The CSMS has to send them again |
 
 - **Long outages:** a charger stores up to 120 readings. When they're full, it drops every other one and takes half as many until it has sent them, so the whole outage stays covered. It never drops a start or a stop. OCPP 2.0.1 allows this, and OCPP 1.6 doesn't mention it.
-- **New drivers:** if the CSMS approves every driver (`supervised: true`), a driver at an offline charger waits for the link or leaves when the time limit for approval runs out.
+- **New drivers:** no new driver starts at an offline charger, in solo or connected play. Drivers pick another charger, and the station refuses a token even if it is on its local list or in its cache. The car already charging finishes and is billed.
 - **Power cuts** during an outage count as a restart, so the charger registers again.
 - **A reset** scheduled for after a visit waits until the link returns.
 - **Selling an offline charger:** in the solo game it sends its stored messages as it goes, unless it never had a link. In a [connected game](PROTOCOL_INTEGRATION.md#lost-radio-links) they are lost, so wait for the link first.
@@ -117,6 +117,11 @@ Tc is the part the two edges share (equations 41 to 43). An edge below the strai
 | Calculated SINR | 10 dB | 8 dB | 6 dB | 4 dB | 2 dB | 0 dB |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Time offline | 0.4% | 2.3% | 9% | 25% | 50% | 75% |
+| Drops a week | 1.2 | 5.7 | 17 | 34 | 42 | 34 |
+
+Below 2 dB the drops merge into longer outages, so there are fewer of them. A link of 12 dB drops about once in seven weeks, and one above 18 dB never does.
+
+First Street with eight chargers and a vehicle in every bay keeps each charger at 24 dB or more, so no charger drops on its own there. Real traffic over a day gave the same lowest reading. A charger drops often only when something stands between it and a mast: an amenity building in the way can bring a bay down to about 5 dB and 20 drops a week. Move the building or add a booster.
 
 **The whole site.** Each mast's mobile connection has one outage of 10 to 110 minutes on 15% of days. At Breakwater Marina, Dirtworks Depot and Frostpeak Resort it is 38%. Shorter drops are left out because the charger reconnects by itself.
 
@@ -137,7 +142,7 @@ A new lead has 6 dB to spare and a worn-out one is 4 dB short. Communication fau
 | Value | Used here | Basis |
 | --- | --- | --- |
 | Free-space loss | [ITU-R P.525](https://www.itu.int/rec/R-REC-P.525-5-202411-I/en) | Standard |
-| Signal drift | 3 dB, from hour to hour | Tuned. The same size as the spread between links in [3GPP TR 37.885](https://www.3gpp.org/ftp/Specs/archive/37_series/37.885/37885-f30.zip), which also models vehicle blockage separately |
+| Signal drift | 3 dB, from hour to hour | Tuned, and checked against the aim of no more than two single-charger drops a week on an ordinary eight-charger site. The same size as the spread between links in [3GPP TR 37.885](https://www.3gpp.org/ftp/Specs/archive/37_series/37.885/37885-f30.zip), which also models vehicle blockage separately |
 | Lowest usable SINR | 2 dB | [Planning chart](https://community.cisco.com/kxiwq67737/attachments/kxiwq67737/discussions-wireless/109359/1/revolution-wi-fi-mcs-to-snr-single-page.pdf) for the slowest 802.11n rate |
 | Largest obstacle loss | 20 dB | [Measured behind trucks](https://vbn.aau.dk/ws/files/407602953/PID6661939_accepted.pdf) from a 5 m mast at 3.5 GHz: 6.9, 14.9 and 20.7 dB at the 50th, 90th and 99th percentile |
 | Days with a long mobile outage | 15% and 38% | Tuned to a [Norwegian study](https://conferences.sigcomm.org/imc/2014/papers/p45.pdf) of fixed 2G and 3G connections from 2013 to 2014. There, 15% of connections on the best network and 38% on the worst were down for more than 10 minutes a day |
@@ -172,7 +177,7 @@ A 16 × 12 lot at 75 °F and midnight, with the entrance at (0, 6) and a receive
 ## Checks
 
 ```sh
-cargo test --locked -p kwt-engine --features northstar rf::     # formulas, obstacles, outages, leads
+cargo test --locked -p kwt-engine --features northstar rf::     # formulas, obstacles, outages, drop rates, leads
 cargo test --locked -p kwt-engine --features northstar --test simulation -- radio::   # a station that goes offline and returns
 cargo v2-check radio_scan                                       # solo game, several lots
 cargo v2-check wrist_displays                                   # Doc's handheld

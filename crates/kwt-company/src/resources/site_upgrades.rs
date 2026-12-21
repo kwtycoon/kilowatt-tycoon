@@ -71,7 +71,8 @@ impl OemTier {
         !matches!(self, OemTier::None)
     }
 
-    /// Whether auto-dispatch is available (auto-dispatch technician on fault, re-dispatch on failure)
+    /// Whether a technician is sent automatically on a fault. A second visit
+    /// after a failed one always waits for the player.
     pub fn has_auto_dispatch(&self) -> bool {
         matches!(self, OemTier::Optimize)
     }
@@ -434,13 +435,13 @@ impl UpgradeId {
             ),
             CyberFirewall => (
                 "Cyber Firewall",
-                "Blocks 50% of attempted hacks",
+                "Blocks 50% of remote hacks. Cable cuts need security",
                 upgrade_costs::CYBER_FIREWALL,
                 None,
             ),
             AgenticSoc => (
                 "Agentic SOC",
-                "Blocks 98% of hacks and ends breaches after 5 minutes",
+                "Blocks 98% of remote hacks and ends breaches after 5 minutes",
                 upgrade_costs::AGENTIC_SOC,
                 Some(CyberFirewall),
             ),

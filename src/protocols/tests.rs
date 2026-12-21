@@ -86,9 +86,9 @@ fn charge(app: &mut App, unit: Entity, driver: Entity, kwh: f32) {
 }
 
 fn leave(app: &mut App, unit: Entity, driver: Entity, price: f32) {
-    let car = app.world().get::<Driver>(driver).unwrap().clone();
+    let mut car = app.world().get::<Driver>(driver).unwrap().clone();
     let mut c = charger(app, unit);
-    c.close_meter(&car, 0., price, None);
+    c.close_meter(&mut car, 0., price, None);
     c.release_connector(0.);
     c.flow.output_kw = 0.;
     app.world_mut().despawn(driver);

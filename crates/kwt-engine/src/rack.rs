@@ -13,6 +13,7 @@ pub struct PowerModule {
     // One frame of real-time service can add less than a single f32
     // step to an older module. Preserve that wear across frames and saves.
     pub wear: f64,
+    /// Normalized thermal load, 0 (cold) through 1 (maximum).
     pub heat: f32,
     pub limited: bool,
     pub revision: u32,
@@ -20,6 +21,30 @@ pub struct PowerModule {
 
 impl PowerModule {
     pub const WORN: f64 = 0.75;
+
+    const LIMIT_HEAT: f32 = 0.85;
+    // Clean modules reach 50% heat under continuous full load. The
+    // controller must be able to recover without a break in demand.
+    const RELEASE_HEAT: f32 = 0.55;
+    const TRIP_HEAT: f32 = 0.93;
+    const RESET_HEAT: f32 = 0.8;
+
+    pub fn cool_enough(self) -> bool {
+        self.heat <= Self::RESET_HEAT
+    }
+
+    pub fn can_reset(self) -> bool {
+        !self.online() && (!self.tripped || self.cool_enough())
+    }
+
+    pub fn reset(&mut self) -> Result<(), &'static str> {
+        if self.tripped && !self.cool_enough() {
+            return Err("Still hot. Allow it to cool or replace the module.");
+        }
+        self.tripped = false;
+        self.isolated = false;
+        Ok(())
+    }
 
     pub fn online(self) -> bool {
         !self.isolated && !self.tripped
@@ -70,9 +95,9 @@ impl PowerModule {
         };
         let blend = 1. - bevy::math::ops::exp(-seconds / time_constant);
         self.heat = (self.heat + (target - self.heat) * blend).clamp(0., 1.);
-        if self.heat >= 0.85 {
+        if self.heat >= Self::LIMIT_HEAT {
             self.limited = true;
-        } else if self.heat <= 0.48 {
+        } else if self.heat <= Self::RELEASE_HEAT {
             self.limited = false;
         }
         if fraction > 0. {
@@ -80,7 +105,7 @@ impl PowerModule {
             self.wear = (self.wear + f64::from(age)).min(1.);
             // Only a stressed, worn drawer latches off. The last healthy
             // path folds back instead of stranding a connected customer.
-            if can_trip && self.worn() && self.heat >= 0.93 && !self.tripped {
+            if can_trip && self.worn() && self.heat >= Self::TRIP_HEAT && !self.tripped {
                 self.tripped = true;
                 return true;
             }
@@ -91,6 +116,9 @@ impl PowerModule {
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PowerRack {
+    /// Changes on a new trip and every accepted intervention. Two views of
+    /// the same cabinet cannot apply an old reset to a subsequent trip.
+    pub revision: u64,
     pub modules: [PowerModule; MODULES],
     /// Shared inlet loading, integrated from actual drawer use. This belongs
     /// to the enclosure and survives swaps of individual conversion cores.
@@ -254,6 +282,10 @@ impl PowerRack {
         self.filter.loading() >= Self::FILTER_SERVICE
     }
 
+    pub fn filter_needs_replacement(self) -> bool {
+        self.filter.embedded >= Self::FILTER_SERVICE
+    }
+
     /// Quote the same free result the installed element would give.
     pub fn airflow_after_sweep(mut self) -> f32 {
         self.filter.sweep();
@@ -309,6 +341,7 @@ impl PowerRack {
             };
             load += fraction.clamp(0., 1.);
             if m.run(fraction, seconds, online > 1, airflow) {
+                self.revision = self.revision.wrapping_add(1);
                 online -= 1;
             }
         }

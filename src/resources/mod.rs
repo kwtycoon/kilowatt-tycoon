@@ -95,7 +95,6 @@ impl Plugin for ResourcesPlugin {
             .init_resource::<FleetContractManager>()
             .init_resource::<crate::resources::fleet::FleetHaloTexture>()
             .init_resource::<crate::resources::fleet::FleetDebugMode>()
-            .init_resource::<crate::systems::robber::DailyRobberyTracker>()
             .init_resource::<crate::systems::hacker::DailyHackerTracker>()
             .add_systems(Startup, load_image_assets);
     }

@@ -144,6 +144,14 @@ fn work(
         });
     }
     service.dispatch(&*site, &mut bill, tick.now);
+    // The network has already moved the worker to this lot. Include the
+    // actual transfer in the bill once, without making them travel twice.
+    if site.fixed_repair_ticks.is_none() && site.repair_travel_ticks > 0
+        && service.tech.active_request_id().is_some()
+    {
+        service.tech.job_time_elapsed += std::mem::take(&mut site.repair_travel_ticks) as f32
+            / crate::period::HZ as f32;
+    }
     if let Some(dest) = service.travel(&*site, &mut bill, &access, tick) {
         dest.spawn(&mut commands, access.on_foot());
     }

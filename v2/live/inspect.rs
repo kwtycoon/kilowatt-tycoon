@@ -15,7 +15,9 @@ use kilowatt_tycoon::{
         PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER, PHOTOVOLTAIC_CANOPY_KW_PER_CHARGER, PlayerProfile,
         TechnicianRate,
     },
-    ui::{self, DockedInspector, RadialMenu, RadialMenuAction as Action, RadialMenuButton},
+    ui::{
+        self, DockedInspector, RadialMenu, RadialMenuAction as Action, RadialMenuButton, fault_text,
+    },
 };
 
 use super::connector_icon::Plug;
@@ -36,6 +38,8 @@ pub(super) const MUTED: Color = Color::srgb_u8(130, 147, 168);
 pub(super) const GOLD: Color = Color::srgb_u8(255, 196, 66);
 pub(super) const MINT: Color = Color::srgb_u8(108, 227, 178);
 pub(super) const WARNING: Color = Color::srgb_u8(255, 131, 115);
+/// Calm conditions that are not faults: a restart or a lost link.
+pub(super) const SKY: Color = Color::srgb_u8(121, 196, 243);
 
 pub(super) const DOCK_WIDTH: f32 = 352.;
 const SHORTCUT_SCALE: f32 = 0.75;
@@ -90,6 +94,7 @@ enum Section {
     Live,
     Session,
     Fault,
+    ServiceActions,
     Details,
 }
 
@@ -249,12 +254,13 @@ fn sections(
             text.set_if_neq(Text::new(caption));
         }
     }
+    let rack = session.as_deref().and_then(|s| s.rack_offer(charger.grid_position)).is_some();
     let fault = charger.current_fault.is_some()
         || tech.is_charger_queued(entity)
         || charger.connectors.callout.is_some();
     // Give repair actions the space used by the empty session. Keep the
     // visit visible while a driver is present, including a stuck plug.
-    let session = !fault
+    let session = (!fault && !rack)
         || charger.connectors.jammed
         || charger.idle.is_some_and(|idle| idle.end.is_none())
         || drivers
@@ -265,6 +271,7 @@ fn sections(
             Section::Live => !details.open,
             Section::Session => !details.open && session,
             Section::Fault => !details.open && fault,
+            Section::ServiceActions => !details.open && (fault || rack),
             Section::Details => details.open,
         };
         let display = if show { Display::Flex } else { Display::None };
@@ -576,7 +583,7 @@ fn mount(
                                 ));
                             });
                         });
-                        service.spawn((Section::Fault, row())).with_children(|r| {
+                        service.spawn((Section::ServiceActions, row())).with_children(|r| {
                             for action in [Action::Reboot, Action::Dispatch] {
                                 r.spawn((
                                     button(true, 38.),
@@ -820,16 +827,43 @@ fn parts_instructions_keep_the_current_fault_visible() {
 fn guidance(
     c: &Charger,
     queued: bool,
-    can_guard: bool,
+    hero: Option<&str>,
     rate: TechnicianRate,
     garage: bool,
 ) -> (String, Color) {
     let hourly = rate.hourly();
+    let can_guard = hero.is_some();
     if c.connectors.callout.is_some() {
         return (
             "Technician booked. You can leave this bay and keep managing the station.".into(),
             MINT,
         );
+    }
+    if c.current_fault.is_none() && c.rack_degraded() {
+        let state = fault_text::reduced_power(c);
+        let modules = &c.rack.modules[..c.rack_spec().count];
+        let next = if garage {
+            "Inspect modules in Garage."
+        } else if c.cooled_trip() {
+            if c.link == LinkState::Offline {
+                "Reconnect to reset."
+            } else if c.is_disabled || c.isolated {
+                "Restore supply to reset."
+            } else {
+                "Cooled modules can reset."
+            }
+        } else if modules.iter().any(|m| m.tripped) {
+            "Cooling before reset."
+        } else if c.rack.filter_due() {
+            "Air filter needs service."
+        } else if modules.iter().any(|m| m.worn()) {
+            "Replace worn modules."
+        } else if modules.iter().any(|m| m.limited) {
+            "Cooling under load."
+        } else {
+            "Module in standby."
+        };
+        return (format!("{state}. {next}"), GOLD);
     }
     let Some(fault) = c.current_fault else {
         let head = super::garage::flow::head(c);
@@ -838,7 +872,11 @@ fn guidance(
             let current = 100. * c.rack.airflow();
             let free = 100. * c.rack.airflow_after_sweep();
             let message = if !garage {
-                format!("{current:.0}% airflow. Filter service requires the solo Garage.")
+                if c.customer_blocks_work(None) {
+                    format!("{current:.0}% airflow. Service after unplugging.")
+                } else {
+                    format!("{current:.0}% airflow. A technician can service the filter.")
+                }
             } else if c.rack.filter.dirtiest().is_none() && c.rack.filter.embedded > 0. {
                 format!("{current:.0}% airflow. A new filter clears the embedded dirt.")
             } else if free.round() > current.round() {
@@ -857,32 +895,6 @@ fn guidance(
                         "Replace it in Garage."
                     } else {
                         "Replacement requires the solo Garage."
-                    }
-                ),
-                GOLD,
-            )
-        } else if c.rack_degraded() {
-            let spec = c.rack_spec();
-            let i = c
-                .rack
-                .modules
-                .iter()
-                .take(spec.count)
-                .enumerate()
-                .min_by(|(_, a), (_, b)| a.factor().total_cmp(&b.factor()))
-                .unwrap()
-                .0;
-            (
-                format!(
-                    "P{} · {}. Rack output {:.1} of {:.1} kW.{}",
-                    i + 1,
-                    c.rack.modules[i].condition(),
-                    c.conversion().capacity_kw,
-                    spec.nominal_kw(),
-                    if garage {
-                        " Open Garage to inspect."
-                    } else {
-                        ""
                     }
                 ),
                 GOLD,
@@ -909,17 +921,7 @@ fn guidance(
         };
     };
     if !fault.requires_technician() {
-        let action = c.reboot_action();
-        let name = reboot_name(c);
-        let remaining = c.cooldowns.get(&action).copied().unwrap_or_default();
-        let instruction = if c.link == LinkState::Offline {
-            "No connection. Reboot when it returns or add an RF booster.".into()
-        } else if remaining > 0. {
-            format!("{name} available in {:.0} s.", remaining.ceil())
-        } else {
-            format!("{name} to restore service.")
-        };
-        return (format!("{}. {instruction}", fault.display_name()), GOLD);
+        return software_guidance(c, fault, hero);
     }
     if fault == FaultType::StuckConnector {
         return if queued {
@@ -959,6 +961,71 @@ fn guidance(
         "Restart the charger remotely."
     };
     (format!("{}. {instruction}", fault.display_name()), GOLD)
+}
+
+/// A software fault: what happened to the car, then the restart that
+/// clears it. Without a network only the hero can restart it.
+fn software_guidance(c: &Charger, fault: FaultType, hero: Option<&str>) -> (String, Color) {
+    let action = c.reboot_action();
+    let name = reboot_name(c);
+    let remaining = c.cooldowns.get(&action).copied().unwrap_or_default();
+    let (instruction, color) = if let Some(r) = &c.restart {
+        (format!("{}.", fault_text::restart_progress(r)), SKY)
+    } else if c.link == LinkState::Offline {
+        let step = match hero {
+            Some(hero) => format!("Send {hero} to restart it at the cabinet."),
+            None => "Reboot when it returns or add an RF booster.".into(),
+        };
+        (format!("{}. {step}", fault_text::NO_CONNECTION), GOLD)
+    } else if remaining > 0. {
+        let after = hero.map_or(String::new(), |hero| format!(" Or send {hero}."));
+        (
+            format!("{name} available in {:.0} s.{after}", remaining.ceil()),
+            GOLD,
+        )
+    } else {
+        (format!("{name} to restore service."), GOLD)
+    };
+    let car = fault_text::car_outcome(c).map_or(String::new(), |car| format!("{car}. "));
+    (
+        format!("{}. {car}{instruction}", fault.display_name()),
+        color,
+    )
+}
+
+#[cfg(test)]
+#[test]
+fn software_faults_offer_a_restart_and_never_call_the_fault_offline() {
+    use kwt_engine::faults::Restart;
+    let mut c = Charger {
+        current_fault: Some(FaultType::PaymentError),
+        is_charging: true,
+        ..default()
+    };
+    let (text, _) = software_guidance(&c, FaultType::PaymentError, Some("Mallard"));
+    assert_eq!(
+        text,
+        "Payment Error. Car finishing. Soft reboot to restore service."
+    );
+    c.is_charging = false;
+    c.link = LinkState::Offline;
+    let (text, _) = software_guidance(&c, FaultType::PaymentError, Some("Mallard"));
+    assert_eq!(
+        text,
+        "Payment Error. No connection. Send Mallard to restart it at the cabinet."
+    );
+    assert!(!text.contains("offline"));
+    c.link = LinkState::Online;
+    c.restart = Some(Restart {
+        action: kilowatt_tycoon::components::charger::RemoteAction::SoftReboot,
+        remaining_secs: 1.4,
+        total_secs: 2.,
+        clears: true,
+            automatic: false,
+    });
+    let (text, color) = software_guidance(&c, FaultType::PaymentError, None);
+    assert_eq!(text, "Payment Error. Restarting... 2 s.");
+    assert_eq!(color, SKY);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1004,6 +1071,8 @@ fn refresh(
         });
     let tech = &orders.tech;
     let hero = &orders.hero;
+    let name = profile.character.map(|k| k.call_sign());
+    let retry = orders.awaiting_approval(entity, c);
     let offer = sites
         .get_site(belongs.site_id)
         .filter(|_| profile.character.is_some())
@@ -1080,8 +1149,12 @@ fn refresh(
                     )
                 }
             }
+            Field::Status if repair.is_some() && hero.restarting() => {
+                ("Restarting at cabinet".into(), SKY)
+            }
             Field::Status if repair.is_some() => ("Repair in progress".into(), GOLD),
             Field::Status if c.connectors.jammed => ("Plug locked".into(), GOLD),
+            Field::Status if let Some(r) = &c.restart => (fault_text::restart_progress(r), SKY),
             Field::Status
                 if matches!(
                     c.current_fault,
@@ -1090,6 +1163,14 @@ fn refresh(
             {
                 alert
             }
+            // A lost link is not a fault. Name both when they coincide.
+            Field::Status if c.link == LinkState::Offline => match c.current_fault {
+                Some(fault) if c.fault_discovered || c.fault_is_detected => (
+                    format!("{} · {}", fault.display_name(), fault_text::NO_CONNECTION),
+                    GOLD,
+                ),
+                _ => (fault_text::NO_CONNECTION.into(), SKY),
+            },
             Field::Status if let Some((label, color)) = station_status => (label.into(), color),
             Field::Status if c.reserved_for_service() && c.can_accept_driver() => {
                 ("Held for service".into(), GOLD)
@@ -1126,7 +1207,7 @@ fn refresh(
             Field::Reliability if c.rack_spec().count > 0 => {
                 let spec = c.rack_spec();
                 let label = if c.rack_degraded() {
-                    format!("Rack  {:.1} kW", c.conversion().capacity_kw)
+                    format!("{:.1} of {:.1} kW", c.conversion().capacity_kw, spec.nominal_kw())
                 } else if c.flow.output_kw > 0. {
                     format!(
                         "Loss  {:.1} kW",
@@ -1267,6 +1348,18 @@ fn refresh(
             }
             Field::Tech if tech.is_available() => (tech.eta_string(), MINT),
             Field::Tech => ("Busy on another job".to_string(), DIM),
+            Field::Guidance if retry && let Some(fault) = c.current_fault => (
+                format!(
+                    "{}. Technician could not finish. Send again? Nothing is charged until you approve.",
+                    fault.display_name()
+                ),
+                WARNING,
+            ),
+            Field::Guidance if c.current_fault.is_none()
+                && (c.rack_degraded() || c.rack.filter_due() || c.connectors.callout.is_some()) =>
+            {
+                guidance(c, queued, name, rate, !mode.connected)
+            }
             Field::Guidance if let Some(note) = cart_guidance(c.current_fault, offer) => note,
             Field::Guidance if let Some(UnitOrder::Short { price, .. }) = offer => {
                 let fault = c.current_fault.unwrap().display_name();
@@ -1287,10 +1380,17 @@ fn refresh(
                 ("Start day to send the technician.".into(), GOLD)
             }
             Field::Guidance if booking.is_some() => {
-                guidance(c, queued, false, rate, !mode.connected)
+                guidance(c, queued, None, rate, !mode.connected)
             }
             Field::Guidance if hero.guards(belongs.site_id, entity) => match hero.activity {
                 HeroActivity::Preparing => ("Connecting the tester to the panel".into(), GOLD),
+                HeroActivity::Repairing if hero.restarting() => (
+                    format!(
+                        "Restarting the cabinet   {:.0}%   ·   Free",
+                        100. * hero.progress()
+                    ),
+                    SKY,
+                ),
                 HeroActivity::Repairing if hero.releasing_connector() => (
                     format!(
                         "Freeing the connector   {:.0}%   ·   No parts required",
@@ -1318,15 +1418,9 @@ fn refresh(
                     };
                     (tip.into(), MINT)
                 }
-                _ => guidance(c, queued, false, rate, !mode.connected),
+                _ => guidance(c, queued, None, rate, !mode.connected),
             },
-            Field::Guidance => guidance(
-                c,
-                queued,
-                profile.character.is_some(),
-                rate,
-                !mode.connected,
-            ),
+            Field::Guidance => guidance(c, queued, name, rate, !mode.connected),
         };
         text.set_if_neq(Text::new(value));
         color.set_if_neq(TextColor(tint));
@@ -1345,8 +1439,16 @@ fn refresh(
     }
 }
 
-fn action_text(action: Action, c: &Charger, queued: bool, open: bool, garage: bool) -> String {
+fn action_text(
+    action: Action,
+    c: &Charger,
+    queued: bool,
+    open: bool,
+    garage: bool,
+    retry: bool,
+) -> String {
     match action {
+        Action::Reboot if let Some(r) = &c.restart => fault_text::restart_progress(r),
         Action::Reboot
             if c.current_fault.is_some_and(|f| !f.requires_technician())
                 && c.is_on_cooldown(c.reboot_action()) =>
@@ -1355,6 +1457,9 @@ fn action_text(action: Action, c: &Charger, queued: bool, open: bool, garage: bo
         }
         Action::Reboot if c.link == LinkState::Offline => "No connection".into(),
         Action::Reboot => reboot_name(c).into(),
+        Action::HeroRestart => "Restart on site".into(),
+        Action::Rack(offer) => fault_text::rack_label(offer),
+        Action::Dispatch if retry => "Send again".into(),
         Action::Dispatch if queued && !open => "Booked".into(),
         Action::Dispatch if queued => "Dispatched".into(),
         Action::Dispatch
@@ -1398,17 +1503,18 @@ fn style_buttons(
             &Children,
             Option<&Command>,
             Has<super::garage::Open>,
-            Option<&RadialMenuButton>,
+            Option<&mut RadialMenuButton>,
             Option<&ui::ButtonPressFlash>,
             Has<super::host::Order>,
             &mut BackgroundColor,
             &mut BorderColor,
+            &mut Node,
         ),
         With<InspectorButton>,
     >,
     (mut labels, mut icons): (
         Query<(&mut Text, &mut TextColor)>,
-        Query<(&ButtonIcon, &mut Node, &mut ImageNode)>,
+        Query<(&ButtonIcon, &mut Node, &mut ImageNode), Without<InspectorButton>>,
     ),
 ) {
     let Ok(menu) = menu.single() else { return };
@@ -1416,6 +1522,7 @@ fn style_buttons(
     let Ok(c) = chargers.get(entity) else { return };
     let tech = &orders.tech;
     let restricted = ui::station_restriction(session.as_deref()).is_some();
+    let rack = session.as_deref().and_then(|s| s.rack_offer(c.grid_position));
     let helping = mode.connected
         && c.connectors.jammed
         && (patrol.walking_to(entity)
@@ -1426,9 +1533,42 @@ fn style_buttons(
         .active_site()
         .zip(profile.character)
         .map(|(s, k)| (patrol.command(entity, c, s, &orders), k));
-    for (interaction, children, command, garage, action, flash, order, mut bg, mut border) in
-        &mut buttons
+    // Without a network the hero's restart replaces the remote one.
+    let stranded = c.link == LinkState::Offline
+        && profile.character.is_some()
+        && kilowatt_tycoon::resources::HeroAssignment::can_restart(c);
+    for (
+        interaction,
+        children,
+        command,
+        garage,
+        mut action,
+        flash,
+        order,
+        mut bg,
+        mut border,
+        mut node,
+    ) in &mut buttons
     {
+        if let Some(button) = action.as_deref_mut()
+            && matches!(button.action, Action::Rack(_) | Action::Dispatch)
+            && *interaction != Interaction::Pressed
+        {
+            button.action = rack.map_or(Action::Dispatch, Action::Rack);
+        }
+        let action = action.as_deref();
+        if let Some(button) = action
+            && button.action == Action::Reboot
+        {
+            let display = if stranded || rack.is_some() {
+                Display::None
+            } else {
+                Display::Flex
+            };
+            if node.display != display {
+                node.display = display;
+            }
+        }
         let active = mode
             .detail
             .is_some_and(|d| d.unit == entity && Some(d.view.button()) == command.copied());
@@ -1518,6 +1658,7 @@ fn style_buttons(
                             tech.is_charger_queued(entity),
                             build.is_open,
                             !mode.connected,
+                            orders.awaiting_approval(entity, c),
                         )
                     };
                     text.set_if_neq(Text::new(title));

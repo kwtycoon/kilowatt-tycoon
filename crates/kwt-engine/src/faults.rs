@@ -8,8 +8,12 @@ use crate::{
 use bevy::prelude::*;
 use rand::Rng;
 
+mod connection;
+pub use connection::{ConnectionResult, Handshake};
+mod rates;
+pub use rates::{FaultPace, FaultRates};
 mod remote;
-pub use remote::RemoteResult;
+pub use remote::{Recovery, RemoteResult, Restart, RestartOutcome, VISIBLE_RESTART_SECS};
 mod station;
 pub use station::*;
 mod wear;
@@ -40,9 +44,15 @@ impl<O> Charger<O> {
         self.fault_detected_at = None;
         self.fault_is_detected = false;
         self.fault_discovered = false;
-        self.reboot_attempts = 0;
+        self.recovery = Recovery::default();
+        self.automatic_fix = false;
+        self.self_test = None;
         self.degrade_reliability_fault(&fault);
-        self.stop_session();
+        if fault.stops_charging() {
+            // Charging settles the energy delivered so far, as for a breaker.
+            self.connectors.interrupted |= self.is_charging;
+            self.stop_session();
+        }
     }
 
     pub fn report_fault(&mut self, now: f32) {
@@ -54,6 +64,11 @@ impl<O> Charger<O> {
     /// Run before dispatch. An idle or unavailable cabinet cannot retain a
     /// power request. The physical controller owns any attached lead.
     pub fn enforce_state(&mut self, now: f32) {
+        // With every power module off the charge is over. Bill what the
+        // car has so far rather than keep it waiting.
+        if self.is_charging && self.rack_offline() {
+            self.connectors.interrupted = true;
+        }
         if self.connectors.instant && (!self.is_charging || !self.can_deliver_power()) {
             self.release_connector(now);
         }
@@ -64,6 +79,10 @@ impl<O> Charger<O> {
             self.current_power_kw = 0.;
             self.requested_power_kw = 0.;
             self.allocated_power_kw = 0.;
+        }
+        if self.disabling && !self.is_charging && self.connectors.engaged.is_none() {
+            self.disabling = false;
+            self.is_disabled = true;
         }
     }
 
@@ -88,7 +107,7 @@ impl<O> Charger<O> {
     /// A forced jam can be armed during a charge. Only raise the incident
     /// when the driver attempts to release the lead.
     pub fn report_stuck_connector(&mut self, now: f32) {
-        if self.connectors.jammed && self.current_fault.is_none() {
+        if self.connectors.jammed && self.connectors.retry.is_none() && self.current_fault.is_none() {
             self.inject_fault(FaultType::StuckConnector, now);
             self.report_fault(now);
         }
@@ -96,18 +115,45 @@ impl<O> Charger<O> {
 
     /// A latch sticks from heat and wear. The site's radio has no say in it.
     pub fn check_connector_jam(&mut self, now: f32, rng: &mut (impl Rng + ?Sized)) -> bool {
-        let chance = self.effective_jam_chance();
-        if chance > 0. && rng.random::<f32>() < chance {
-            if self.connectors.engaged.is_some() && !self.connectors.instant {
-                self.connectors.jammed = true;
-                self.report_stuck_connector(now);
-            } else {
-                // Instant handoffs have no physical rescue operation.
-                self.inject_fault(FaultType::CableDamage, now);
-            }
-            return true;
+        if self.current_fault.is_some() || self.connectors.engaged.is_none() || self.connectors.instant {
+            return false;
         }
-        false
+        let chance = self.effective_jam_chance();
+        if chance <= 0. || self.connectors.jammed {
+            return false;
+        }
+        // A second pull frees half of reluctant latches. The configured
+        // chance is the remaining probability of needing on-site help.
+        let roll = rng.random::<f32>();
+        if roll >= 2. * chance {
+            return false;
+        }
+        self.stop_session();
+        self.connectors.jammed = true;
+        if self.connector_jam_chance >= 1. {
+            // A directed rescue scenario starts after the failed retry.
+            self.report_stuck_connector(now);
+        } else {
+            self.connectors.retry = Some(crate::charger::ReleaseRetry {
+                remaining: crate::handling::RETRY,
+                clears: roll >= chance,
+            });
+        }
+        true
+    }
+
+    /// Advance on the physical handling clock, only once the driver is at
+    /// the latch. True announces a new incident requiring assistance.
+    pub fn retry_release(&mut self, seconds: f32, now: f32) -> bool {
+        let Some(retry) = self.connectors.retry.as_mut() else { return false };
+        retry.remaining -= seconds;
+        if retry.remaining > 0. {
+            return false;
+        }
+        self.connectors.jammed = !retry.clears;
+        self.connectors.retry = None;
+        self.report_stuck_connector(now);
+        self.connectors.jammed
     }
 
     /// Detection and repair have different clocks. An early driver report
@@ -120,6 +166,9 @@ impl<O> Charger<O> {
         inspection: Inspection,
     ) -> Option<ChargerFaultEvent> {
         let fault_type = self.current_fault?;
+        if self.self_test.is_some() {
+            return None;
+        }
         // An offline charger cannot call for help or take a remote repair.
         // Only people on the lot can still notice the fault.
         let policy = match self.link {
@@ -147,17 +196,13 @@ impl<O> Charger<O> {
         if new {
             self.report_fault(now);
         }
-        let recovery = policy
-            .remote_recovery
-            .filter(|_| !fault_type.requires_technician());
-        if let Some(multiplier) = recovery {
-            self.current_fault = None;
-            self.reboot_attempts = 0;
-            self.recover_reliability_fast_fix(elapsed.unwrap_or_default(), multiplier);
-            self.fault_occurred_at = None;
-            self.fault_detected_at = None;
-            self.fault_is_detected = false;
-            self.fault_discovered = false;
+        // The host owns the restart clock and the physical power circuit.
+        // Detection can schedule a repair, but never completes it.
+        if policy.remote_recovery.is_some()
+            && !fault_type.requires_technician()
+            && self.recovery == Recovery::Unscheduled
+        {
+            self.recovery = Recovery::Pending(self.reboot_action());
         }
 
         // Legacy saves without an occurrence timestamp are reconciled silently.
@@ -166,7 +211,7 @@ impl<O> Charger<O> {
                 charger_entity: entity,
                 charger_id: self.id.clone(),
                 fault_type,
-                auto_remediated: recovery.is_some(),
+                auto_remediated: false,
             }
         })
     }

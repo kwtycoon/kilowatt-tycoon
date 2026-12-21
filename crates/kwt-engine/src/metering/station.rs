@@ -51,7 +51,7 @@ impl<O: Send + Sync + 'static> StationBilling<'_, '_, O> {
                                     | DriverState::Complete
                             )
                     })
-                    .map(|(d, _)| f64::from(d.charge_received_kwh))
+                    .map(|(d, _)| f64::from(d.unbilled_kwh()))
                     .sum()
             },
             event_charges,

@@ -4,7 +4,7 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 ## Current priorities
 
-**37 of 50 tasks done · 13 open · Hold the release.** Updated 2026-12-20 at 23:30 UTC.
+**38 of 52 tasks done · 14 open · Hold the release.** Updated 2026-12-21 at 00:01 UTC.
 
 **Verified branch build.** All 16 [CI jobs for `f358145`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50696464528) passed. The game built in 12m 14s. The longest of the six browser jobs took 12m 49s. The [game and embedded host](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50696464528/artifacts/17394634357) are packaged together. The deployed site passed the 3D and classic landing checks at phone and tablet widths.
 
@@ -16,6 +16,7 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 | Open work | What remains |
 | --- | --- |
+| Charging · 1 | [Finish charger recovery](#eng-003-finish-charger-recovery) and verify it in connected browser play. |
 | Game and devices · 3 | [Finish 3D](#3d-002-verify-rendering-and-interaction) by checking the tablet grid, equipment, inputs and HUD against approved references. Measure [performance](#perf-001-resolve-startup-latency-and-meet-frame-budgets) on real devices and complete the [beta matrix](#qa-003-complete-the-platform-matrix). |
 | Setup and embedding · 2 | Have a new contributor follow the [setup guide](#doc-001-verify-the-clean-checkout) on a clean machine. Test the [external Rust examples](#srv-002-exercise-external-rust-consumers) against the candidate tag. |
 | Verification and guides · 4 | Run [`make verify-release`](#ci-004-provide-one-local-release-check) from a clean clone. Run the [production browser checks](#ci-002-run-production-regression-tests-on-merge) on one matched pair. Set up [long regression runs](#ci-003-schedule-long-regression-checks) and finish the [release guides](#doc-002-maintain-contributor-and-release-guides). |
@@ -24,13 +25,13 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 4 / 5 | A new contributor can build, test and launch from a clean checkout. |
-| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 16 / 17 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
+| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 17 / 19 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 11 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 4 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 1 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
 | [M6 Release and distribution](#m6-release-and-distribution) | `v2.0.0` | 1 week | 1 / 5 | The verified artifacts are published and the live smoke test passes. |
 
-M3 has passed its gameplay checks. The other five milestones remain open. The count includes 49 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
+M3 has passed its gameplay checks. The other five milestones remain open. The count includes 51 required tasks and one recommended task, [SDK-006](#sdk-006-publish-deterministic-integration-scenarios). The original ten-week estimate assumed one developer and predates the protocol and shared HUD gates. [Deferred work](#deferred-work) stays outside the counts and gates.
 
 ## Release assessment
 
@@ -171,6 +172,24 @@ For each result, record the revision, host archive digest, peer implementation a
   - [x] Stabilize station construction, fixed stepping and metering. Extend the [station example](../crates/kwt-engine/examples/station.rs) into a standalone `single-station` consumer that shows sessions, energy and sales.
   - [x] Supply portable map data for native and Wasm use. Run `cargo test --locked -p kwt-engine` and launch the consumer from an unrelated working directory with no implicit checkout paths. Test a missing or incompatible layout.
   - Evidence — `d3c5d2c` · 98 engine tests and six additional [headless tests](../crates/kwt-engine/tests/simulation/headless.rs) passed with `--features northstar --test headless`. All four layout revisions match the directory inputs. An explicit missing directory fails. [External Rust consumers](../tools/network/test_rust_consumers.py) ran with path dependencies and a temporary local Git tag. The station completed four sessions, delivered 1.400 kWh and earned $0.63.
+
+### ENG-002 Settle partial charges when drivers give up
+
+- [x] **Done** · Codex (charger billing) · `v2` · 2026-12-20
+  - [x] Bill delivered energy once on zero-power timeout or exhausted patience in both solo play and the connected station. Leave empty visits free.
+  - [x] Verify the [charger fault rules](CHARGER_FAULTS.md) with partial and empty charges, including a second outlet after a fault.
+  - Evidence — Working tree based on `f358145` · `cargo test --locked -p kwt-engine --features northstar --lib --test simulation` passed 131 unit and 60 simulation tests. [Two outlets](../crates/kwt-engine/tests/simulation/driver_plans.rs) billed their own energy when a cable fault preceded a timeout or the loss of all modules.
+  - Evidence — All 11 [solo energy tests](../tests/gameplay/energy_trace_test.rs) passed with `cargo test --locked --test gameplay -- energy_trace_test::`. The [connected pause test](../crates/kwt-server/tests/network/network_api.rs) restored before and after timeout, then verified one stop and one payment.
+
+### ENG-003 Finish charger recovery
+
+- [ ] **In progress** · Codex (charger faults) · `v2` · 2026-12-21
+  - [ ] Complete automatic recovery and self-tests using the shared [fault rules](CHARGER_FAULTS.md).
+  - [ ] Separate solo and connected incident rates and test them.
+  - [ ] Keep First Street's first day focused on the tutorial and one ground fault. Remove forced theft.
+  - [ ] Recover tripped and hot power modules and show the available kW in both modes.
+  - [ ] Exercise the finished controls and recovery in connected browser play.
+  - Handoff — To the parallel agent on `v2` · I’m continuing the fault implementation and browser checks here. Please leave these paths to this session.
 
 ### SRV-001 Verify station coordination and recovery
 
@@ -371,6 +390,8 @@ For [deferred features](#deferred-work), hide the action or disable it with a re
   - [x] Inspect a fault on site two from both tabs. Verify that observer dispatch sends no command and controller dispatch creates one job that travels, resolves and clears the fault.
   - [x] Exercise both reboot paths in the UI. Verify pending, rejection, cooldown and resumed charging. Test a second dispatch against an already booked job.
   - [x] Rejoin during repair. Both tabs must show the same job, progress, cost and recovered state with one charge.
+  - [x] Verify that a failed visit waits across a restore even with O&M Optimize. Approve a second trip through Dispatch and reject duplicate approval without buying parts again.
+  - Evidence — 2026-12-20 · Working tree based on `6affbba` · All 90 [Company tests](../crates/kwt-company/src/company/tests.rs) passed, including the failed visit. In the [native menu check](../src/ui/radial_menu/tests.rs), Send again issued one Dispatch for the controller and none for the observer. The prompt matched only the displayed site, charger and incident. `cargo v2-check -- network:: ui::radial_menu:: live::inspect:: live::host::orders::` passed 31 library and 19 game tests. The retry prompt still needs a browser walkthrough.
   - Evidence — The [reset test](../crates/kwt-server/src/interface_tests.rs) and [dispatch, coverage and invoice tests](../crates/kwt-company/src/company/tests.rs) passed.
   - Evidence — [Company tests](../crates/kwt-company/src/company/tests.rs) passed for two successive communication faults without a technician ticket, a saved cooldown, a late reboot after firmware failure and a restored $200.25 invoice.
   - Evidence — [Service and recovery](../v2/tests/service-3d.mjs) passed in two Chromium tabs. Both reboots recovered, an old revision and duplicate dispatch were rejected, and a new observer watched the remaining work after restore. One $201.04 invoice reached both inspectors and the ledger. Charging resumed.

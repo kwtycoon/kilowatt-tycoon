@@ -226,12 +226,8 @@ impl RackJob {
         }
         let m = &mut self.rack.modules[index];
         if m.tripped {
-            if m.heat > 0.8 {
-                return Err("Still hot. Allow it to cool or replace the module.");
-            }
+            m.reset()?;
             self.inspected[index] = true;
-            m.tripped = false;
-            m.isolated = false;
             Ok(if m.worn() {
                 "Reset accepted. Worn components still limit output."
             } else {

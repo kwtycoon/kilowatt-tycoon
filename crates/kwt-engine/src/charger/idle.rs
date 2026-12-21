@@ -51,6 +51,8 @@ impl<O> Charger<O> {
         };
         if receipt.interrupted
             || receipt.energy_kwh <= 0.
+            // Time spent waiting for our stuck latch is never billable.
+            || self.connectors.jammed
             || self.connectors.instant
             || self.is_charging
             || self.connectors.engaged != Some(receipt.head)
@@ -103,7 +105,7 @@ mod tests {
         assert!(unit.idle.is_none());
         unit.connectors.interrupted = true;
         unit.close_meter(
-            &Driver {
+            &mut Driver {
                 charge_received_kwh: 2.,
                 ..Default::default()
             },
@@ -113,11 +115,11 @@ mod tests {
         );
         unit.begin_idle(3., 2.);
         assert!(unit.idle.is_none());
-        unit.close_meter(&Driver::default(), 4., 0.5, None);
+        unit.close_meter(&mut Driver::default(), 4., 0.5, None);
         unit.begin_idle(4., 2.);
         assert!(unit.idle.is_none(), "No energy was delivered");
         unit.close_meter(
-            &Driver {
+            &mut Driver {
                 charge_received_kwh: 2.,
                 ..Default::default()
             },
@@ -142,7 +144,7 @@ mod tests {
         let mut unit = Charger::<()>::default();
         unit.mate_connector(0, 10.);
         unit.close_meter(
-            &Driver {
+            &mut Driver {
                 charge_received_kwh: 2.,
                 ..Default::default()
             },

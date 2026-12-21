@@ -170,6 +170,7 @@ impl Outlet {
                     charger,
                     fault,
                     reported: self.fault_reported,
+                    automatic: c.automatic_fix,
                 });
                 self.fault_reported = false;
             }
@@ -220,10 +221,17 @@ impl Outlet {
         }
     }
 
+    /// What the protocols report. A restarting charger is unavailable. A
+    /// failed payment terminal still accepts network-authorized sessions.
+    /// Lost links have no status. The
+    /// management system hears nothing.
     pub fn hardware_status<O>(&self, c: &Charger<O>) -> ChargerStatus {
-        if c.isolated {
+        if c.isolated || c.is_restarting() {
             ChargerStatus::Unavailable
-        } else if c.current_fault.is_some() || c.rack_offline() {
+        } else if c.rack_offline()
+            || c.current_fault
+                .is_some_and(|fault| fault.stops_charging())
+        {
             ChargerStatus::Faulted
         } else if self.disabled {
             ChargerStatus::Unavailable

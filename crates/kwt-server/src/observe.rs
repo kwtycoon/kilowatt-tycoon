@@ -207,7 +207,6 @@ fn observe(
     )>,
     index: Res<ChargerIndex>,
     mut pending: ResMut<PendingEvents>,
-    mut reports: MessageReader<kwt_engine::lifecycle::ChargerFaultEvent>,
 ) {
     obs.tick += 1;
     let tick = obs.tick;
@@ -328,13 +327,6 @@ fn observe(
     obs.trace[first_event..].sort_unstable_by(|a, b| {
         (a.state.cursor == 0., &a.visit).cmp(&(b.state.cursor == 0., &b.visit))
     });
-    // An instant repair in the engine's wear/detection pass can leave no
-    // fault on the unit by Last. The actual message preserves both edges.
-    let auto_repairs: BTreeMap<_, _> = reports
-        .read()
-        .filter(|report| report.auto_remediated)
-        .map(|report| (report.charger_entity, report.fault_type))
-        .collect();
     obs.peak_queue = obs.peak_queue.max(waiting);
     for (i, outlet) in obs.outlets.iter_mut().enumerate() {
         let (x, y) = outlet.pad;
@@ -360,17 +352,6 @@ fn observe(
             outlet.soc_percent = Some(driver.battery().percent());
         }
         outlet.read_meter(c, rates.get(&i).copied(), None, &mut pending.0);
-        if let Some(&fault) = auto_repairs.get(&id)
-            && outlet.active_fault != Some(fault)
-        {
-            let charger = outlet.charger_id;
-            pending.0.push(Transition::FaultRaised { charger, fault });
-            pending.0.push(Transition::FaultCleared {
-                charger,
-                fault,
-                reported: false,
-            });
-        }
         if !outlet.charging {
             let before = outlet.constraints.len();
             outlet

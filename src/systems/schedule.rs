@@ -187,6 +187,7 @@ fn charging(app: &mut App) {
             scenario_events::scenario_event_system,
             charger_state_system,
             charger_cooldown_system,
+            super::actions::charger_restart_system,
             scripted_fault_system,
             stochastic_fault_system.in_set(RandomIncidents),
             guaranteed_day1_technician_fault_system,

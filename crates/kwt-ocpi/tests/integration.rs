@@ -861,3 +861,34 @@ fn plain_data_gives_the_same_messages_as_a_network() {
     assert_eq!(added.evses.len(), 1);
     assert_eq!(added.evses[0].uid, evse_uid(equipment.id));
 }
+
+#[test]
+fn a_restart_is_inoperative_and_a_payment_fault_still_charging_is_not_out_of_order() {
+    let mut t = Test::new(true);
+    t.start();
+    let site = t.n.sites.get_mut(&1).unwrap();
+    let id = site.entity(0).unwrap();
+    site.world_mut()
+        .get_mut::<kwt_engine::charger::Charger>(id)
+        .unwrap()
+        .inject_fault(kwt_server::FaultType::PaymentError, 0.);
+    t.n.step();
+    t.sync();
+    assert!(t.outlet().charging);
+    assert_eq!(t.status(), "CHARGING");
+    t.until(|t| t.outlet().contact.is_none());
+    // An OCPI app start can bypass the failed physical card reader.
+    assert_eq!(t.status(), "AVAILABLE");
+    let charger = t.outlet().charger_id;
+    let network_id = t.n.id().clone();
+    t.n.apply(&Command::Operate {
+        network_id,
+        operation: Operation::Reset { charger },
+    })
+    .unwrap();
+    t.sync();
+    assert_eq!(t.status(), "INOPERATIVE");
+    t.restore();
+    t.until(|t| !t.outlet().isolated);
+    assert_eq!(t.status(), "AVAILABLE");
+}

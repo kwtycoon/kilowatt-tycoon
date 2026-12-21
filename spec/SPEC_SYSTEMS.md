@@ -266,15 +266,16 @@ looks like a 150 kW charger to the driver.
 Once plugged in, a driver observes their charging rate on the vehicle
 dashboard. They can detect 0 kW delivery and poor power ratios.
 
-**Zero-energy departure:** If `allocated_power_kw == 0` for
-`ZERO_POWER_TOLERANCE_GAME_SECONDS` (120 game-seconds), the driver leaves
-angry. The `zero_power_seconds` field on `Driver` tracks this.
+**Zero-energy departure.** After 120 consecutive game seconds below
+`MIN_USEFUL_KW` (0.1 kW), the driver leaves angry. The outlet bills the energy
+already delivered, just as it does when patience runs out. The
+`zero_power_seconds` field on `Driver` tracks this wait.
 
 #### Rule 3: Visual Observation (at the site)
 
 A driver physically at the site can see which bays are empty and which
 charger screens show errors. This justifies the alternative-charger search
-when a driver is frustrated or receiving zero power.
+when a driver is frustrated or a fault ends the charge.
 
 **Alternative-charger search:** `frustrated_driver_system` (which handles
 both `Frustrated` and `WaitingForCharger` states) checks all chargers at

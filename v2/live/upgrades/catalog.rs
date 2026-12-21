@@ -67,18 +67,18 @@ impl Offer {
             OemOptimize => (
                 "optimize",
                 "Auto-dispatch · 25% less repair time",
-                "Send a technician when a fault needs hands-on work. Repairs take 25% less time and failed visits are retried.",
+                "Send a technician when a fault needs hands-on work. Repairs take 25% less time. You approve any second visit.",
                 "Travel, parts and labor still cost money. Check the repair queue in Manage → Operations.",
             ),
             CyberFirewall => (
                 "firewall",
-                "Block half of attempted hacks",
+                "Block half of remote hacks",
                 "Protect prices and the transformer. Each attempted hack has a 50% chance of being blocked before it takes effect.",
-                "Add Agentic SOC to end a successful attack automatically.",
+                "Add Agentic SOC to end a successful attack automatically. Cable cuts need security on site.",
             ),
             AgenticSoc => (
                 "soc",
-                "Block 98% of hacks",
+                "Block 98% of remote hacks",
                 "Block 98% of attacks. If a hacker cuts prices or overloads a transformer, the system ends the attack after five game minutes.",
                 "Protects against hackers. For cable theft, use Build → Security & RF.",
             ),

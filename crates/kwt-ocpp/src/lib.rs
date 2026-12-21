@@ -19,7 +19,7 @@ use configuration::Configuration;
 use metering::{register, sample};
 use profiles::Profiles;
 pub use profiles::{MAX_PROFILES, MAX_SCHEDULE_PERIODS, MAX_STACK_LEVEL};
-pub use station::{Admission, Registration, Station};
+pub use station::{Admission, OfflineReason, Registration, Station};
 use station::{Call, Effect, Origin};
 use transaction::{Plug, Transaction};
 

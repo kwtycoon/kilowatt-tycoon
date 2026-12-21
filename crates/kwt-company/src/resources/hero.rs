@@ -84,6 +84,19 @@ impl HeroAssignment {
             && matches!(self.fault, Some((FaultType::StuckConnector, _)))
     }
 
+    /// Power-cycling the cabinet for a software fault, free and offline too.
+    pub fn restarting(&self) -> bool {
+        self.activity == HeroActivity::Repairing
+            && self.fault.is_some_and(|(f, _)| !f.requires_technician())
+    }
+
+    /// A software fault the hero can clear by restarting the cabinet.
+    pub fn can_restart<O>(charger: &Charger<O>) -> bool {
+        charger
+            .current_fault
+            .is_some_and(|f| !f.requires_technician())
+    }
+
     /// The same hardware parts prices used by the service team.
     pub fn repair_cost<O>(charger: &Charger<O>) -> Option<f32> {
         let fault = charger

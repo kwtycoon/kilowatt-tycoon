@@ -7,7 +7,7 @@
 //! - Left: Circular Reboot button with icon
 //! - Right: Circular Dispatch button with icon
 
-use crate::components::SeveredCable;
+use crate::components::{FaultType, SeveredCable};
 use crate::ui::connector_status::Condition;
 use crate::ui::input::{Button, Interaction};
 use bevy::ecs::hierarchy::ChildSpawnerCommands;
@@ -17,10 +17,11 @@ use crate::components::charger::{Charger, ChargerEconomy, ChargerState};
 use crate::events::{RemoteActionRequestEvent, TechnicianDispatchEvent};
 use crate::helpers::WorldProjection;
 use crate::resources::{
-    BuildState, BuildTool, GameState, ImageAssets, RepairRequestRegistry, RepairRequestSource,
-    SelectedChargerEntity, TechnicianState,
+    BuildState, BuildTool, GameState, HeroAssignment, ImageAssets, PlayerProfile,
+    RepairRequestRegistry, RepairRequestSource, SelectedChargerEntity, TechnicianState,
 };
 use crate::systems::build_input::PlacementCursor;
+use crate::ui::fault_text;
 use kwt_engine::rf::LinkState;
 
 // ============ Constants ============
@@ -71,7 +72,12 @@ pub struct RadialMenuButton {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RadialMenuAction {
     Reboot,
+    /// The hero restarts the cabinet on site. Offered when the network is
+    /// down, because a remote reboot cannot arrive.
+    HeroRestart,
     Dispatch,
+    #[cfg(feature = "v2")]
+    Rack(crate::network::RackOffer),
     UpgradeAntiTheft,
 }
 
@@ -176,6 +182,8 @@ pub fn spawn_radial_menu(
     placement_cursors: Query<Entity, With<PlacementCursor>>,
     tech_state: Res<TechnicianState>,
     game_state: Res<GameState>,
+    profile: Option<Res<PlayerProfile>>,
+    requests: Option<Res<RepairRequestRegistry>>,
 ) {
     // Only proceed if a charger is selected
     let Some(charger_entity) = selected.0 else {
@@ -300,33 +308,50 @@ pub fn spawn_radial_menu(
                     Some(&game_state),
                 )
             };
-            let reboot_recommended = is_action_recommended(RadialMenuAction::Reboot, charger);
+            let hero = profile
+                .as_deref()
+                .map_or("your hero", fault_text::hero_name);
+            let (left, label) = restart_button(charger, hero);
             spawn_action_button(
                 parent,
-                RadialMenuAction::Reboot,
+                left,
                 -MENU_RADIUS,
                 0.0,
-                enabled(RadialMenuAction::Reboot),
-                reboot_recommended,
+                enabled(left),
+                is_action_recommended(left, charger),
                 images.icon_action_soft_reboot.clone(),
-                if charger.link == LinkState::Offline {
-                    "No connection"
-                } else {
-                    "Reboot"
-                },
+                &label,
             );
 
             // === Right Button: Dispatch ===
-            let dispatch_recommended = is_action_recommended(RadialMenuAction::Dispatch, charger);
+            let right = RadialMenuAction::Dispatch;
+            #[cfg(feature = "v2")]
+            let right = session.as_deref().and_then(|s| s.rack_offer(charger.grid_position))
+                .map_or(right, RadialMenuAction::Rack);
+            let dispatch_recommended = is_action_recommended(right, charger);
+            let retry = requests.as_deref().is_some_and(|r| {
+                r.awaiting_approval()
+                    .any(|r| r.charger_entity == charger_entity)
+            });
+            #[cfg(feature = "v2")]
+            let retry = session
+                .as_deref()
+                .map_or(retry, |s| s.awaiting_repair_approval(charger.grid_position));
+            let label = match right {
+                #[cfg(feature = "v2")]
+                RadialMenuAction::Rack(offer) => fault_text::rack_label(offer),
+                _ if retry => "Send again".into(),
+                _ => "Dispatch".into(),
+            };
             spawn_action_button(
                 parent,
-                RadialMenuAction::Dispatch,
+                right,
                 MENU_RADIUS,
                 0.0,
-                enabled(RadialMenuAction::Dispatch),
+                enabled(right),
                 dispatch_recommended,
                 images.icon_action_dispatch.clone(),
-                "Dispatch",
+                &label,
             );
 
             #[cfg(feature = "v2")]
@@ -351,6 +376,21 @@ pub fn spawn_radial_menu(
                 &upgrade_label,
             );
         });
+}
+
+/// The left button restarts the charger: remotely while it is connected,
+/// or by sending the hero to the cabinet when a software fault is stranded
+/// without a network.
+fn restart_button(charger: &Charger, hero: &str) -> (RadialMenuAction, String) {
+    if let Some(r) = &charger.restart {
+        (RadialMenuAction::Reboot, fault_text::restart_progress(r))
+    } else if charger.link == LinkState::Offline && HeroAssignment::can_restart(charger) {
+        (RadialMenuAction::HeroRestart, format!("Send {hero}"))
+    } else if charger.link == LinkState::Offline {
+        (RadialMenuAction::Reboot, fault_text::NO_CONNECTION.into())
+    } else {
+        (RadialMenuAction::Reboot, "Reboot".into())
+    }
 }
 
 fn anti_theft_button_label(charger: &Charger) -> String {
@@ -409,6 +449,28 @@ fn spawn_center_ring(parent: &mut ChildSpawnerCommands, charger: &Charger, image
 }
 
 fn status(charger: &Charger, cut: bool) -> (String, Color) {
+    // A restart or a lost link is not a fault and gets its own words.
+    if let Some(condition) = fault_text::condition(charger) {
+        let fault = charger.current_fault.filter(|_| charger.fault_discovered);
+        return match fault {
+            Some(f) if charger.restart.is_none() => (
+                format!("{} · {condition}", f.display_name()),
+                get_status_color(charger.state()),
+            ),
+            _ => (condition, Color::srgb(0.7, 0.85, 1.0)),
+        };
+    }
+    if let Some(fault) = charger.current_fault.filter(|_| charger.fault_discovered)
+        && !matches!(fault, FaultType::CableDamage | FaultType::CableTheft)
+    {
+        return (
+            fault.display_name().to_string(),
+            get_status_color(charger.state()),
+        );
+    }
+    if charger.rack_degraded() {
+        return (fault_text::reduced_power(charger), Color::srgb(1., 0.75, 0.25));
+    }
     if !matches!(
         charger.state(),
         ChargerState::Charging | ChargerState::Disabled
@@ -631,7 +693,11 @@ fn spawn_action_button(
     let (bg_color, border_color) = if recommended {
         // Use attention-grabbing colors when action is recommended
         match action {
-            RadialMenuAction::Reboot => (BUTTON_BG_NEEDS_REBOOT, BUTTON_BORDER_NEEDS_REBOOT),
+            RadialMenuAction::Reboot | RadialMenuAction::HeroRestart => {
+                (BUTTON_BG_NEEDS_REBOOT, BUTTON_BORDER_NEEDS_REBOOT)
+            }
+            #[cfg(feature = "v2")]
+            RadialMenuAction::Rack(_) => (BUTTON_BG_NEEDS_DISPATCH, BUTTON_BORDER_NEEDS_DISPATCH),
             RadialMenuAction::Dispatch => (BUTTON_BG_NEEDS_DISPATCH, BUTTON_BORDER_NEEDS_DISPATCH),
             RadialMenuAction::UpgradeAntiTheft => (BUTTON_BG, BUTTON_BORDER),
         }
@@ -675,7 +741,11 @@ fn spawn_action_button(
             // Add pulse animation if action is recommended
             if recommended {
                 let highlight_color = match action {
-                    RadialMenuAction::Reboot => BUTTON_BORDER_NEEDS_REBOOT,
+                    RadialMenuAction::Reboot | RadialMenuAction::HeroRestart => {
+                        BUTTON_BORDER_NEEDS_REBOOT
+                    }
+                    #[cfg(feature = "v2")]
+                    RadialMenuAction::Rack(_) => BUTTON_BORDER_NEEDS_DISPATCH,
                     RadialMenuAction::Dispatch => BUTTON_BORDER_NEEDS_DISPATCH,
                     RadialMenuAction::UpgradeAntiTheft => BUTTON_BORDER,
                 };
@@ -752,7 +822,16 @@ pub fn is_action_enabled(
                 .current_fault
                 .is_some_and(|f| !f.requires_technician())
                 && charger.link != LinkState::Offline
+                && !charger.is_restarting()
                 && !charger.is_on_cooldown(charger.reboot_action())
+        }
+        RadialMenuAction::HeroRestart => {
+            HeroAssignment::can_restart(charger) && !charger.is_restarting()
+        }
+        #[cfg(feature = "v2")]
+        RadialMenuAction::Rack(offer) => {
+            charger.rack.revision == offer.revision && charger.rack_work() == Some(offer.work)
+                && (offer.max_cents == 0 || game_state.is_some_and(|s| s.cash * 100. >= offer.max_cents as f32))
         }
         RadialMenuAction::Dispatch => {
             // Button is enabled if charger needs a technician AND not already queued/being serviced
@@ -775,11 +854,15 @@ pub fn is_action_recommended(action: RadialMenuAction, charger: &Charger) -> boo
         RadialMenuAction::Reboot => {
             charger.state() == ChargerState::Warning
                 && charger.link != LinkState::Offline
+                && !charger.is_restarting()
                 && charger
                     .current_fault
                     .map(|f| !f.requires_technician())
                     .unwrap_or(false)
         }
+        RadialMenuAction::HeroRestart => HeroAssignment::can_restart(charger),
+        #[cfg(feature = "v2")]
+        RadialMenuAction::Rack(_) => true,
         RadialMenuAction::Dispatch => charger
             .current_fault
             .map(|f| f.requires_technician())
@@ -814,6 +897,7 @@ pub fn handle_radial_menu_buttons(
     mut dispatch_events: MessageWriter<TechnicianDispatchEvent>,
     mut selected: ResMut<SelectedChargerEntity>,
     mut tips_state: ResMut<crate::systems::gameplay_tips::GameplayTipsState>,
+    mut hero: Option<ResMut<HeroAssignment>>,
 ) {
     for (button_entity, interaction, button, mut bg_color, pulse_opt) in &mut interaction_query {
         // Get the charger entity from the menu
@@ -878,12 +962,21 @@ pub fn handle_radial_menu_buttons(
                             outlet,
                             fault_revision: s.outlets[outlet].fault_revision,
                         },
+                        RadialMenuAction::HeroRestart => Action::Hero {
+                            order: crate::network::Order::Restart { outlet },
+                        },
                         RadialMenuAction::Dispatch => {
                             let Some(incident) = incident else { continue };
                             if s.property.hero.covering_jam(&s.outlets[outlet], incident) {
                                 continue;
                             }
                             Action::Dispatch { outlet, incident }
+                        }
+                        RadialMenuAction::Rack(offer) => {
+                            if s.property.rack_offers.get(outlet) != Some(&Some(offer)) {
+                                continue;
+                            }
+                            Action::ServiceRack { outlet, offer }
                         }
                         RadialMenuAction::UpgradeAntiTheft => continue,
                     };
@@ -898,7 +991,11 @@ pub fn handle_radial_menu_buttons(
                 // Track that the player attempted a radial menu action (for tip gating)
                 if enabled {
                     match button.action {
-                        RadialMenuAction::Reboot => tips_state.manual_reboots += 1,
+                        RadialMenuAction::Reboot | RadialMenuAction::HeroRestart => {
+                            tips_state.manual_reboots += 1
+                        }
+                        #[cfg(feature = "v2")]
+                        RadialMenuAction::Rack(_) => continue,
                         RadialMenuAction::Dispatch => tips_state.manual_dispatches += 1,
                         RadialMenuAction::UpgradeAntiTheft => {}
                     }
@@ -920,6 +1017,16 @@ pub fn handle_radial_menu_buttons(
                             });
                             true
                         }
+                        RadialMenuAction::HeroRestart => {
+                            // Free and offline too. It does not bring the network back.
+                            match (charger_sites.get(menu.charger_entity), hero.as_mut()) {
+                                (Ok(belongs), Some(hero)) => {
+                                    hero.assign_repair(belongs.site_id, menu.charger_entity);
+                                    true
+                                }
+                                _ => false,
+                            }
+                        }
                         RadialMenuAction::Dispatch => {
                             if let Ok(belongs) = charger_sites.get(menu.charger_entity)
                                 && let Some(request_id) = repair_requests.observe_fault(
@@ -940,6 +1047,8 @@ pub fn handle_radial_menu_buttons(
                                 false
                             }
                         }
+                        #[cfg(feature = "v2")]
+                        RadialMenuAction::Rack(_) => continue,
                         RadialMenuAction::UpgradeAntiTheft => {
                             crate::systems::charger::toggle_cable_protection(
                                 &mut charger,

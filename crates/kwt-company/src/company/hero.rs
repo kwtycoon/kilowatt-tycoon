@@ -30,6 +30,11 @@ pub enum Order {
         incident: u64,
         price: f32,
     },
+    /// Power-cycle the cabinet for a software fault. Free, and works
+    /// without a network connection.
+    Restart {
+        outlet: usize,
+    },
     Cart {
         outlet: usize,
     },
@@ -46,6 +51,7 @@ enum Goal {
         incident: u64,
         price: f32,
     },
+    Restart,
     Cart,
     Locker,
     Collect,
@@ -202,7 +208,7 @@ impl Hero {
             Goal::Locker => locker(site),
             Goal::Collect => cart_at(site),
             Goal::Stride { .. } => return None,
-            Goal::Guard | Goal::Cart | Goal::Repair { .. } => {
+            Goal::Guard | Goal::Cart | Goal::Repair { .. } | Goal::Restart => {
                 let base =
                     footpaths::mounting(&footpaths::projection(&site.grid), &site.grid, self.pad?);
                 let offset = match goal {
@@ -257,9 +263,23 @@ impl Hero {
                 }
                 Goal::Locker
             }
-            Order::Guard { outlet } | Order::Cart { outlet } | Order::Repair { outlet, .. } => {
+            Order::Guard { outlet }
+            | Order::Cart { outlet }
+            | Order::Repair { outlet, .. }
+            | Order::Restart { outlet } => {
                 pad = Some(*station.site().pads.get(outlet).ok_or("unknown outlet")?);
                 match *order {
+                    Order::Restart { .. } => {
+                        let unit = station.entity(outlet)?;
+                        let c = station
+                            .world()
+                            .get::<Charger>(unit)
+                            .ok_or("missing cabinet")?;
+                        if !HeroAssignment::can_restart(c) {
+                            return Err("no software fault");
+                        }
+                        Goal::Restart
+                    }
                     Order::Repair {
                         incident, price, ..
                     } => {
@@ -450,7 +470,7 @@ impl Hero {
                             site.parts_cart.restock(spare);
                         }
                     }
-                    Goal::Guard | Goal::Repair { .. } => {
+                    Goal::Guard | Goal::Repair { .. } | Goal::Restart => {
                         let Some(i) = target else {
                             self.stop();
                             return None;
@@ -465,6 +485,12 @@ impl Hero {
                                 || repair_price(station, site, c, incident)
                                     .is_none_or(|cost| cost > price)
                             {
+                                self.stop();
+                                return None;
+                            }
+                            self.assignment.assign_repair(site.id, id);
+                        } else if goal == Goal::Restart {
+                            if !HeroAssignment::can_restart(c) {
                                 self.stop();
                                 return None;
                             }
@@ -518,14 +544,15 @@ impl Hero {
                         1. / HZ as f32,
                     )
                 {
-                    requests.complete_fault(
-                        id,
-                        &mut c,
-                        now,
-                        site.site_upgrades
-                            .oem_tier
-                            .reliability_recovery_multiplier(),
-                    );
+                    let recovery = site
+                        .site_upgrades
+                        .oem_tier
+                        .reliability_recovery_multiplier();
+                    if HeroAssignment::can_restart(&c) {
+                        c.restart_on_site(now, recovery);
+                    } else {
+                        requests.complete_fault(id, &mut c, now, recovery);
+                    }
                     if let Some(part) = spare {
                         site.parts_cart.consume(part);
                     }

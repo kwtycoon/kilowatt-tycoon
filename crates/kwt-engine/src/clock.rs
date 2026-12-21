@@ -164,6 +164,12 @@ impl<L: Default> Default for GameClock<L> {
 }
 
 impl<L: Default> GameClock<L> {
+    /// Opening-day rules run once per campaign, even when the day of
+    /// the month returns to one.
+    pub fn campaign_day(&self) -> u32 {
+        (self.year.saturating_sub(1) * MONTHS_PER_YEAR + self.month.saturating_sub(1)) * DAYS_PER_MONTH + self.day
+    }
+
     /// Preserve the player's speed across a job started from a paused view.
     pub fn running_speed(&self) -> GameSpeed {
         if self.is_paused() {

@@ -1827,3 +1827,47 @@ mod screen_tests {
         );
     }
 }
+
+/// A calm word under a charger for conditions that are not faults: a lost
+/// network link or a restart in progress. One charger going offline is
+/// never a pop-up.
+#[derive(Component)]
+pub struct ChargerBadge;
+
+pub fn sync_charger_badges(
+    mut commands: Commands,
+    chargers: Query<(Entity, &Charger, Option<&Children>)>,
+    mut badges: Query<&mut Text2d, With<ChargerBadge>>,
+) {
+    for (entity, charger, children) in &chargers {
+        let word = crate::ui::fault_text::condition(charger);
+        let badge = children
+            .into_iter()
+            .flatten()
+            .copied()
+            .find(|&child| badges.contains(child));
+        match (word, badge) {
+            (Some(word), Some(badge)) => {
+                if let Ok(mut text) = badges.get_mut(badge)
+                    && text.0 != word
+                {
+                    text.0 = word;
+                }
+            }
+            (Some(word), None) => {
+                commands.entity(entity).with_child((
+                    Text2d::new(word),
+                    TextFont {
+                        font_size: FontSize::Px(11.0),
+                        ..default()
+                    },
+                    TextColor(Color::srgb(0.7, 0.85, 1.0)),
+                    Transform::from_xyz(0.0, -42.0, 18.0),
+                    ChargerBadge,
+                ));
+            }
+            (None, Some(badge)) => commands.entity(badge).try_despawn(),
+            (None, None) => {}
+        }
+    }
+}

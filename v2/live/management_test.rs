@@ -173,6 +173,17 @@ fn input(
                 selected.0 = Some(id);
             }
         }
+        // Each restart was shown under way. End it now, the soft reboot
+        // working and the hard reboot failing, so both outcomes are seen.
+        80 | 84 => {
+            let (_, mut c) = chargers
+                .iter_mut()
+                .find(|(_, c)| c.grid_position == Some((4, 9)))
+                .unwrap();
+            let restart = c.restart.as_mut().expect("a restart under way");
+            restart.remaining_secs = 0.;
+            restart.clears = frame == 80;
+        }
         _ => {}
     }
     use inspect::Command::*;
@@ -462,12 +473,39 @@ fn inspect_result(
             };
             assert_eq!(reboots[0].action, action);
         }
-        80 | 85 => {
+        79 => {
+            let unit = chargers
+                .iter()
+                .find(|c| c.grid_position == Some((4, 9)))
+                .unwrap();
+            assert!(unit.is_restarting() && unit.current_fault.is_some());
+            for (t, node, visible) in &texts {
+                if visible.get() && node.size().min_element() > 0. {
+                    println!("DEBUG79 {:?}", t.0);
+                }
+            }
+            snap(&mut commands, "restarting");
+        }
+        80 => {
             let unit = chargers
                 .iter()
                 .find(|c| c.grid_position == Some((4, 9)))
                 .unwrap();
             assert!(unit.current_fault.is_none(), "remote reboot failed");
+        }
+        85 => {
+            let unit = chargers
+                .iter()
+                .find(|c| c.grid_position == Some((4, 9)))
+                .unwrap();
+            assert!(!unit.is_restarting());
+            assert_eq!(unit.current_fault, Some(FaultType::FirmwareFault));
+            for (t, node, visible) in &texts {
+                if visible.get() && node.size().min_element() > 0. {
+                    println!("DEBUG85 {:?}", t.0);
+                }
+            }
+            snap(&mut commands, "restart-failed");
         }
         98 => {
             assert_eq!(tabs.secondary, ui::SecondaryNav::StatsOperations);

@@ -45,7 +45,7 @@ pub fn om_auto_dispatch_system(
     mut registry: ResMut<RepairRequestRegistry>,
     hero: Option<Res<crate::resources::HeroAssignment>>,
 ) {
-    for event in faults.read() {
+    for event in faults.read().filter(|event| !event.auto_remediated) {
         let Ok((c, owner)) = units.get(event.charger_entity) else {
             continue;
         };

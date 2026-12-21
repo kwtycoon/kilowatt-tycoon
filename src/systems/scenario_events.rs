@@ -81,13 +81,7 @@ pub fn scenario_event_system(
             }
             "transformer_warning" => {
                 if let Some(temp) = event.temp_threshold {
-                    let throttle = if temp >= 90.0 {
-                        0.25
-                    } else if temp >= 75.0 {
-                        0.5
-                    } else {
-                        1.0
-                    };
+                    let throttle = crate::components::power::Transformer::throttle_at(temp);
                     site.thermal_throttle_factor = site.thermal_throttle_factor.min(throttle);
                     info!(
                         "Scenario event: transformer_warning at {temp}°C (throttle={throttle}) — {notes}"

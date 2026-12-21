@@ -72,7 +72,7 @@ fn closing_ticks_post_once_and_wait_for_exit() {
 }
 
 #[test]
-fn immediate_jam_and_assisted_release_have_distinct_settlement() {
+fn instant_and_assisted_departures_both_settle_delivered_energy() {
     let mut driver = Driver {
         state: DriverState::Charging,
         ..default()
@@ -81,12 +81,11 @@ fn immediate_jam_and_assisted_release_have_distinct_settlement() {
         is_charging: true,
         ..default()
     };
-    assert_eq!(driver.complete_visit(&mut unit, true), Completion::Unpaid);
-    assert_eq!(driver.state, DriverState::LeftAngry);
-    assert!(!unit.is_charging);
+    assert_eq!(driver.complete_visit(&unit), Completion::Normal);
+    assert_eq!(driver.state, DriverState::Complete);
     driver.state = DriverState::Charging;
     unit.connectors.jammed = true;
-    assert_eq!(driver.complete_visit(&mut unit, true), Completion::Assisted);
+    assert_eq!(driver.complete_visit(&unit), Completion::Assisted);
     assert_eq!(driver.state, DriverState::Complete);
 }
 
@@ -179,7 +178,7 @@ mod traffic {
              mut site: ResMut<Station>,
              index: Res<ChargerIndex>,
              mut left: MessageWriter<DriverLeftEvent>| {
-                visits.recover(&mut *site, &index, 10., 1., &mut left, || panic!());
+                visits.recover(&mut *site, &index, (10., 10.), 1., &mut left, || panic!());
             },
         );
         app.update();
@@ -199,6 +198,61 @@ mod traffic {
                 .count(),
             1
         );
+    }
+
+    /// After a fault ends a billed charge, the driver tries one other free
+    /// charger. With none free, they leave at once.
+    #[test]
+    fn a_driver_tries_one_other_charger_after_a_fault_then_leaves() {
+        let mut app = station();
+        let broken = install(&mut app, 4, 50.);
+        let spare = install(&mut app, 5, 50.);
+        app.world_mut()
+            .get_mut::<Charger>(broken)
+            .unwrap()
+            .inject_fault(kwt_engine::charger::FaultType::FirmwareFault, 1.);
+        let seeking = |app: &mut App| {
+            let mut d = Driver {
+                state: DriverState::Charging,
+                charge_received_kwh: 8.,
+                assigned_charger: Some(broken),
+                assigned_bay: Some((4, 10)),
+                ..default()
+            };
+            d.settle();
+            d.after_fault();
+            app.world_mut()
+                .spawn((d, VehicleMovement::default(), BelongsToSite::new(SITE)))
+                .id()
+        };
+        let first = seeking(&mut app);
+        let left = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let failed = left.clone();
+        app.add_systems(
+            Update,
+            move |mut visits: Visits<()>,
+                  mut site: ResMut<Station>,
+                  index: Res<ChargerIndex>,
+                  mut events: MessageWriter<DriverLeftEvent>| {
+                visits.recover(&mut *site, &index, (10., 10.), 1., &mut events, || {
+                    failed.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                });
+            },
+        );
+        app.update();
+        let d = app.world().get::<Driver>(first).unwrap();
+        assert_eq!(d.assigned_charger, Some(spare));
+        assert_eq!(d.fault_retry, kwt_engine::driver::FaultRetry::Moved);
+        assert!(d.just_switched_charger && d.state == DriverState::Arriving);
+        // Already billed for the first charger, and only that.
+        assert_eq!((d.billed_kwh, d.unbilled_kwh()), (8., 0.));
+
+        // The spare is now taken, so the next driver has nowhere to go.
+        let second = seeking(&mut app);
+        app.update();
+        let d = app.world().get::<Driver>(second).unwrap();
+        assert_eq!(d.state, DriverState::LeftAngry);
+        assert_eq!(left.load(std::sync::atomic::Ordering::Relaxed), 1);
     }
 
     #[test]
@@ -228,7 +282,7 @@ mod traffic {
         app.add_systems(
             Update,
             |mut visits: Visits<()>, mut site: ResMut<Station>| {
-                visits.promote(site.visit_site(SITE).unwrap(), 0.);
+                visits.promote(site.visit_site(SITE).unwrap(), (0., 0.));
             },
         );
         app.update();

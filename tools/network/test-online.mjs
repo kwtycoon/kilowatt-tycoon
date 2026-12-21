@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
-import { OcppVersion, openNetwork, operate, peerUrl, serveOcpi } from '@kwt/host/node'
+import { CommandStatus, OcppVersion, openNetwork, peerUrl, serveOcpi, setBreaker } from '@kwt/host/node'
 
 const { WebSocketServer } = createRequire(process.env.KWT_BUILD_TOOLS)('ws')
 const accepted = { status: 'Accepted' }
@@ -170,8 +170,8 @@ for (const version of Object.values(OcppVersion)) {
     const station = online.group.stations.find(s => online.name(s) === 'E01-1-1')
     const name = online.name(station)
     const charger = { location: 1, serial: 1 }
-    const breaker = open => operate(online.company, { kind: 'breaker', charger, open })
-    assert.equal(breaker(true).status, 'applied')
+    const breaker = open => setBreaker(online.company, charger, open)
+    assert.equal(breaker(true).status, CommandStatus.Applied)
     await until(() => !central.sockets.has(name), 'the dark charger hangs up', 30)
     await until(() => ends().some(c => c.name !== name), 'the other car leaves')
     assert.ok(!ends().some(c => c.name === name))

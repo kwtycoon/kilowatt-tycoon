@@ -215,6 +215,17 @@ pub enum DriverState {
 
 pub use crate::handling::{ConnectorOperation, PlugPhase};
 
+/// A driver whose charge a fault ended tries one other charger.
+#[derive(serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum FaultRetry {
+    #[default]
+    None,
+    /// Billed for the first charger and looking for another free one.
+    Seeking,
+    /// Already moved once. Another fault sends them home.
+    Moved,
+}
+
 /// Driver mood for sprite selection
 #[derive(
     serde::Serialize, serde::Deserialize, Debug, Clone, Copy, PartialEq, Eq, Hash, Default,
@@ -333,6 +344,10 @@ pub struct RetailMeter {
     cost: f64,
 }
 impl RetailMeter {
+    /// Start a new tally after a receipt settled everything up to `kwh`.
+    pub(crate) fn restart_at(&mut self, kwh: f32) {
+        *self = Self { kwh, cost: 0. };
+    }
     pub(crate) fn record(&mut self, kwh: f32, price: f32) {
         self.cost += f64::from(kwh - self.kwh) * f64::from(price);
         self.kwh = kwh;
@@ -391,6 +406,12 @@ pub struct Driver {
     /// The emotion system reads this to show a `SwitchedCharger` speech bubble,
     /// then the flag is cleared after one evaluation cycle.
     pub just_switched_charger: bool,
+    /// Energy already settled on an earlier receipt during this visit.
+    #[serde(default)]
+    pub billed_kwh: f32,
+    #[serde(default)]
+    pub fault_retry: FaultRetry,
+    pub handshake: crate::faults::Handshake,
 }
 
 impl Default for Driver {
@@ -419,6 +440,9 @@ impl Default for Driver {
             is_roaming: false,
             zero_power_seconds: 0.0,
             just_switched_charger: false,
+            billed_kwh: 0.,
+            fault_retry: FaultRetry::None,
+            handshake: default(),
             inlet: None,
         }
     }
@@ -483,6 +507,11 @@ impl Driver {
             p if p >= 25.0 => DriverMood::Angry,
             _ => DriverMood::Angry,
         };
+    }
+
+    /// Energy received since the last receipt.
+    pub fn unbilled_kwh(&self) -> f32 {
+        self.charge_received_kwh - self.billed_kwh
     }
 
     pub fn is_charging_complete(&self) -> bool {

@@ -108,7 +108,7 @@ pub fn on_remote_action_performed(
         if rebooted {
             charger.current_fault = None;
             charger.fault_discovered = false;
-            charger.reboot_attempts = 0;
+            charger.recovery = Default::default();
         }
     }
 }

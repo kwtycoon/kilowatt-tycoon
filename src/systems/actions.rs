@@ -5,7 +5,11 @@ use rand::Rng;
 
 use crate::components::charger::{Charger, RemoteAction};
 use crate::errors::{ChargeOpsError, ChargeOpsResult};
-use crate::events::{ChargerFaultResolvedEvent, RemoteActionRequestEvent, RemoteActionResultEvent};
+use crate::events::{
+    ChargerFaultResolvedEvent, RemoteActionRequestEvent, RemoteActionResultEvent,
+    RestartFinishedEvent,
+};
+use kwt_engine::faults::{RestartOutcome, VISIBLE_RESTART_SECS};
 
 /// Result of executing a remote action
 #[derive(Debug, Clone)]
@@ -25,8 +29,14 @@ pub fn try_execute_action<O>(
     success_roll: f32,
 ) -> ChargeOpsResult<ActionExecutionResult> {
     use kwt_engine::faults::RemoteResult::*;
-    let result = charger.remote_action(action, success_roll);
+    let result = match action {
+        RemoteAction::SoftReboot | RemoteAction::HardReboot => {
+            charger.begin_restart(action, VISIBLE_RESTART_SECS, success_roll)
+        }
+        _ => charger.remote_action(action, success_roll),
+    };
     let message = match result {
+        Restarting => format!("{action:?} started"),
         Offline => "No connection to the charger. Try again when it is back online.".into(),
         ServiceHold => "On-site service hold. Only the lock owner can release this circuit.".into(),
         Trapped => "Connector stuck in vehicle. Send your hero or a technician.".into(),
@@ -125,4 +135,57 @@ pub fn action_system(
             }
         }
     }
+}
+
+/// Restarts last a couple of seconds on the clock people watch: halved at
+/// Fast and frozen while paused.
+#[allow(clippy::too_many_arguments)]
+pub fn charger_restart_system(
+    mut units: kwt_engine::faults::ChargerOperations<crate::resources::CharacterKind>,
+    owners: Query<&crate::components::BelongsToSite>,
+    clock: Res<crate::resources::GameClock>,
+    time: Res<Time>,
+    multi_site: Res<crate::resources::MultiSiteManager>,
+    mut game_state: ResMut<crate::resources::GameState>,
+    mut resolved: MessageWriter<ChargerFaultResolvedEvent>,
+    mut finished: MessageWriter<RestartFinishedEvent>,
+    mut activity: MessageWriter<crate::events::ChargerFaultEvent>,
+) {
+    let seconds = time.delta_secs() * clock.speed.drama_multiplier();
+    if seconds <= 0. {
+        return;
+    }
+    units.restarts(seconds, |id, charger, outcome| {
+        if let RestartOutcome::Cleared(fault_type) = outcome {
+            let recovery = owners
+                .get(id)
+                .ok()
+                .and_then(|o| multi_site.get_site(o.site_id))
+                .map_or(1., |s| {
+                    s.site_upgrades.oem_tier.reliability_recovery_multiplier()
+                });
+            charger.finish_reboot(clock.total_game_time, recovery);
+            if charger.automatic_fix {
+                activity.write(crate::events::ChargerFaultEvent {
+                    charger_entity: id,
+                    charger_id: charger.id.clone(),
+                    fault_type,
+                    auto_remediated: true,
+                });
+            }
+            game_state.record_reputation(crate::resources::ReputationSource::Repair);
+            resolved.write(ChargerFaultResolvedEvent {
+                charger_entity: id,
+                charger_id: charger.id.clone(),
+            });
+        }
+        if matches!(outcome, RestartOutcome::Failed(_)) && charger.automatic_restart().is_some() {
+            return;
+        }
+        finished.write(RestartFinishedEvent {
+            charger_entity: id,
+            charger_id: charger.id.clone(),
+            outcome,
+        });
+    });
 }

@@ -91,9 +91,10 @@ impl<R: LabourRate> RepairRequest<R> {
             charger_id: self.charger_id.clone(),
         }
     }
+    /// Approved work only. A failed visit waits for the player.
     fn recoverable(&self) -> bool {
         use RepairRequestStatus::*;
-        matches!(self.status, NeedsRetry | WaitingForBay | Queued)
+        matches!(self.status, WaitingForBay | Queued)
             || self.status == OpenDiscovered && self.last_dispatch_at.is_some()
     }
     pub(super) fn job<O>(&self, c: &Charger<O>, site: SiteId) -> Option<Job> {
@@ -134,7 +135,7 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
             self.resolve_for_charger(id, now, RepairResolution::Resolved);
             return;
         };
-        if !fault.requires_technician() {
+        if !fault.requires_technician() || c.self_test.is_some() {
             self.resolve_for_charger(id, now, RepairResolution::Cancelled);
             return;
         }
@@ -157,6 +158,9 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
         guarded: bool,
     ) -> Option<TechnicianDispatchEvent> {
         if (event.fault_type == FaultType::StuckConnector && guarded)
+            || self
+                .active_for_charger(event.charger_entity)
+                .is_some_and(|r| r.status == RepairRequestStatus::NeedsRetry)
             || event.charger_id != c.id
             || c.current_fault != Some(event.fault_type)
         {
@@ -184,12 +188,15 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
         quote: impl FnOnce() -> FieldQuote<R>,
     ) -> bool {
         if c.connectors.service
-            || c.connectors.callout.is_some()
             || event.charger_id != c.id
             || !self
                 .active_for_charger(event.charger_entity)
                 .is_some_and(|r| {
-                    r.id == event.request_id && matches!(r.job(c, site), Some(Job::Fault(_)))
+                    r.id == event.request_id && match r.job(c, site) {
+                        Some(Job::Fault(_)) => c.connectors.callout.is_none(),
+                        Some(Job::Service(_)) => c.connectors.callout == Some(r.id),
+                        None => false,
+                    }
                 })
         {
             return false;
@@ -441,17 +448,32 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
         booking: Booking<R>,
         now: f32,
     ) -> Option<RepairRequestId> {
-        let Booking {
-            entity,
-            site,
-            request,
-            estimate,
-            occupied,
-        } = booking;
-        if tech.is_charger_queued(entity)
-            || !estimate.installed(c)
-            || c.connectors.callout.is_some()
-        {
+        let Booking { entity, site, occupied, .. } = booking;
+        if tech.is_charger_queued(entity) {
+            return None;
+        }
+        let id = self.reserve_service(c, booking, now)?;
+        let source = RepairRequestSource::ManualDispatch;
+        if occupied {
+            self.set_status(id, RepairRequestStatus::WaitingForBay);
+        } else {
+            let queued = self.queue(id, now, source);
+            let booked = tech.queue_dispatch(id, entity, c.id.clone(), site);
+            debug_assert!(queued && booked);
+        }
+        Some(id)
+    }
+
+    /// Sign the parts and labour ceiling and hold the equipment. Hosts
+    /// with a network calendar admit the worker only after travel.
+    pub fn reserve_service<O>(
+        &mut self,
+        c: &mut Charger<O>,
+        booking: Booking<R>,
+        now: f32,
+    ) -> Option<RepairRequestId> {
+        let Booking { entity, site, request, estimate, .. } = booking;
+        if !estimate.installed(c) || c.connectors.callout.is_some() {
             return None;
         }
         let source = RepairRequestSource::ManualDispatch;
@@ -474,13 +496,6 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
             _ => return None,
         };
         self.mark_discovered(entity, now, source);
-        if occupied {
-            self.set_status(id, RepairRequestStatus::WaitingForBay);
-        } else {
-            let queued = self.queue(id, now, source);
-            let booked = tech.queue_dispatch(id, entity, c.id.clone(), site);
-            debug_assert!(queued && booked);
-        }
         self.get_mut(id).expect("booked request").service = Some(estimate);
         c.connectors.callout = Some(id);
         c.connectors.service = false;

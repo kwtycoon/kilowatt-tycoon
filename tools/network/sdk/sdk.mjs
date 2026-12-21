@@ -1,7 +1,7 @@
 // Filesystem-free object API shared by Node and worker hosts. The Wasm
 // bindings remain available for callers that already hold serialized JSON.
 import { GameCompany, OcpiCpo, OcppStation, OpenAdrVen } from './kwt_host.js'
-import { OcpiCommand, OcpiMethod, OcpiModule, OcpiStatus } from './contract.mjs'
+import { OcpiCommand, OcpiMethod, OcpiModule, OcpiStatus, OperationKind } from './contract.mjs'
 import { encode } from './encode.mjs'
 
 // Report storage outcomes separately from the simulation and player grants.
@@ -47,6 +47,16 @@ export function executeGame(company, command) {
 export function operate(company, operation) {
   const command = { type: 'operate', network_id: company.network_id(), operation }
   return JSON.parse(company.operate(encode(command)))
+}
+
+// Open or close one charger's breaker. The OCPP station follows on its next sync.
+export function setBreaker(company, charger, open) {
+  return operate(company, { kind: OperationKind.Breaker, charger, open })
+}
+
+// Open or close a location's main breaker. Closing it leaves open branches off.
+export function setMainBreaker(company, location, open) {
+  return operate(company, { kind: OperationKind.MainBreaker, location, open })
 }
 
 export function createStation(company, charger, version) {

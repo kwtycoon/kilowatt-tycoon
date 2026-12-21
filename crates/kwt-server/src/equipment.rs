@@ -41,6 +41,10 @@ impl Station {
             .enumerate()
             .filter_map(|(i, outlet)| {
                 let mut unit = world.get::<Charger>(self.entity(i).ok()?)?.clone();
+                // Only the simulation needs the next draw and the identity
+                // of a car whose handshake previously failed.
+                unit.next_connection_roll = None;
+                unit.failed_vehicle = None;
                 unit.total_energy_delivered_kwh = (outlet.wh / 1000.) as f32;
                 if outlet.charging
                     && let Some(contact) = &outlet.contact
@@ -134,7 +138,7 @@ impl Station {
             return Err("driver already assigned to another bay");
         }
         if (!renewing && outlet.status != ChargerStatus::Available)
-            || !unit.can_book()
+            || !unit.can_book_token()
             || self.technician().blocks_charger(entity)
             || obs.active.iter().any(|(id, v)| {
                 (!renewing || *id != reservation.visit)
@@ -188,26 +192,30 @@ impl Station {
         Ok(())
     }
 
-    pub(super) fn reset(&mut self, i: usize) -> Result<(), &'static str> {
+    /// The player's restart. It is the same physical restart as an OCPP
+    /// reset: soft, or hard for a firmware fault. A charge in progress
+    /// stops and is billed.
+    pub(super) fn reset(&mut self, i: usize) -> Result<CommandStatus, &'static str> {
         let entity = self.entity(i)?;
-        let outlet = &self.observations().outlets[i];
-        let charger = outlet.charger_id;
-        if outlet.charging || outlet.engaged.is_some() || outlet.restart.is_some() {
-            return Err("charger busy");
-        }
-        self.restart_controller(entity, false)?;
-        self.emit(Transition::ChargerReset { charger });
-        self.sync_outlet(i, entity);
-        Ok(())
+        let unit = self
+            .world()
+            .get::<Charger>(entity)
+            .ok_or("installation missing")?;
+        let mode = match unit.reboot_action() {
+            kwt_engine::charger::RemoteAction::HardReboot => ResetMode::Immediate,
+            _ => ResetMode::Soft,
+        };
+        self.power_cycle(i, mode)
     }
 
+    /// Start the engine's restart. Whether it clears a software fault is
+    /// rolled now and shown when it ends.
     pub(super) fn restart_controller(
         &mut self,
         entity: Entity,
-        hard: bool,
+        mode: ResetMode,
     ) -> Result<(), &'static str> {
-        let now = self.tick() as f32 / HZ as f32;
-        let recovery = self.site().monitoring.remote_recovery.unwrap_or(1.);
+        let roll = self.restart_roll();
         let mut unit = self
             .world_mut()
             .get_mut::<Charger>(entity)
@@ -218,21 +226,19 @@ impl Station {
         if unit.current_fault.is_some_and(|f| f.requires_technician()) {
             return Err("technician required");
         }
-        let action = if hard {
-            kwt_engine::charger::RemoteAction::HardReboot
-        } else {
-            unit.reboot_action()
-        };
-        // The engine's reboot actions are deterministic. Remote commands
-        // must not perturb the traffic RNG.
-        match unit.remote_action(action, 0.) {
-            RemoteResult::Cleared => unit.finish_reboot(now, recovery),
-            RemoteResult::Healthy => {}
-            RemoteResult::Offline => return Err("charger offline"),
-            RemoteResult::CoolingDown => return Err("reset on cooldown"),
-            _ => return Err("reset unavailable"),
+        let action = mode.action();
+        let charging = unit.is_charging;
+        match unit.begin_restart(action, action.restart_seconds(), roll) {
+            RemoteResult::Restarting => {
+                // As with an open breaker, the next step closes the meter of
+                // the interrupted charge and reports it.
+                unit.is_charging = charging;
+                Ok(())
+            }
+            RemoteResult::Offline => Err("charger offline"),
+            RemoteResult::CoolingDown => Err("reset on cooldown"),
+            _ => Err("reset unavailable"),
         }
-        Ok(())
     }
 
     /// Withdraw a seated, unpowered lead via the passenger's normal return

@@ -3,7 +3,7 @@ use bevy::prelude::*;
 pub use kwt_engine::faults::STAFF_DETECTION_DELAY_SECS;
 use kwt_engine::{
     faults::{
-        ChargerOperations, FaultConditions, FaultDepartures, Inspection, Monitoring, StationFaults,
+        ChargerOperations, FaultConditions, FaultDepartures, FaultPace, Inspection, Monitoring, StationFaults, WearEvent,
     },
     rf::{RadioConditions, RadioSources},
 };
@@ -206,10 +206,19 @@ pub fn check_connector_jam(charger: &mut Charger, game_time: f32, tutorial_activ
     !tutorial_active && charger.check_connector_jam(game_time, &mut rand::rng())
 }
 
+pub(super) fn incident_pace(clock: &GameClock, site: &crate::resources::SiteState) -> FaultPace {
+    if clock.campaign_day() == 1 && site.archetype == crate::resources::SiteArchetype::ParkingLot {
+        FaultPace::Quiet
+    } else {
+        FaultPace::Solo
+    }
+}
+
 pub fn stochastic_fault_system(
     mut units: StationFaults<CharacterKind>,
     game_clock: Res<GameClock>,
     time: Res<Time>,
+    mut activity: MessageWriter<ChargerFaultEvent>,
     mut game_state: ResMut<GameState>,
     multi_site: Res<MultiSiteManager>,
     tutorial_state: Option<Res<TutorialState>>,
@@ -228,115 +237,80 @@ pub fn stochastic_fault_system(
         |id| {
             multi_site.get_site(id).map(|s| FaultConditions {
                 maintenance_investment: s.service_strategy.maintenance_investment,
+                pace: incident_pace(&game_clock, s),
                 grid: &s.grid,
             })
         },
-        |_, charger, fault| {
-            info!(
-                "Random fault on {} (tier {:?}, {:.0} operating hours): {:?} (detection pending)",
-                charger.id, charger.tier, charger.operating_hours, fault
-            );
-            game_state.first_fault_seen = true;
+        |id, charger, event| {
+            if let WearEvent::Recovered(fault_type) = event {
+                activity.write(ChargerFaultEvent {
+                    charger_entity: id,
+                    charger_id: charger.id.clone(),
+                    fault_type,
+                    auto_remediated: true,
+                });
+            } else {
+                info!("Random incident on {} after {:.0} operating hours: {event:?}",
+                    charger.id, charger.operating_hours);
+                game_state.first_fault_seen = true;
+            }
         },
     );
 }
 
-/// Guaranteed Day 1 technician fault - ensures players experience the technician dispatch mechanic.
-///
-/// On Day 1 only, after sufficient gameplay (15+ real seconds and 6-10 completed sessions),
-/// this system injects a `GroundFault` (requires technician dispatch) on a random
-/// charging charger. This guarantees players learn about technician dispatch.
+/// First Street teaches a manual repair after the tutorial restart.
+/// Prefer a busy cabinet. On a slow opening day, allow an idle one in
+/// the last third of the day so light traffic cannot skip the lesson.
 pub fn guaranteed_day1_technician_fault_system(
     mut chargers: Query<(Entity, &mut Charger, &crate::components::BelongsToSite)>,
     game_clock: Res<GameClock>,
     mut game_state: ResMut<GameState>,
-    _multi_site: Res<crate::resources::MultiSiteManager>,
+    multi_site: Res<MultiSiteManager>,
     tutorial_state: Option<Res<TutorialState>>,
+    mut faults: MessageWriter<ChargerFaultEvent>,
 ) {
-    // Only run on Day 1
-    if game_clock.day != 1 {
-        return;
-    }
-
-    // Suppress non-tutorial faults during the FixCharger tutorial step
-    if tutorial_state
-        .as_ref()
-        .is_some_and(|ts| ts.current_step == Some(TutorialStep::FixCharger))
+    if game_clock.is_paused()
+        || game_clock.campaign_day() != 1
+        || game_clock.day_ending
+        || game_state.first_technician_fault_injected
+        || tutorial_state.as_ref().is_some_and(|ts| ts.current_step == Some(TutorialStep::FixCharger))
     {
         return;
     }
-
-    // Skip if already injected this fault
-    if game_state.first_technician_fault_injected {
-        return;
-    }
-
-    // Initialize target session count if not yet determined (random 6-10)
     let mut rng = rand::rng();
-    let target_sessions = *game_state
-        .day1_fault_target_session
-        .get_or_insert_with(|| rng.random_range(6..=10));
-
-    // Wait until at least 15 seconds of real wall clock time has passed
-    const MIN_REAL_TIME: f32 = 15.0;
-    if game_clock.total_real_time < MIN_REAL_TIME {
+    let target = *game_state.day1_fault_target_session.get_or_insert_with(|| rng.random_range(6..=10));
+    let late = game_clock.game_time >= DAY_LENGTH_SECONDS * 2. / 3.;
+    if !late && (game_clock.total_real_time < 15. || game_state.sessions_completed < target) {
         return;
     }
-
-    // Wait until the random target number of sessions have been completed
-    if game_state.sessions_completed < target_sessions {
-        return;
-    }
-
-    // Collect all charging chargers without existing faults
-    let charging_chargers: Vec<_> = chargers
-        .iter_mut()
-        .filter(|(_, charger, _)| charger.is_charging && charger.current_fault.is_none())
+    let candidates: Vec<_> = chargers.iter()
+        .filter(|(_, charger, owner)| {
+            multi_site.get_site(owner.site_id).is_some_and(|site| site.archetype == crate::resources::SiteArchetype::ParkingLot)
+                && (charger.is_charging || (late && charger.can_book()))
+                && !charger.reserved_for_service()
+                && charger.current_fault.is_none()
+                && !charger.is_restarting()
+        })
+        .map(|(entity, c, _)| (entity, c.is_charging))
         .collect();
-
-    // Wait until at least one charger is actively charging
-    if charging_chargers.is_empty() {
+    let busy = candidates.iter().any(|(_, active)| *active);
+    use rand::seq::IteratorRandom;
+    let Some((entity, _)) = candidates.into_iter().filter(|(_, active)| *active == busy).choose(&mut rng) else {
         return;
-    }
-
-    // Pick a random charging charger
-    let index = rng.random_range(0..charging_chargers.len());
-
-    // Need to re-query to get mutable access to just the selected charger
-    let selected_entity = {
-        let charging_entities: Vec<_> = chargers
-            .iter()
-            .filter(|(_, charger, _)| charger.is_charging && charger.current_fault.is_none())
-            .map(|(e, _, _)| e)
-            .collect();
-
-        if charging_entities.is_empty() {
-            return;
-        }
-        charging_entities[index % charging_entities.len()]
     };
-
-    // Inject ground fault on the selected charger
-    if let Ok((_entity, mut charger, _belongs_to_site)) = chargers.get_mut(selected_entity) {
-        // Use GroundFault - requires technician (15 min repair)
-        charger.inject_fault(FaultType::GroundFault, game_clock.total_game_time);
-
-        info!(
-            "Day 1 guaranteed technician fault triggered on {} after {} sessions: GroundFault (detection pending)",
-            charger.id, game_state.sessions_completed
-        );
-
-        // NOTE: ChargerFaultEvent is now emitted by fault_detection_system
-        // after the detection delay, NOT immediately here.
-
-        // Mark as injected so it doesn't trigger again
-        game_state.first_technician_fault_injected = true;
-
-        // Also mark first fault seen for tutorial purposes
-        if !game_state.first_fault_seen {
-            game_state.first_fault_seen = true;
-        }
-    }
+    let (_, mut charger, _) = chargers.get_mut(entity).unwrap();
+    let now = game_clock.total_game_time;
+    charger.inject_fault(FaultType::GroundFault, now);
+    // A scripted lesson is reported even when nobody else arrives today.
+    charger.report_fault(now);
+    faults.write(ChargerFaultEvent {
+        charger_entity: entity,
+        charger_id: charger.id.clone(),
+        fault_type: FaultType::GroundFault,
+        auto_remediated: false,
+    });
+    game_state.first_technician_fault_injected = true;
+    game_state.first_fault_seen = true;
 }
 
 pub fn kick_drivers_from_faulted_chargers(
@@ -362,6 +336,15 @@ fn monitoring(tier: OemTier, staff: bool) -> Monitoring {
     }
 }
 
+fn start_monitored_restart(unit: &mut Charger) {
+    use kwt_engine::faults::{RemoteResult, VISIBLE_RESTART_SECS};
+    if let Some(action) = unit.automatic_restart()
+        && unit.begin_restart(action, VISIBLE_RESTART_SECS, rand::random()) == RemoteResult::Restarting
+    {
+        unit.mark_automatic_restart();
+    }
+}
+
 pub fn fault_detection_system(
     mut units: StationFaults<CharacterKind>,
     game_clock: Res<GameClock>,
@@ -381,6 +364,7 @@ pub fn fault_detection_system(
                     monitoring(site.site_upgrades.oem_tier, site.grid.restaurants() > 0)
                 })
         },
+        start_monitored_restart,
         |id, event| {
             if multi_site
                 .get_site(id)
@@ -422,6 +406,7 @@ pub fn handle_oem_upgrade_existing_faults(
             ) {
                 fault_events.write(notification);
             }
+            start_monitored_restart(&mut charger);
             let Some(fault_type) = charger.current_fault else {
                 continue;
             };
@@ -477,7 +462,7 @@ mod tests {
     use super::*;
     use crate::components::{Driver, DriverState};
     use crate::resources::{PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER, TileContent};
-    use kwt_engine::faults::{charger_canopy_fault_multiplier, stochastic_fault_probabilities};
+    use kwt_engine::faults::charger_canopy_fault_multiplier;
 
     #[test]
     fn radio_scan_covers_every_lot_and_spares_the_tutorial_from_outages() {
@@ -601,23 +586,5 @@ mod tests {
         assert!((charger_canopy_fault_multiplier(&floating, &grid) - 1.0).abs() < f32::EPSILON);
     }
 
-    #[test]
-    fn canopy_fault_multiplier_reduces_both_fault_probabilities() {
-        let (comm_uncovered, hw_uncovered) =
-            stochastic_fault_probabilities(0.2, 0.5, 0.8, 0.9, 1.0);
-        let (comm_covered, hw_covered) = stochastic_fault_probabilities(
-            0.2,
-            0.5,
-            0.8,
-            0.9,
-            PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER,
-        );
 
-        assert!(comm_covered < comm_uncovered);
-        assert!(hw_covered < hw_uncovered);
-        assert!(
-            (comm_covered - comm_uncovered * PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER).abs() < 0.0001
-        );
-        assert!((hw_covered - hw_uncovered * PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER).abs() < 0.0001);
-    }
 }

@@ -11,8 +11,8 @@ import {
   OcpiCommand, ocpiCommand, OcpiStatus, OcppMessageType, receiveOcpp, sendOcpp, takeOcpp,
   importOcpiTokens, bindOcpiToken, authorizeOcpi, ocpiChargingPreferences, ocpiChargingProfile,
   ocpiToken, readOcpiPage, OcpiTokenType, OcpiWhitelistType, OcpiProfileType, OcpiChargingRateUnit,
-  operate, OperationKind, ProtocolGroup, readClock, readEquipment, readReport,
-  release_manifest, StrategyControl, TICK_HZ, TrafficProfile,
+  OfflineReason, operate, OperationKind, ProtocolGroup, readClock, readEquipment, readReport,
+  release_manifest, setBreaker, StrategyControl, TICK_HZ, TrafficProfile,
 } from '@kwt/host/node'
 
 const schema = JSON.parse(readFileSync(new URL(import.meta.resolve('@kwt/host/schema.json'))))
@@ -194,6 +194,140 @@ test('a connected breaker controls the same installation as the OCPP adapter', t
   assert.equal(boot, OcppAction.BootNotification)
   assert.equal(payload.reason, 'PowerUp')
 })
+
+// One charger on a deterministic site, a CSMS that accepts everything, and a
+// host that opens and closes the socket only from reachable().
+function powerRig(t, version) {
+  const company = createCompany({ networkId: 'depot', epoch: '2027-12-31T12:00:00Z', sites: [{
+    site: 1, layout: Layout.FirstStreet, start: 43200, supervised: true, random_faults: false,
+    traffic_profile: TrafficProfile.Accelerated, arrivals_until: 1,
+  }] })
+  company.step(1)
+  const group = ProtocolGroup.attach(company, { ocpp: version })
+  t.after(() => group.free())
+  const [station] = group.stations
+  const rig = { company, station, charger: readEquipment(company)[0].id, sent: [], closed: [], open: true }
+  rig.site = () => JSON.parse(company.advance(0)).sites[0]
+  rig.port = () => rig.site().outlets[0]
+  const answer = action => {
+    const accepted = { status: 'Accepted' }
+    const currentTime = readClock(company).utc
+    if (action === OcppAction.BootNotification) return { ...accepted, interval: 30, currentTime }
+    if (action === OcppAction.Heartbeat) return { currentTime }
+    if (action === OcppAction.Authorize) return version === OcppVersion.V16 ? { idTagInfo: accepted } : { idTokenInfo: accepted }
+    if (action === OcppAction.StartTransaction) return { transactionId: 73, idTagInfo: accepted }
+    return {}
+  }
+  const service = () => {
+    for (let n = 0; n < 256; n++) {
+      group.sync()
+      const commands = group.take(station)
+      for (const { id } of commands) {
+        assert.notEqual(group.execute(station, id, true).status, CommandStatus.Rejected)
+        group.complete(station, id)
+      }
+      const frames = takeOcpp(station)
+      if (!frames.length && !commands.length) return
+      for (const [, id, action, body] of frames) {
+        rig.sent.push({ action, body })
+        receiveOcpp(station, [OcppMessageType.CallResult, id, answer(action)])
+      }
+    }
+    assert.fail('station did not settle')
+  }
+  // The host's part. Never disconnect for a power cut and never drop the queue.
+  rig.tick = () => {
+    service()
+    if (rig.open && !station.reachable()) {
+      rig.closed.push(station.offline_reason())
+      station.disconnected()
+      rig.open = false
+    } else if (!rig.open && station.reachable()) {
+      assert.equal(station.offline_reason(), undefined)
+      station.connected()
+      rig.open = true
+    }
+    service()
+  }
+  rig.until = (predicate, label) => {
+    for (let i = 0; i < 3600 && !predicate(); i++) {
+      company.step(1)
+      rig.tick()
+    }
+    assert.ok(predicate(), label)
+  }
+  rig.count = action => rig.sent.filter(m => m.action === action).length
+  rig.ended = ({ action, body }) => action === OcppAction.StopTransaction || body.eventType === 'Ended'
+  rig.build = (tool, tile) => executeGame(company, {
+    network_id: 'depot', site: 1, installation: rig.site().installation,
+    action: { kind: ActionKind.Build, tool, tile, kit: { finish: 0, swivel: false } },
+  })
+  station.connected()
+  rig.tick()
+  return rig
+}
+
+for (const version of Object.values(OcppVersion)) {
+  test(version + ' a breaker reboots the charger and a lost link only reconnects it', t => {
+    const power = powerRig(t, version)
+    power.until(() => power.port().wh > 10, 'the car charges')
+    const wh = power.port().wh
+    const at = power.sent.length
+    assert.equal(setBreaker(power.company, power.charger, true).status, CommandStatus.Applied)
+    power.tick()
+    // Silent at once, and the host knows why.
+    assert.deepEqual(power.closed, [OfflineReason.PowerOff])
+    assert.equal(power.station.powered(), false)
+    for (let i = 0; i < 5 * TICK_HZ; i++) {
+      power.company.step(1)
+      power.tick()
+    }
+    assert.equal(power.sent.length, at)
+    assert.equal(power.port().wh, wh)
+    assert.equal(setBreaker(power.company, power.charger, false).status, CommandStatus.Applied)
+    power.tick()
+    assert.ok(power.open)
+    const [boot] = power.sent.slice(at)
+    assert.equal(boot.action, OcppAction.BootNotification)
+    if (version === OcppVersion.V201) assert.equal(boot.body.reason, 'PowerUp')
+    assert.equal(power.count(OcppAction.BootNotification), 2)
+    const stops = power.sent.filter(power.ended)
+    assert.equal(stops.length, 1)
+    const [{ body: stop }] = stops
+    if (version === OcppVersion.V16) {
+      assert.deepEqual([stop.reason, stop.meterStop], ['PowerLoss', Math.round(wh)])
+    } else {
+      assert.equal(stop.transactionInfo.stoppedReason, 'PowerLoss')
+      assert.equal(stop.meterValue[0].sampledValue[0].value, Math.round(wh * 1000) / 1000)
+    }
+
+    const link = powerRig(t, version)
+    link.until(() => link.port().wh > 10, 'the car charges')
+    // Busy buildings around the lot drown out the charger's signal.
+    link.build(contract.BuildTool.AmenityWifiRestrooms, [0, 3])
+    link.build(contract.BuildTool.AmenityWifiRestrooms, [0, 6])
+    link.build(contract.BuildTool.AmenityRestaurant, [5, 0])
+    link.until(() => !link.open, 'the link drops')
+    assert.deepEqual(link.closed, [OfflineReason.LinkLost])
+    assert.ok(link.station.powered() && link.port().offline)
+    const before = link.sent.length
+    const { session } = link.port().contact
+    assert.notEqual(operate(link.company, { kind: OperationKind.Stop, session }).status, CommandStatus.Rejected)
+    link.until(() => link.port().receipts === 1, 'the car leaves')
+    assert.equal(link.sent.length, before)
+    link.build(contract.BuildTool.Sell, [0, 6])
+    link.until(() => link.open, 'the link returns')
+    // No new boot. The readings and the stop stored meanwhile go out in order.
+    assert.equal(link.count(OcppAction.BootNotification), 1)
+    const late = link.sent.slice(before)
+    const end = late.findIndex(link.ended)
+    assert.ok(end > 0)
+    const reading = version === OcppVersion.V16 ? OcppAction.MeterValues : OcppAction.TransactionEvent
+    assert.ok(late.slice(0, end).every(m => m.action === reading))
+    assert.equal(link.sent.filter(link.ended).length, 1)
+    assert.equal(link.station.offline_reason(), undefined)
+  })
+}
 
 test('a site publishes its forecast and preserves each writer’s grid limit', t => {
   const company = createCompany({ ...options, nowMs: now + (16 * 3600 - 1) * 1000 })

@@ -179,7 +179,7 @@ impl<O> Charger<O> {
             rated_power_kw: model.power_kw(),
             grid_position: Some(pad),
             tier: model.tier(),
-            connector_jam_chance: 0.02,
+            connector_jam_chance: 0.002,
             ..default()
         }
     }

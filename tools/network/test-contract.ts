@@ -8,6 +8,7 @@ import {
   type OcpiToken, type AttemptId,
   OCPP_MAX_STACK_LEVEL, PlayerInputKind, RESTART_TICKS, ResetMode, readClock, readEquipment, readReport, StrategyControl, TrafficProfile,
   HostSaveState, type HostSaveReport, type CommandOutcome, type GameCommand, type Intent, type SiteConfig,
+  OfflineReason, setBreaker, setMainBreaker,
 } from '@kwt/host'
 import { CampaignLocation, ControlRequest, LOCATION_INFO, type PollRequest } from '@kwt/host/contract'
 
@@ -94,8 +95,10 @@ const maxStack: 200 = OCPP_MAX_STACK_LEVEL
 const restartTicks: number = RESTART_TICKS
 const powered: boolean = station.powered()
 const reachable: boolean = station.reachable()
-operate(company, { kind: OperationKind.Breaker, charger, open: true })
-operate(company, { kind: OperationKind.MainBreaker, location: charger.location, open: false })
+const offline: OfflineReason | undefined = station.offline_reason()
+const lostPower: boolean = offline === OfflineReason.PowerOff
+const tripped: CommandOutcome = setBreaker(company, charger, true)
+setMainBreaker(company, charger.location, false)
 operate(company, { kind: OperationKind.PowerCycle, charger, mode: ResetMode.Immediate })
 executeGame(company, { ...command, charger_id: charger, action: {
   kind: ActionKind.Operate, input: { kind: PlayerInputKind.Breaker, outlet: 0, open: true },
@@ -104,6 +107,10 @@ executeGame(company, { ...command, charger_id: charger, action: {
 executeGame(company, { ...command, action: { kind: ActionKind.Operate, input: { kind: 'power_cycle', outlet: 0, mode: ResetMode.Immediate } } })
 // @ts-expect-error circuit operations need an explicit target state
 operate(company, { kind: OperationKind.Breaker, charger })
+// @ts-expect-error a breaker needs a stable charger identity
+setBreaker(company, 0, true)
+// @ts-expect-error offline reasons come from the contract
+const cut: boolean = station.offline_reason() === 'power_cut'
 const paused = operate(company, { kind: OperationKind.Limit, charger, kw: 0 })
 const tick: number = readClock(company).tick
 const profit: number = readReport(company).operating_profit_cents

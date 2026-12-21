@@ -1,14 +1,15 @@
 #![cfg(feature = "northstar")]
 //! Drivers with a target, a time budget and a car of a known model, on a
 //! running station.
+use bevy::prelude::{Entity, With};
 use kwt_engine::{
-    charger::{Charger, ConnectorStandard, OutletReceipt},
+    charger::{Charger, ConnectorStandard, FaultType, OutletReceipt},
     control::{ImportLimit, PowerConstraint},
     driver::{
         Architecture, ChargePlan, Driver, DriverState, PatienceLevel, TARGET_SOC, VehicleType,
     },
     handling::{ConnectorOperation, PlugPhase},
-    headless::{Layout, Maps, Station, StationCheckpoint, TrafficProfile},
+    headless::{AgreedRate, Layout, Maps, Station, StationCheckpoint, TrafficProfile},
     lifecycle::{DriverData, TrafficLevel},
     period::HZ,
     site::SiteId,
@@ -117,6 +118,136 @@ fn a_throttled_driver_pays_for_part_of_the_charge_and_frees_the_bay() {
     assert!((receipts(&mut s)[0].energy_kwh - 3.).abs() < 1e-4);
 }
 
+#[test]
+fn zero_power_timeout_only_bills_energy_delivered_before_the_pause() {
+    for pause_at_start in [false, true] {
+        let mut s = station(Layout::Express);
+        arrive(&mut s, 60., None);
+        let mut paused = pause_at_start;
+        if paused {
+            limit(&mut s, 0.);
+        }
+        let last = visit(&mut s, |s| {
+            if !paused && driver(s).is_some_and(|d| d.charge_received_kwh >= 0.5) {
+                limit(s, 0.);
+                paused = true;
+            }
+        });
+        assert_eq!(last.state, DriverState::LeftAngry);
+        assert!(last.zero_power_seconds >= 120.);
+        assert_eq!(last.unbilled_kwh(), 0.);
+        assert_eq!(s.site().sessions, 0);
+        let bills = receipts(&mut s);
+        if pause_at_start {
+            assert!(bills.is_empty());
+            assert_eq!(s.site().revenue, 0.);
+        } else {
+            assert_eq!(bills.len(), 1);
+            let r = &bills[0];
+            assert!(r.interrupted && r.revenue > 0.);
+            assert_eq!((r.serial, r.energy_kwh), (1, last.charge_received_kwh));
+            assert_eq!(s.site().revenue, f64::from(r.revenue));
+            assert_eq!(s.site().meter.energy.settled, f64::from(r.energy_kwh));
+        }
+    }
+}
+
+#[test]
+fn patience_expiring_mid_charge_closes_the_contract_at_the_agreed_rate() {
+    let mut s = station(Layout::Express);
+    arrive(&mut s, 60., None);
+    s.step();
+    let w = s.world_mut();
+    let car = w
+        .query_filtered::<Entity, With<Driver>>()
+        .single(w)
+        .unwrap();
+    w.entity_mut(car).insert(AgreedRate {
+        id: "fleet".into(),
+        price: 0.17,
+    });
+    let last = visit(&mut s, |s| {
+        if let Some(mut d) = s.world_mut().get_mut::<Driver>(car)
+            && d.state == DriverState::Charging
+            && d.charge_received_kwh >= 0.5
+        {
+            d.patience = 0.;
+        }
+    });
+    assert_eq!(last.state, DriverState::LeftAngry);
+    assert_eq!(last.unbilled_kwh(), 0.);
+    let bills = receipts(&mut s);
+    assert_eq!(bills.len(), 1);
+    let r = &bills[0];
+    assert!(r.interrupted && r.energy_kwh >= 0.5);
+    assert_eq!(r.contract.as_deref(), Some("fleet"));
+    assert_eq!(r.revenue, r.energy_kwh * 0.17);
+    assert_eq!(
+        (s.site().sessions, s.site().revenue),
+        (0, f64::from(r.revenue))
+    );
+    assert_eq!(
+        s.site().meter.energy.settled,
+        f64::from(last.charge_received_kwh)
+    );
+}
+
+#[test]
+fn a_second_outlet_only_bills_its_own_energy_after_a_fault() {
+    for lose_modules in [false, true] {
+        let mut s = station(Layout::Express);
+        arrive(&mut s, 60., None);
+        let mut first = None;
+        let mut second = None;
+        let last = visit(&mut s, |s| {
+            let Some(d) = driver(s) else { return };
+            if d.state != DriverState::Charging || second.is_some() {
+                return;
+            }
+            let unit = d.assigned_charger.unwrap();
+            if first.is_none() && d.charge_received_kwh >= 0.5 {
+                first = Some(unit);
+                s.world_mut()
+                    .get_mut::<Charger>(unit)
+                    .unwrap()
+                    .inject_fault(FaultType::CableDamage, 1.);
+            } else if first.is_some() && d.unbilled_kwh() >= 0.25 {
+                assert_ne!(Some(unit), first);
+                second = Some(unit);
+                if lose_modules {
+                    for m in &mut s.world_mut().get_mut::<Charger>(unit).unwrap().rack.modules {
+                        m.tripped = true;
+                    }
+                } else {
+                    limit(s, 0.);
+                }
+            }
+        });
+        let bill = |unit| {
+            s.world()
+                .get::<Charger>(unit)
+                .unwrap()
+                .receipt
+                .as_ref()
+                .unwrap()
+        };
+        let a = bill(first.unwrap());
+        let b = bill(second.expect("the driver should try the free charger"));
+        assert_eq!(last.state, DriverState::LeftAngry);
+        assert_eq!(last.unbilled_kwh(), 0.);
+        assert_eq!(last.zero_power_seconds >= 120., !lose_modules);
+        assert!(a.interrupted && b.interrupted);
+        assert_eq!((a.serial, b.serial, s.site().sessions), (1, 1, 0));
+        assert!((0.5..0.51).contains(&a.energy_kwh));
+        assert!((0.25..0.26).contains(&b.energy_kwh));
+        assert_eq!(a.energy_kwh + b.energy_kwh, last.charge_received_kwh);
+        assert_eq!(
+            s.site().revenue,
+            f64::from(a.revenue) + f64::from(b.revenue)
+        );
+    }
+}
+
 /// Cold slows every charger at the site. It is not this one's failure.
 #[test]
 fn deep_cold_does_not_drive_customers_away_from_a_healthy_charger() {
@@ -204,4 +335,41 @@ fn generated_cars_are_real_models_on_their_own_connector() {
             scope.spawn(move || watch(layout));
         }
     });
+}
+
+#[test]
+fn an_automatic_retry_or_real_replug_happens_before_the_only_sale() {
+    use kwt_engine::faults::Handshake;
+    for (roll, cycles) in [(0.005, 1), (0.018, 2)] {
+        let mut s = station(Layout::Express);
+        arrive(&mut s, 0.5, None);
+        s.step();
+        let w = s.world_mut();
+        for mut c in w.query::<&mut Charger>().iter_mut(w) {
+            c.next_connection_roll = Some(roll);
+        }
+        let mut retried = false;
+        let mut reseated = false;
+        let last = visit(&mut s, |s| {
+            if let Some(d) = driver(s) && d.handshake != Handshake::Initial {
+                assert_eq!(d.charge_received_kwh, 0.);
+                assert!(receipts(s).is_empty());
+                if !retried {
+                    let snap = serde_json::to_string(&s.checkpoint().unwrap()).unwrap();
+                    *s = Station::restore(Maps::Bundled, serde_json::from_str(&snap).unwrap()).unwrap();
+                }
+                retried = true;
+                reseated |= matches!(d.handshake, Handshake::Replug {..});
+            }
+        });
+        assert!(retried);
+        assert_eq!(reseated, cycles == 2);
+        assert_ne!(last.state, DriverState::LeftAngry);
+        assert_eq!(s.site().sessions, 1);
+        assert_eq!(receipts(&mut s).len(), 1);
+        let w = s.world_mut();
+        let unit = w.query::<&Charger>().iter(w).find(|c| c.receipt.is_some()).unwrap();
+        assert_eq!(unit.connectors.heads[0].cycles, cycles);
+        assert!(unit.current_fault.is_none());
+    }
 }

@@ -219,7 +219,6 @@ pub fn technician_repair_system(
     mut game: ResMut<GameState>,
     mut completion: CompletedRepairs,
     mut failed: MessageWriter<RepairFailedEvent>,
-    mut retry: MessageWriter<TechnicianDispatchEvent>,
     mut scripted: Option<ResMut<super::ScriptRandom>>,
     mut emotions: Query<&mut TechnicianEmotion>,
     (transforms, art, images): (
@@ -247,20 +246,14 @@ pub fn technician_repair_system(
     };
     let a = outcome.assignment;
     let reason = match outcome.result {
-        Attempt::Failed { labour, auto_retry } => {
+        Attempt::Failed { labour } => {
+            // Another visit waits for the player's approval.
             failed.write(RepairFailedEvent {
                 charger_entity: a.entity,
                 charger_id: outcome.charger_id.clone(),
                 repair_cost: labour,
                 failure_reason: get_failure_message(),
             });
-            if auto_retry {
-                retry.write(TechnicianDispatchEvent {
-                    request_id: a.id,
-                    charger_entity: a.entity,
-                    charger_id: outcome.charger_id,
-                });
-            }
             TechnicianEmotionReason::RepairFailed
         }
         Attempt::Repaired { .. } | Attempt::Serviced { .. } => {

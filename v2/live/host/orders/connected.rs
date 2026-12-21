@@ -29,6 +29,9 @@ fn request(target: Target, site: &network::Site, units: &Query<&Cabinet>) -> Opt
                 Request::Guard { outlet }
             }
         }
+        Target::Unit(id, Some(quote)) if quote.restarts() => Request::Restart {
+            outlet: outlet(id)?,
+        },
         Target::Unit(id, Some(quote)) => {
             let outlet = outlet(id)?;
             Request::Repair {

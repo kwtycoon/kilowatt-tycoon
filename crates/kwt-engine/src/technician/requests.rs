@@ -292,6 +292,20 @@ impl<R: LabourRate> RepairRequestRegistry<R> {
         true
     }
 
+    /// Failed visits waiting for the player to send someone again.
+    pub fn awaiting_approval(&self) -> impl Iterator<Item = &RepairRequest<R>> {
+        self.active()
+            .filter(|r| r.status == RepairRequestStatus::NeedsRetry)
+    }
+
+    /// The player agrees to another visit after a failed one. Admit the
+    /// returned dispatch as for a first visit. Nothing is charged until the
+    /// work is done.
+    pub fn approve_retry(&self, request_id: RepairRequestId) -> Option<TechnicianDispatchEvent> {
+        let request = self.get(request_id)?;
+        (request.status == RepairRequestStatus::NeedsRetry).then(|| request.dispatch())
+    }
+
     pub fn dispatch_costs_recorded(&self, request_id: RepairRequestId) -> bool {
         self.requests
             .get(&request_id)

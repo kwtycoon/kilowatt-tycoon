@@ -220,5 +220,36 @@ impl Station {
             };
             self.notify("StatusNotification", payload);
         }
+        if only.is_none() {
+            self.alert();
+        }
+    }
+    /// OCPP 2.0.1 sends a status without a reason, so a NotifyEvent tells
+    /// the central system which fault it is, and again once it clears. Only
+    /// the fault as it stands goes out: one that came and went without a
+    /// connection is never reported.
+    pub(super) fn alert(&mut self) {
+        if self.version != Version::V201
+            || !self.powered()
+            || !self.online()
+            || self.link.registration != Registration::Accepted
+            || self.alert.map(|a| a.fault) == self.fault
+        {
+            return;
+        }
+        if let Some(alert) = self.alert.take() {
+            self.event_ids += 1;
+            let event = v201::fault_event(alert.fault, self.event_ids, true, self.time());
+            self.notify("NotifyEvent", event);
+        }
+        if let Some(fault) = self.fault {
+            self.event_ids += 1;
+            let event = v201::fault_event(fault, self.event_ids, false, self.time());
+            self.notify("NotifyEvent", event);
+            self.alert = Some(station::Alert {
+                fault,
+                event_id: self.event_ids,
+            });
+        }
     }
 }

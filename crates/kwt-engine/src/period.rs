@@ -54,7 +54,7 @@ impl EnergyCarry {
     pub fn close(&mut self, world: &mut World, period: usize) -> f64 {
         let mut open = 0.;
         for d in world.query::<&Driver>().iter(world) {
-            if d.charge_received_kwh > 0.
+            if d.unbilled_kwh() > 0.
                 && !matches!(
                     d.state,
                     DriverState::Complete | DriverState::Leaving | DriverState::LeftAngry
@@ -62,7 +62,7 @@ impl EnergyCarry {
             {
                 let carry = self.0.entry(d.evcc_id.clone()).or_default();
                 let old: f64 = carry.iter().map(|(_, k)| k).sum();
-                let amount = (f64::from(d.charge_received_kwh) - old).max(0.);
+                let amount = (f64::from(d.unbilled_kwh()) - old).max(0.);
                 open += amount;
                 carry.push((period, amount));
             }
@@ -370,7 +370,7 @@ mod tests {
             ..default()
         };
         let mut c = Charger::<()>::default();
-        c.close_meter(&d, 2., 0.3, None);
+        c.close_meter(&mut d.clone(), 2., 0.3, None);
         c.session_start_game_time = Some(86390.);
         let unit = app.world_mut().spawn(c).id();
         let driver = app.world_mut().spawn(d.clone()).id();
@@ -401,7 +401,7 @@ mod tests {
         w.get_mut::<Driver>(driver).unwrap().state = DriverState::Leaving;
         w.get_mut::<Charger>(unit)
             .unwrap()
-            .close_meter(&d, 1., 0.3, None);
+            .close_meter(&mut d, 1., 0.3, None);
         for _ in 0..3 {
             periods.advance::<Lot>(&mut app, &mut tick, 0);
         }

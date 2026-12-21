@@ -1568,13 +1568,14 @@ fn sheet(p: &mut ChildSpawnerCommands, ui: &Style, s: &Session, small: bool, por
             .modules
             .iter()
             .take(w.power.spec.count)
-            .map(|m| m.heat)
-            .fold(0.0_f32, f32::max);
+            .max_by(|a, b| a.heat.total_cmp(&b.heat))
+            .copied()
+            .unwrap_or_default();
         ui.metric(
             p,
             "Hottest module",
-            format!("{:.0}% heat", 100. * peak),
-            if peak > 0.8 { GOLD } else { PAPER },
+            format!("{:.0}% heat", 100. * peak.heat),
+            if peak.cool_enough() { PAPER } else { GOLD },
         );
     } else if !s.paused
         && !s.travelling()

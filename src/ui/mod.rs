@@ -21,6 +21,7 @@
 pub mod achievement_modal;
 pub mod connector_status;
 pub mod demand_toasts;
+pub mod fault_text;
 pub(crate) mod feedback;
 pub use feedback::ControlFeedback;
 pub mod fire_toasts;
@@ -234,6 +235,11 @@ impl Plugin for UiPlugin {
                     toast::handle_toast_clicks.run_if(in_state(AppState::Playing)),
                     spawn_fault_toasts,
                     spawn_repair_failed_toasts,
+                    toast::approve_retry_clicks
+                        .before(toast::handle_toast_clicks)
+                        .run_if(in_state(AppState::Playing)),
+                    toast::spawn_restart_toasts,
+                    toast::spawn_site_link_toasts,
                     toast::spawn_achievement_toasts,
                     toast::spawn_fleet_terminated_toasts,
                     crate::systems::gameplay_tips::check_gameplay_tips,

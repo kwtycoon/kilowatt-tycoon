@@ -4,11 +4,89 @@ use super::*;
 use kwt_engine::{
     faults::Inspection,
     headless::{LabourPercent, StationRepairs},
-    technician::{FieldQuote, RepairRequestId},
+    charger::ServiceTask,
+    technician::{Estimate, FieldQuote, RepairRequestId, ServiceCall, ServiceSites},
 };
-use kwt_server::operations::Status;
+
+pub use kwt_engine::charger::RackWork;
+
+/// The client echoes the offer shown for this installation. The engine
+/// recomputes the job and Company rechecks the ceiling before accepting.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RackOffer {
+    pub work: RackWork,
+    pub revision: u64,
+    pub max_cents: u32,
+}
+
+fn labour_rate(hero: &Hero, station: &Station, outlet: usize, charger: ChargerId) -> LabourPercent {
+    let previous = hero.has_serviced(charger.serial).then_some(hero.kind);
+    let watching = station.entity(outlet)
+        .is_ok_and(|entity| hero.assignment.guards(charger.location, entity));
+    let quote = TechnicianRate::for_service(previous, Some(hero.kind), watching);
+    LabourPercent((quote.multiplier() * 100.).round() as u16)
+}
 
 impl Company {
+    pub(super) fn rack_offer(&self, site: u32, outlet: usize) -> Option<(RackOffer, Option<ServiceCall<LabourPercent>>)> {
+        let station = self.network.sites.get(&site)?;
+        let c = station.world().get::<Charger>(station.entity(outlet).ok()?)?;
+        let work = c.rack_work()?;
+        let revision = c.rack.revision;
+        if work == RackWork::Reset {
+            return Some((RackOffer { work, revision, max_cents: 0 }, None));
+        }
+        let view = station.observations().outlets.get(outlet)?;
+        if view.contact.is_some() || view.reservation.is_some() || view.withdrawing {
+            return None;
+        }
+        let policy = station.site().policy(SiteId(site));
+        let estimate = ServiceCall::quote(c, Estimate {
+            task: if work == RackWork::ServiceModules { ServiceTask::Power } else { ServiceTask::Filter },
+            head: c.inspection_head(),
+            add_guide: false,
+            guide_price: 0.,
+            cable_parts: 0.,
+            warranty: policy.warranty,
+            rate: labour_rate(self.campaign.heroes.get(&site)?, station, outlet, view.charger_id),
+            travel: self.network.technician_travel_seconds(site)?,
+        }, |seconds| policy.duration(seconds));
+        let max_cents = (estimate.total() * 100.).ceil() as u32;
+        Some((RackOffer { work, revision, max_cents }, Some(estimate)))
+    }
+
+    pub(super) fn service_rack(&mut self, charger: ChargerId, outlet: usize, offer: RackOffer)
+        -> Result<CommandStatus, &'static str>
+    {
+        let site = charger.location.0;
+        let (_, estimate) = self.rack_offer(site, outlet)
+            .filter(|(current, _)| *current == offer)
+            .ok_or("rack service changed")?;
+        if let Some(call) = estimate {
+            let committed: f32 = self.network.sites.values().map(|s| {
+                s.world().resource::<StationRepairs>().committed_cost()
+            }).sum();
+            if self.campaign.game.cash < committed + call.total() {
+                return Err("insufficient funds");
+            }
+            let status = self.network.book_service(charger, call)?;
+            self.campaign.game.record_dispatch();
+            self.account();
+            self.unlock();
+            Ok(status)
+        } else {
+            let station = self.network.sites.get_mut(&site).ok_or("unknown site")?;
+            let entity = station.entity(outlet)?;
+            station.world_mut().get_mut::<Charger>(entity).ok_or("missing charger")?.reset_modules()?;
+            self.network.refresh_charger(charger)?;
+            self.record(Some(site), Fact::RackReset(charger));
+            Ok(CommandStatus::Applied)
+        }
+    }
+
+
     pub(super) fn quote_repair(&mut self, site: u32, incident: u64) {
         let Some(station) = self.network.sites.get_mut(&site) else {
             return;
@@ -23,19 +101,12 @@ impl Company {
         else {
             return;
         };
-        let previous = hero
-            .serviced
-            .contains(&unit.charger_id.serial)
-            .then_some(hero.kind);
-        let watching = station
-            .entity(outlet)
-            .is_ok_and(|entity| hero.assignment.guards(SiteId(site), entity));
-        let quote = TechnicianRate::for_service(previous, Some(hero.kind), watching);
+        let rate = labour_rate(hero, station, outlet, unit.charger_id);
         let warranty = station.site().policy.repair.warranty;
         let mut registry = station.world_mut().resource_mut::<StationRepairs>();
         if let Some(request) = registry.get_mut(RepairRequestId(incident)) {
             request.field_quote.get_or_insert(FieldQuote {
-                rate: LabourPercent((quote.multiplier() * 100.).round() as u16),
+                rate,
                 warranty,
             });
         }
@@ -85,9 +156,14 @@ impl Company {
                     continue;
                 }
                 // Respect manual dispatch, cancellation, and host scheduling.
-                if self.network.calendar.orders.values().any(|job| {
-                    job.site == id && job.incident == incident && job.status != Status::NeedsRetry
-                }) {
+                // A failed visit waits for the player to approve another.
+                if self
+                    .network
+                    .calendar
+                    .orders
+                    .values()
+                    .any(|job| job.site == id && job.incident == incident)
+                {
                     continue;
                 }
                 needed.push((unit.charger_id, incident));

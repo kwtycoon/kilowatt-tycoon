@@ -149,11 +149,7 @@ pub fn day_ending_system(
         // Force-resolve any remaining blockers so the game cannot sit at 11:59 PM indefinitely.
         for mut transformer in &mut transformers {
             if transformer.on_fire {
-                transformer.on_fire = false;
-                transformer.destroyed = true;
-                transformer.firetruck_dispatched = false;
-                transformer.current_temp_c = transformer.ambient_temp_c + 10.0;
-                transformer.overload_seconds = 0.0;
+                transformer.extinguish();
                 warn!(
                     "Force-resolved fire on transformer at {:?} during day end",
                     transformer.grid_pos

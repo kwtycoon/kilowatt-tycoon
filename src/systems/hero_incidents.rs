@@ -457,7 +457,7 @@ fn field_work_needs_a_parked_cart_and_draws_one_kit_only_at_completion() {
 }
 
 #[test]
-fn low_cash_needs_new_approval_and_remote_faults_use_existing_actions() {
+fn low_cash_needs_new_approval_and_the_hero_restarts_software_faults_for_free() {
     let (mut app, id) = station();
     app.world_mut()
         .resource_mut::<GameState>()
@@ -481,13 +481,21 @@ fn low_cash_needs_new_approval_and_remote_faults_use_existing_actions() {
         .get_mut::<Charger>(id)
         .unwrap()
         .current_fault = Some(FaultType::PaymentError);
+    assert_eq!(HeroAssignment::repair_cost(cabinet(&app, id)), None);
+    assert!(HeroAssignment::can_restart(cabinet(&app, id)));
+    // No network is needed at the cabinet.
+    app.world_mut().get_mut::<Charger>(id).unwrap().link = kwt_engine::rf::LinkState::Offline;
     repair(&mut app, id);
-    step(&mut app, 8.);
+    step(&mut app, 1.);
+    assert!(hero(&app).restarting());
     assert_eq!(
         cabinet(&app, id).current_fault,
         Some(FaultType::PaymentError)
     );
-    assert_eq!(HeroAssignment::repair_cost(cabinet(&app, id)), None);
+    step(&mut app, 1.5);
+    assert_eq!(cabinet(&app, id).current_fault, None);
+    assert_eq!(cash(&app), 400.);
+    assert_eq!(hero(&app).activity, HeroActivity::Guarding);
 }
 
 #[test]

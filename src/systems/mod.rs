@@ -205,6 +205,7 @@ impl Plugin for SystemsPlugin {
                 (
                     spawn_broken_charger_icons,
                     update_broken_charger_icon_positions,
+                    sync_charger_badges,
                     spawn_frustration_indicators,
                     update_frustration_indicator_positions,
                     spawn_technician_sprite,

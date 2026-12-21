@@ -10,10 +10,10 @@ pub use idle::IdleCharge;
 mod power_rack;
 mod standard;
 pub use connector::{
-    CONTACT_NAMES, CONTACTS, CableMotion, Connectors, LeadWear, ServiceHold, ServiceTask,
+    CONTACT_NAMES, CONTACTS, CableMotion, Connectors, LeadWear, ReleaseRetry, ServiceHold, ServiceTask,
 };
 pub use power_rack::{
-    AirFilter, Conversion, LoadPulse, MODULES, PowerFlow, PowerModule, PowerRack, RackSpec,
+    AirFilter, Conversion, LoadPulse, MODULES, PowerFlow, PowerModule, PowerRack, RackSpec, RackWork,
 };
 pub use standard::{ConnectorStandard, LeadSet};
 
@@ -39,7 +39,8 @@ impl ChargerState {
             ChargerState::Available => "Available",
             ChargerState::Charging => "Charging",
             ChargerState::Warning => "Warning",
-            ChargerState::Offline => "Offline",
+            // A hardware fault. "Offline" means only a lost network link.
+            ChargerState::Offline => "Out of service",
             ChargerState::Disabled => "Disabled",
         }
     }
@@ -151,6 +152,31 @@ impl FaultType {
         )
     }
 
+    /// Odds the charger clears this fault by itself, once, before it raises
+    /// an alert: a retry and replug with the car, a terminal or firmware
+    /// restart, or an unplugged self-test after a ground fault.
+    pub fn self_recovery(&self) -> f32 {
+        match self {
+            FaultType::CommunicationError => 0.8,
+            FaultType::PaymentError | FaultType::FirmwareFault => 0.5,
+            FaultType::GroundFault => 0.3,
+            FaultType::StuckConnector | FaultType::CableDamage | FaultType::CableTheft => 0.,
+        }
+    }
+
+    /// Whether a working restart clears this fault. A soft restart reloads
+    /// the application but not the firmware.
+    pub fn cleared_by(&self, action: RemoteAction) -> bool {
+        !self.requires_technician()
+            && !(*self == FaultType::FirmwareFault && action == RemoteAction::SoftReboot)
+    }
+
+    /// The card terminal is not in the power path. A car that has started
+    /// can finish, and tokens can still be authorized over the network.
+    pub fn stops_charging(&self) -> bool {
+        *self != FaultType::PaymentError
+    }
+
     /// Get the charger state corresponding to this fault type
     pub fn to_charger_state(&self) -> ChargerState {
         match self {
@@ -187,12 +213,12 @@ impl ChargerTier {
         }
     }
 
-    /// Mean time between failures in game hours (higher = more reliable)
-    pub fn mtbf_hours(&self) -> f32 {
+    /// Build quality, on top of the model's own fault rate.
+    pub fn fault_multiplier(&self) -> f32 {
         match self {
-            ChargerTier::Value => 18.0,    // Fails multiple times per day
-            ChargerTier::Standard => 50.0, // Fails roughly every 2 game days
-            ChargerTier::Premium => 150.0, // Fails roughly every 6 game days
+            ChargerTier::Value => 1.2,
+            ChargerTier::Standard => 1.0,
+            ChargerTier::Premium => 0.7,
         }
     }
 
@@ -246,14 +272,23 @@ impl RemoteAction {
         }
     }
 
-    /// Base success rate (0.0 - 1.0)
+    /// Base success rate (0.0 - 1.0). About one restart in twenty fails.
     pub fn success_rate(&self) -> f32 {
         match self {
-            RemoteAction::SoftReboot => 1.0,
-            RemoteAction::HardReboot => 1.0,
+            RemoteAction::SoftReboot => 0.95,
+            RemoteAction::HardReboot => 0.95,
             RemoteAction::ReleaseConnector => 0.80,
             RemoteAction::Disable => 1.0,
-            RemoteAction::Enable => 0.95,
+            RemoteAction::Enable => 1.0,
+        }
+    }
+
+    /// How long a remote restart keeps the charger down, in game seconds
+    /// of connected play. Solo play uses [`crate::faults::VISIBLE_RESTART_SECS`].
+    pub fn restart_seconds(&self) -> f32 {
+        match self {
+            RemoteAction::HardReboot => 180.,
+            _ => 60.,
         }
     }
 }
@@ -323,9 +358,9 @@ pub struct Charger<O = ()> {
     /// Charger tier (affects reliability and efficiency)
     pub tier: ChargerTier,
     /// Cumulative operating hours (for MTBF calculation)
-    pub operating_hours: f32,
+    pub operating_hours: f64,
     /// Hours since last random fault (reset when fault occurs)
-    pub hours_since_last_fault: f32,
+    pub hours_since_last_fault: f64,
 
     // === Reliability & Fault Tracking ===
     /// Reliability score (0.0 - 1.0). Affects driver preference for this charger.
@@ -337,8 +372,11 @@ pub struct Charger<O = ()> {
     pub fault_detected_at: Option<f32>,
     /// Whether the current fault has been detected/notified to the player
     pub fault_is_detected: bool,
-    /// Reboot attempt counter for the current fault (reset on fault clear)
-    pub reboot_attempts: u8,
+    /// Monitoring's next step for this incident, including across a save.
+    pub recovery: crate::faults::Recovery,
+    /// The hardware transition and activity feed read this on the clearing tick.
+    #[serde(skip)]
+    pub automatic_fix: bool,
 
     // === KPI Tracking ===
     /// Total energy delivered by this charger (kWh)
@@ -366,6 +404,20 @@ pub struct Charger<O = ()> {
     // === Anti-theft ===
     /// Whether this charger has an anti-theft cable upgrade
     pub anti_theft_cable: bool,
+    /// A restart in progress. The charger takes no car until it ends.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub restart: Option<crate::faults::Restart>,
+    /// Switched off once the current car has finished and unplugged.
+    #[serde(default)]
+    pub disabling: bool,
+    /// The charger has yet to retry or self-test its current fault.
+    #[serde(default)]
+    pub self_test: Option<f32>,
+    /// Prepared once by the host's seeded incident stream. None on
+    /// scripted stations and during the first-day tutorial.
+    pub next_connection_roll: Option<f32>,
+    /// A single incompatible vehicle is insufficient to condemn the unit.
+    pub failed_vehicle: Option<String>,
 }
 
 impl<O> Default for Charger<O> {
@@ -409,7 +461,8 @@ impl<O> Default for Charger<O> {
             fault_occurred_at: None,
             fault_detected_at: None,
             fault_is_detected: true, // No fault = nothing to detect
-            reboot_attempts: 0,
+            recovery: default(),
+            automatic_fix: false,
             total_energy_delivered_kwh: 0.0,
             energy_delivered_kwh_today: 0.0,
             session_count: 0,
@@ -420,6 +473,11 @@ impl<O> Default for Charger<O> {
             total_ad_revenue: 0.0,
             pending_ad_revenue: 0.0,
             anti_theft_cable: false,
+            restart: None,
+            disabling: false,
+            self_test: None,
+            next_connection_roll: None,
+            failed_vehicle: None,
         }
     }
 }
@@ -489,8 +547,25 @@ impl<O> Charger<O> {
         }
     }
 
+    /// A new car needs a working charger that can reach its network to
+    /// authorize the driver.
     pub fn can_accept_driver(&self) -> bool {
         self.state() == ChargerState::Available
+            && self.link != LinkState::Offline
+            && self.restart.is_none()
+            && !self.disabling
+    }
+
+    /// An approved app or RFID token bypasses the card reader only.
+    pub fn accepts_token(&self) -> bool {
+        self.can_accept_driver() || (self.current_fault == Some(FaultType::PaymentError)
+            && !self.is_disabled && !self.disabling && !self.isolated
+            && !self.is_charging && !self.is_restarting() && !self.rack_offline()
+            && self.link != LinkState::Offline)
+    }
+
+    pub fn can_book_token(&self) -> bool {
+        !self.reserved_for_service() && self.accepts_token()
     }
 
     /// A Garage reservation holds the next booking. The driver already
@@ -509,7 +584,13 @@ impl<O> Charger<O> {
     /// This is the single source of truth for operational status.
     /// An empty conversion path cannot supply a customer.
     pub fn can_deliver_power(&self) -> bool {
-        !self.is_disabled && !self.isolated && self.current_fault.is_none() && !self.rack_offline()
+        !self.is_disabled
+            && !self.isolated
+            && !self.rack_offline()
+            && self.restart.is_none()
+            && self
+                .current_fault
+                .is_none_or(|fault| self.is_charging && !fault.stops_charging())
     }
 
     /// Check if the charger is currently operational and actively charging.
@@ -535,23 +616,19 @@ impl<O> Charger<O> {
         (self.connector_jam_chance * self.tier.jam_multiplier() * wear).clamp(0.0, 1.0)
     }
 
-    /// Get effective action success rate (base + tier bonus)
+    /// Get effective action success rate (base + tier bonus). Switching a
+    /// charger on or off always works.
     pub fn effective_action_success(&self, action: RemoteAction) -> f32 {
+        if action != RemoteAction::ReleaseConnector {
+            return action.success_rate();
+        }
         (action.success_rate() + self.tier.action_success_bonus()).clamp(0.0, 1.0)
     }
 
-    /// Calculate probability of a random fault occurring this tick.
-    /// Based on exponential distribution with MTBF, scaled by cumulative wear.
-    /// Wear uses a saturating exponential curve that caps at ~3x base rate,
-    /// preventing runaway fault cascades at high operating hours.
+    /// Odds of a random fault in this interval. An ageing unit fails up to
+    /// half again as often as a new one.
     pub fn fault_probability(&self, delta_hours: f32) -> f32 {
-        let mtbf = self.tier.mtbf_hours();
-        if mtbf <= 0.0 || delta_hours <= 0.0 {
-            return 0.0;
-        }
-        let wear_ratio = self.operating_hours / mtbf;
-        let wear_multiplier = 1.0 + 2.0 * (1.0 - bevy::math::ops::exp(-0.5 * wear_ratio));
-        (delta_hours / mtbf * wear_multiplier).min(0.25)
+        self.fault_probability_at(crate::faults::FaultPace::Solo, delta_hours).min(0.25) as f32
     }
 
     /// Calculate the real power (kW) drawn from the grid for a given output power.

@@ -96,7 +96,10 @@ stateDiagram-v2
     Frustrated --> Arriving: Moves to another charger
     Charging --> Complete: Energy delivered, or time budget spent
     Complete --> Leaving: Plug stowed
-    Charging --> LeftAngry: Fault, stop, 2 min without power or far too slow, or out of patience
+    Charging --> WaitingForCharger: First fault or restart ends the charge
+    WaitingForCharger --> Arriving: One free compatible alternative
+    WaitingForCharger --> LeftAngry: No alternative or out of patience
+    Charging --> LeftAngry: Second fault, stop, 2 min without useful power or far too slow, or out of patience
     Queued --> LeftAngry: Out of patience
     Frustrated --> LeftAngry: Out of patience
     Leaving --> [*]
@@ -124,9 +127,9 @@ A further state, `WaitingForCharger`, covers drivers parked at a charger that is
 | Finished, or time budget spent | Billed |
 | Gave up on slow charging | Billed, but not counted as a completed session |
 | Remote or operator stop | Billed, but not counted as a completed session |
-| Charger fault, out of patience, or 120 seconds at zero power | **Free** |
+| Charger fault, restart, out of patience, or 120 seconds without useful power | Billed once for the energy delivered on that outlet. No completed session credit |
 
-> **Pausing a charge loses the customer, by design.** Real drivers don't wait around at a charger that gives no power. A suspended session, or a 0 kW limit from a CSMS, counts towards the 120 seconds, and then the driver leaves without paying. [NETWORK_INTERFACE.md](NETWORK_INTERFACE.md) says a suspended session holds until it is resumed, so that guide needs updating.
+A [pause or a 0 kW limit](NETWORK_INTERFACE.md) counts toward the same 120 game seconds below 0.1 kW. Useful power resets the timer. When the driver gives up, the outlet closes the meter at the rates in effect during delivery. A driver who received no energy owes nothing. After a fault, a [second charger](CHARGER_FAULTS.md#recovery-matrix) bills only its share.
 
 ## Maps and driving
 

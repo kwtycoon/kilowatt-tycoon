@@ -17,6 +17,6 @@ pub mod observation;
 #[cfg(feature = "host")]
 pub mod player;
 #[cfg(feature = "host")]
-pub use company::{Action, Company, CompanyFrame, GameCommand, Hero, Order, Property};
+pub use company::{Action, Company, CompanyFrame, GameCommand, Hero, Order, Property, RackOffer, RackWork};
 #[cfg(feature = "host")]
 pub use observation::Snapshot;

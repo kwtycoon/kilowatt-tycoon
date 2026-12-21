@@ -211,7 +211,7 @@ pub fn hacker_spawn_system(
         return;
     }
 
-    if game_clock.day <= 1 {
+    if game_clock.campaign_day() <= 1 {
         return;
     }
 

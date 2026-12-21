@@ -4,7 +4,7 @@ import type {
   NetworkId, OcpiCommand, OcpiConfig, OcpiRequest, OcpiResponse, OcppAction, OcppHostAction,
   AttemptId, OcpiCdr, OcpiChargingPreferences, OcpiChargingProfile, OcpiLocation, OcpiMethod,
   OcpiModule, OcpiQuery, OcpiSession, OcpiStartSession, OcpiTariff, OcpiToken, OcpiTokenIdentity,
-  OcppMessageType, OcppVersion, Operation, PollRequest, PollResponse, Scenario, SiteConfig,
+  OcppMessageType, OcppVersion, Operation, PollRequest, PollResponse, Scenario, SiteConfig, SiteId,
 } from './contract.mjs'
 
 export const HostSaveState: Readonly<{ Failed: 'failed', Retrying: 'retrying', Stored: 'stored' }>
@@ -35,6 +35,10 @@ export function pollPlayer(company: GameCompany, token: string, nowMs: number, r
 export function executeGame(company: GameCompany, command: GameCommand): CommandOutcome
 /** Trusted operator decisions only. Do not expose this entry point to player requests. */
 export function operate(company: GameCompany, operation: Operation): CommandOutcome
+/** Open (`true`) or close (`false`) one charger's breaker. Trusted hosts only. */
+export function setBreaker(company: GameCompany, charger: ChargerId, open: boolean): CommandOutcome
+/** Open (`true`) or close (`false`) a location's main breaker. Trusted hosts only. */
+export function setMainBreaker(company: GameCompany, location: SiteId, open: boolean): CommandOutcome
 export function createStation(company: GameCompany, charger: ChargerId, version: OcppVersion): OcppStation
 
 export type OcppFrame =

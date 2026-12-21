@@ -478,10 +478,9 @@ fn test_grid_import_export_with_bess_discharge() {
 // ============ ChargerTier Tests ============
 
 #[test]
-fn test_charger_tier_mtbf() {
-    // Value has lower MTBF (fails more often)
-    assert!(ChargerTier::Value.mtbf_hours() < ChargerTier::Standard.mtbf_hours());
-    assert!(ChargerTier::Standard.mtbf_hours() < ChargerTier::Premium.mtbf_hours());
+fn test_charger_tier_fault_multiplier() {
+    assert!(ChargerTier::Value.fault_multiplier() > ChargerTier::Standard.fault_multiplier());
+    assert!(ChargerTier::Standard.fault_multiplier() > ChargerTier::Premium.fault_multiplier());
 }
 
 #[test]

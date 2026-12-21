@@ -41,6 +41,7 @@ pub enum Fact {
         breaches: u32,
         fine: f32,
     },
+    RackReset(ChargerId),
     Service {
         charger: ChargerId,
         status: Status,
@@ -233,7 +234,7 @@ impl Company {
                     | ChargerStatusChanged { .. }
                     | FaultRaised { .. }
                     | FaultCleared {
-                        reported: false, ..
+                        reported: false, automatic: false, ..
                     } => continue,
                     _ => log.record(
                         n,

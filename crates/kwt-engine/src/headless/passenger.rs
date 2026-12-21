@@ -46,7 +46,10 @@ impl<O: Send + Sync + 'static> Passengers<'_, '_, O> {
                     .insert(Handoff::new(Timing::new(2.25, 2., 1.5)));
                 continue;
             };
-            let release = op.should_release(d, &mut action.powered, unit.can_accept_driver());
+            let release = op.should_release(d, &mut action.powered, unit.accepts_token());
+            if op.phase == PlugPhase::Stuck {
+                unit.retry_release(delta, now);
+            }
             if release {
                 unit.report_stuck_connector(now);
             }

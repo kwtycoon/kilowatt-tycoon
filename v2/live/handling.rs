@@ -457,12 +457,20 @@ fn advance(
         visit.seen = true;
         let mut returning = false;
         if let Some(mut op) = operation {
-            let release = op.should_release(d, &mut visit.powered, unit.can_accept_driver());
+            let release = op.should_release(d, &mut visit.powered, unit.accepts_token());
             let elapsed = if reset { 0. } else { dt };
             let was = op.phase;
             let mut phase = was;
             visit.latch.approach_rate = None;
-            if live && phase == PlugPhase::Stuck && unit.connectors.jammed {
+            if phase == PlugPhase::Stuck && unit.retry_release(elapsed, clock.total_game_time) {
+                commands.write_message(kilowatt_tycoon::events::ChargerFaultEvent {
+                    charger_entity: pad,
+                    charger_id: unit.id.clone(),
+                    fault_type: kilowatt_tycoon::components::FaultType::StuckConnector,
+                    auto_remediated: false,
+                });
+            }
+            if live && phase == PlugPhase::Stuck && unit.connectors.jammed && unit.connectors.retry.is_none() {
                 let stance = visit.plan.service_stance();
                 let worker = match crew.present(&scene, pad, stance) {
                     Some(rescue::Arrival::Near(rate)) => {

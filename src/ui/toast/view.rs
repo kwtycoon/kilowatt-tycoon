@@ -104,6 +104,7 @@ impl Face<'_> {
             }
             NoticeAction::Sell(_) => "Sell to grid".into(),
             NoticeAction::Inspect(_) => "View charger".into(),
+            NoticeAction::Retry(_, labour) => format!("Send again · ${labour:.0}"),
             NoticeAction::MuteTips => "Turn off tips".into(),
         };
         let mut button = p.spawn((
@@ -128,8 +129,14 @@ impl Face<'_> {
                 self.tone
             }),
         ));
-        if let NoticeAction::Inspect(charger) = action {
-            button.insert(FaultRow(charger));
+        match action {
+            NoticeAction::Inspect(charger) => {
+                button.insert(FaultRow(charger));
+            }
+            NoticeAction::Retry(charger, _) => {
+                button.insert(super::RetryButton(charger));
+            }
+            _ => {}
         }
         #[cfg(feature = "v2")]
         if let NoticeAction::Station(link) = action {

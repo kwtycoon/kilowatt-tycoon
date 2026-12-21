@@ -400,27 +400,10 @@ pub fn update_power_panel_basic(
 
     // Transformer temp - find hottest transformer at this site
     let transformer_count = site_state.grid.transformer_count();
-    let hottest_temp = transformers
+    let hottest = transformers
         .iter()
         .filter(|t| t.site_id == site_state.id)
-        .map(|t| t.current_temp_c)
-        .fold(25.0_f32, |max, temp| max.max(temp));
-
-    // Fallback: if no transformer entities exist yet, estimate temperature
-    let temp = if transformers.iter().any(|t| t.site_id == site_state.id) {
-        hottest_temp
-    } else {
-        // Estimate based on load (fallback for when station not yet open)
-        let total_load = site_state.phase_loads.total_load();
-        let capacity = site_state.effective_capacity_kva();
-        let load_pct = if capacity > 0.0 {
-            total_load / capacity
-        } else {
-            0.0
-        };
-        let heat_multiplier = site_state.service_strategy.target_power_density.powf(1.3);
-        25.0 + (85.0 * load_pct * load_pct * heat_multiplier)
-    };
+        .max_by(|a, b| a.current_temp_c.total_cmp(&b.current_temp_c));
 
     for (mut text, mut color) in &mut transformer_label {
         if transformer_count == 0 {
@@ -428,6 +411,12 @@ pub fn update_power_panel_basic(
             *color = TextColor(colors::TEXT_SECONDARY);
             continue;
         }
+        let Some(bank) = hottest else {
+            **text = format!("{transformer_count} installed");
+            *color = TextColor(colors::TEXT_SECONDARY);
+            continue;
+        };
+        let temp = bank.current_temp_c;
         // Show count if multiple transformers
         if transformer_count > 1 {
             **text = format!("{transformer_count} installed  ·  {temp:.0} °C max");
@@ -435,9 +424,9 @@ pub fn update_power_panel_basic(
             **text = format!("{temp:.0} °C");
         }
 
-        if temp >= 90.0 {
+        if bank.is_critical() {
             *color = TextColor(Color::srgb(1.0, 0.2, 0.2));
-        } else if temp >= 75.0 {
+        } else if bank.is_warning() {
             *color = TextColor(Color::srgb(1.0, 0.6, 0.2));
         } else {
             *color = TextColor(colors::TEXT_PRIMARY);

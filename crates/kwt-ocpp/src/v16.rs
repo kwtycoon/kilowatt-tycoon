@@ -47,7 +47,8 @@ pub fn serialize_callresult(unique_id: &str, payload: &impl Serialize) -> String
     serde_json::to_string(&(CALL_RESULT, unique_id, payload_value)).unwrap_or_default()
 }
 
-/// Map equipment faults to their OCPP 1.6 error codes.
+/// Map equipment faults to their OCPP 1.6 error codes. Faults without a
+/// code of their own are `OtherError` with a ChargeX code.
 pub fn fault_to_ocpp_error(fault: kwt_server::FaultType) -> ChargePointErrorCode {
     use kwt_server::FaultType;
     match fault {
@@ -55,10 +56,8 @@ pub fn fault_to_ocpp_error(fault: kwt_server::FaultType) -> ChargePointErrorCode
         FaultType::PaymentError => ChargePointErrorCode::ReaderFailure,
         FaultType::FirmwareFault => ChargePointErrorCode::InternalError,
         FaultType::GroundFault => ChargePointErrorCode::GroundFailure,
-        FaultType::CableDamage | FaultType::StuckConnector => {
-            ChargePointErrorCode::ConnectorLockFailure
-        }
-        FaultType::CableTheft => ChargePointErrorCode::OtherError,
+        FaultType::StuckConnector => ChargePointErrorCode::ConnectorLockFailure,
+        FaultType::CableDamage | FaultType::CableTheft => ChargePointErrorCode::OtherError,
     }
 }
 

@@ -3,7 +3,7 @@ use super::{
     Expense, LabourRate, RepairLedger, RepairRequest, WarrantyTier, labour_bill, parts_bill,
 };
 use crate::{
-    charger::{Charger, ChargerType, FaultType, MODULES, PowerRack, ServiceTask},
+    charger::{Charger, ChargerType, FaultType, MODULES, ServiceTask},
     site::SiteId,
 };
 use bevy::prelude::default;
@@ -72,7 +72,7 @@ impl<R: LabourRate> ServiceCall<R> {
         let swivel = task == ServiceTask::Cable && add_guide;
         let spec = c.rack_spec();
         let replace_filter =
-            task == ServiceTask::Filter && c.rack.filter.embedded >= PowerRack::FILTER_SERVICE;
+            task == ServiceTask::Filter && c.rack.filter_needs_replacement();
         let modules = std::array::from_fn(|i| {
             task == ServiceTask::Power && i < spec.count && c.rack.modules[i].worn()
         });
@@ -225,12 +225,13 @@ impl<R: LabourRate> ServiceCall<R> {
         // Reset cool tripped drawers at commissioning. Wear, deliberate
         // standby and unaffected parts survive a cable or filter visit.
         let count = c.rack_spec().count;
+        if self.task != ServiceTask::Cable {
+            c.rack.revision = c.rack.revision.wrapping_add(1);
+        }
         for m in &mut c.rack.modules[..count] {
-            if m.tripped && m.heat <= 0.8 {
-                m.tripped = false;
-            }
-            if self.task == ServiceTask::Power {
-                m.isolated = false;
+            if m.tripped || self.task == ServiceTask::Power {
+                // A hot drawer remains latched until it has cooled.
+                let _ = m.reset();
             }
         }
         if extra > 0. {

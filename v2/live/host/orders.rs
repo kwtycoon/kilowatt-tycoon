@@ -100,6 +100,21 @@ pub(in crate::live) struct RepairQuote {
 }
 
 impl RepairQuote {
+    /// A free restart of the current software fault at the cabinet.
+    fn restart(c: &Charger) -> Option<Self> {
+        let fault = c.current_fault.filter(|_| HeroAssignment::can_restart(c))?;
+        (!c.is_restarting()).then_some(Self {
+            fault,
+            occurred_at: c.fault_occurred_at,
+            price: 0.,
+        })
+    }
+
+    /// A software fault is power-cycled, not repaired.
+    pub(in crate::live) fn restarts(&self) -> bool {
+        !self.fault.requires_technician()
+    }
+
     fn current(
         site: &SiteState,
         id: Entity,
@@ -150,6 +165,18 @@ pub(in crate::live) struct Orders<'w> {
     session: Option<Res<'w, kilowatt_tycoon::network::Session>>,
 }
 
+impl Orders<'_> {
+    /// A failed technician visit waits for the player to send another.
+    pub(in crate::live) fn awaiting_approval(&self, entity: Entity, charger: &Charger) -> bool {
+        if let Some(session) = &self.session {
+            return session.awaiting_repair_approval(charger.grid_position);
+        }
+        self.requests
+            .awaiting_approval()
+            .any(|r| r.charger_entity == entity)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::live) enum UnitOrder {
     Recall(&'static str),
@@ -160,6 +187,9 @@ pub(in crate::live) enum UnitOrder {
     BringCart,
     Restock(Spare),
     Repair(RepairQuote),
+    /// Power-cycle a software fault at the cabinet. Free, and it works
+    /// without a network connection.
+    Restart(RepairQuote),
     Short {
         price: f32,
         missing: rust_decimal::Decimal,
@@ -178,6 +208,7 @@ impl UnitOrder {
             Self::BringCart => format!("Bring cart with {name}   [H]"),
             Self::Restock(part) => format!("Restock {}   [H]", part.name().to_lowercase()),
             Self::Repair(quote) => format!("Repair with {name}   ·   ${:.0}   [H]", quote.price),
+            Self::Restart(_) => format!("Send {name} to restart   [H]"),
             Self::Short { missing, .. } => format!(
                 "{name}   ·   {} short for parts",
                 kilowatt_tycoon::ui::statement_dollars(missing)
@@ -294,6 +325,7 @@ impl Patrol {
                 format!("Free plug at bay {bay}")
             }
             (Target::Unit(_, None), Some(bay)) => format!("Guard bay {bay}"),
+            (Target::Unit(_, Some(q)), Some(bay)) if q.restarts() => format!("Restart bay {bay}"),
             (Target::Unit(_, Some(_)), Some(bay)) => format!("Repair bay {bay}"),
             _ => "Walking".into(),
         };
@@ -319,6 +351,7 @@ impl Patrol {
             return Some(match trip.target {
                 Target::Park(_) | Target::Locker => "Moving the cart".into(),
                 Target::Point(_) => "Moving".into(),
+                Target::Unit(_, Some(q)) if q.restarts() => "On the way to restart".into(),
                 Target::Unit(_, Some(_)) => "On the way to repair".into(),
                 Target::Unit(_, None) => "On the way to guard".into(),
             });
@@ -342,6 +375,10 @@ impl Patrol {
             HeroActivity::Repairing if hero.releasing_connector() => {
                 format!("Freeing connector   {:.0}%", 100. * hero.progress())
             }
+            HeroActivity::Repairing if hero.restarting() => format!(
+                "Restarting cabinet   {}%",
+                equipment::repair_percent(hero.progress())
+            ),
             HeroActivity::Repairing => format!(
                 "Repairing   {}%",
                 equipment::repair_percent(hero.progress())
@@ -387,6 +424,8 @@ impl Patrol {
         {
             return UnitOrder::Recall(if c.connectors.jammed {
                 "Stop helping"
+            } else if hero.restarting() {
+                "Stop restart"
             } else {
                 "Stop repair"
             });
@@ -403,6 +442,9 @@ impl Patrol {
             && kilowatt_tycoon::systems::garage::eligible(c)
         {
             return UnitOrder::Garage;
+        }
+        if let Some(quote) = RepairQuote::restart(c) {
+            return UnitOrder::Restart(quote);
         }
         if let Some(quote) =
             RepairQuote::current(site, entity, c, &orders.requests, orders.session.as_deref())
@@ -766,7 +808,9 @@ fn order(
             UnitOrder::TechnicianAssigned => patrol.notify("Technician already assigned"),
             UnitOrder::BringCart => patrol.next = Some(Target::Park(id)),
             UnitOrder::Restock(_) => patrol.next = Some(Target::Locker),
-            UnitOrder::Repair(quote) => patrol.next = Some(Target::Unit(id, Some(quote))),
+            UnitOrder::Repair(quote) | UnitOrder::Restart(quote) => {
+                patrol.next = Some(Target::Unit(id, Some(quote)))
+            }
             UnitOrder::Short { .. } => patrol.notify("Not enough cash for parts"),
             UnitOrder::Garage => return, // The Garage owns eligible cable jobs.
         }
@@ -1494,14 +1538,16 @@ pub(in crate::live) fn advance(
             if handling.service_stance(id).is_none() {
                 pose.rotation = arrived.facing.unwrap();
             }
+            // A restart needs no parts or cart, only the same software fault.
             if let Some(quote) = repair
                 && let Some(c) = charger(id)
                 && c.current_fault == Some(quote.fault)
-                && site.parts_cart.at(c.grid_position)
-                && Spare::for_fault(quote.fault).is_none_or(|p| site.parts_cart.has(p))
                 && c.fault_occurred_at == quote.occurred_at
-                && RepairQuote::current(site, id, c, &requests, None)
-                    .is_some_and(|q| q.price <= quote.price)
+                && (RepairQuote::restart(c) == Some(quote)
+                    || site.parts_cart.at(c.grid_position)
+                        && Spare::for_fault(quote.fault).is_none_or(|p| site.parts_cart.has(p))
+                        && RepairQuote::current(site, id, c, &requests, None)
+                            .is_some_and(|q| q.price <= quote.price))
             {
                 hero.assign_repair(site.id, id);
             } else {
@@ -1558,6 +1604,56 @@ mod tests {
         assert!(game.ledger.shortfall(200.).is_none());
         game.ledger.reset(-1.);
         assert!(game.ledger.shortfall(0.).is_none());
+    }
+
+    #[test]
+    fn a_software_fault_sends_the_hero_to_restart_for_free_even_offline() {
+        use bevy::ecs::system::RunSystemOnce;
+        use kwt_engine::rf::LinkState;
+
+        let mut world = World::new();
+        world.init_resource::<TechnicianState>();
+        world.init_resource::<HeroAssignment>();
+        world.init_resource::<GameState>();
+        world.init_resource::<RepairRequestRegistry>();
+        world.resource_mut::<GameState>().ledger.reset(0.);
+        let site = authored_site(SiteArchetype::ParkingLot);
+        let id = world.spawn_empty().id();
+        let mut c = Charger {
+            current_fault: Some(FaultType::PaymentError),
+            fault_occurred_at: Some(12.),
+            link: LinkState::Offline,
+            ..default()
+        };
+        let offer = |world: &mut World, c: Charger| {
+            let site = site.clone();
+            world
+                .run_system_once(move |orders: Orders| {
+                    Patrol::default().command(id, &c, &site, &orders)
+                })
+                .unwrap()
+        };
+        let UnitOrder::Restart(quote) = offer(&mut world, c.clone()) else {
+            panic!("a software fault offers a restart");
+        };
+        assert!(quote.restarts() && quote.price == 0.);
+        assert_eq!(
+            UnitOrder::Restart(quote).title(CharacterKind::Mallard),
+            "Send Mallard to restart   [H]"
+        );
+        // A remote restart already running needs no visit.
+        c.restart = Some(kwt_engine::faults::Restart {
+            action: kwt_engine::charger::RemoteAction::SoftReboot,
+            remaining_secs: 1.,
+            total_secs: 2.,
+            clears: true,
+            automatic: false,
+        });
+        assert!(matches!(offer(&mut world, c.clone()), UnitOrder::Guard));
+        // Hardware still needs parts, not a restart.
+        c.restart = None;
+        c.current_fault = Some(FaultType::GroundFault);
+        assert!(!matches!(offer(&mut world, c), UnitOrder::Restart(_)));
     }
 
     #[test]

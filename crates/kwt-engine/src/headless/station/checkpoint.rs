@@ -20,7 +20,7 @@ use rand_chacha::ChaCha12Rng;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const VERSION: u32 = 5;
+const VERSION: u32 = 6;
 
 /// The stream cursor counts 32-bit words, including a partially used block.
 #[derive(Serialize, Deserialize)]

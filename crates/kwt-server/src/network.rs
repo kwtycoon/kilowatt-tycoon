@@ -61,7 +61,43 @@ pub(super) fn cents(amount: f32) -> i64 {
     (posted_amount(amount) * 100.).round() as i64
 }
 
+fn technician_trip(
+    sites: &BTreeMap<u32, Station>,
+    plan: Option<&TechnicianPlan>,
+    origin: Option<u32>,
+    to: u32,
+) -> u64 {
+            if let Some(plan) = plan {
+                return if origin == Some(to) {
+                    0
+                } else {
+                    plan.travel_ticks
+                };
+            }
+            match origin {
+                None => BASE_TRAVEL_TIME as u64 * HZ,
+                Some(from) if from == to => 0,
+                Some(from)
+                    if sites[&from].config.layout.parking_lot()
+                        == sites[&to].config.layout.parking_lot() =>
+                {
+                    5 * 60 * HZ
+                }
+                Some(_) => 10 * 60 * HZ,
+            }
+}
+
 impl Network {
+    /// The current trip sets a price ceiling. A shared visit may cost less.
+    pub fn technician_travel_seconds(&self, site: u32) -> Option<f32> {
+        self.sites.get(&site)?;
+        let plan = self.scenario.as_ref().and_then(|s| s.technician.as_ref());
+        let origin = self.calendar.active.as_ref()
+            .map(|id| self.calendar.orders[id].site)
+            .or(self.calendar.location);
+        Some(technician_trip(&self.sites, plan, origin, site) as f32 / HZ as f32)
+    }
+
     pub fn new(configs: Vec<Config>) -> Result<Self, String> {
         Self::with_id(NetworkId::default(), configs)
     }
@@ -167,7 +203,17 @@ impl Network {
                     return Err("unknown incident");
                 }
                 let c = s.engine.world().get::<Charger>(s.entity(outlet)?).unwrap();
-                let fault = c.current_fault.ok_or("already repaired")?;
+                let request = s.world().resource::<StationRepairs>().get(RepairRequestId(incident))
+                    .ok_or("unknown incident")?;
+                let work = if let Some(call) = request.service {
+                    (call.work_seconds * HZ as f32).round().max(1.) as u64
+                } else {
+                    let fault = c.current_fault.ok_or("already repaired")?;
+                    s.site().fixed_repair_ticks.map(u64::from).unwrap_or_else(|| {
+                        let seconds = s.site().policy.repair.duration(fault.repair_duration_secs());
+                        (seconds * HZ as f32).ceil() as u64
+                    })
+                };
                 self.calendar.request(Order {
                     id: id.clone(),
                     site,
@@ -184,25 +230,23 @@ impl Network {
                     latest: 0,
                     eta: None,
                     attempt: 0,
-                    work: s
-                        .site()
-                        .fixed_repair_ticks
-                        .map(u64::from)
-                        .unwrap_or_else(|| {
-                            let seconds = s
-                                .site()
-                                .policy
-                                .repair
-                                .duration(fault.repair_duration_secs());
-                            (seconds * HZ as f32).ceil() as u64
-                        }),
+                    work,
                 })
             }
             Command::Dispatch {
                 ref id,
                 revision,
                 window,
-            } => self.calendar.schedule(id, revision, window),
+            } => {
+                self.calendar.schedule(id, revision, window)?;
+                if window.is_none() {
+                    let order = &self.calendar.orders[id];
+                    if let Some(s) = self.sites.get_mut(&order.site) {
+                        s.release_service(RepairRequestId(order.incident));
+                    }
+                }
+                Ok(())
+            }
             Command::Contract {
                 ref definition,
                 kwh,
@@ -275,26 +319,7 @@ impl Network {
         }
         let sites = &self.sites;
         let plan = self.scenario.as_ref().and_then(|s| s.technician.as_ref());
-        let travel = |origin: Option<u32>, to: u32| {
-            if let Some(plan) = plan {
-                return if origin == Some(to) {
-                    0
-                } else {
-                    plan.travel_ticks
-                };
-            }
-            match origin {
-                None => BASE_TRAVEL_TIME as u64 * HZ,
-                Some(from) if from == to => 0,
-                Some(from)
-                    if sites[&from].config.layout.parking_lot()
-                        == sites[&to].config.layout.parking_lot() =>
-                {
-                    5 * 60 * HZ
-                }
-                Some(_) => 10 * 60 * HZ,
-            }
-        };
+        let travel = |origin, to| technician_trip(sites, plan, origin, to);
         let valid = |o: &Order| {
             sites.get(&o.site).is_some_and(|s| {
                 s.incident(o.outlet) == Some(o.incident)
@@ -314,13 +339,7 @@ impl Network {
         };
         let from = self.calendar.location;
         if let Some(order) = self.calendar.advance(self.tick, shift_end, travel, valid) {
-            let transfer = plan.map_or(0, |t| {
-                if from == Some(order.site) {
-                    0
-                } else {
-                    t.travel_ticks
-                }
-            });
+            let transfer = travel(from, order.site);
             let station = self.sites.get_mut(&order.site).unwrap();
             if station.send_worker(order.outlet, order.incident).is_err() {
                 self.calendar
@@ -343,6 +362,17 @@ impl Network {
             }
         }
         for (&site, s) in &mut self.sites {
+            // A missed shift invalidates an elective quote, freeing the
+            // cabinet immediately for customers or a new booking.
+            let expired: Vec<_> = s.world().resource::<StationRepairs>().active()
+                .filter(|r| r.service.is_some() && r.status == RepairRequestStatus::OpenDiscovered)
+                .filter_map(|r| {
+                    let order = self.calendar.orders.get(&format!("repair-{site}-{}", r.id.0))?;
+                    matches!(order.status, Status::Cancelled | Status::Reschedule).then_some(r.id)
+                }).collect();
+            for id in expired {
+                s.release_service(id);
+            }
             let periods = s.engine.periods.len();
             s.engine
                 .world_mut()

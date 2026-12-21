@@ -197,6 +197,7 @@ impl Station {
         let pads = engine.site().pads.clone();
         let app = engine.app_mut();
         app.insert_resource(control::Mode(config.supervised))
+            .insert_resource(kwt_engine::headless::ExternalRestarts)
             .init_resource::<kwt_engine::control::VisitHolds>()
             .init_resource::<scenario::DueFaults>()
             .add_systems(

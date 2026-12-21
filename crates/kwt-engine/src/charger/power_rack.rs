@@ -2,6 +2,18 @@
 use super::{Charger, ChargerType};
 pub use crate::rack::*;
 
+/// The next useful intervention on this installation. The host decides
+/// whether the bay is occupied and prices the technician's work.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RackWork {
+    Reset,
+    ServiceModules,
+    CleanFilter,
+    ReplaceFilter,
+}
+
 impl<O> Charger<O> {
     pub fn rack_spec(&self) -> RackSpec {
         let count = match self.charger_type {
@@ -34,6 +46,53 @@ impl<O> Charger<O> {
     pub fn rack_offline(&self) -> bool {
         let count = self.rack_spec().count;
         count > 0 && self.rack.online(count) == 0
+    }
+
+    pub fn rack_work(&self) -> Option<RackWork> {
+        let count = self.rack_spec().count;
+        if count == 0 || self.is_restarting() || self.reserved_for_service()
+            || self.current_fault.is_some() || self.connectors.jammed
+        {
+            return None;
+        }
+        if self.cooled_trip() && self.link != crate::rf::LinkState::Offline
+            && !self.isolated && !self.is_disabled
+        {
+            return Some(RackWork::Reset);
+        }
+        if self.customer_blocks_work(None) {
+            return None;
+        }
+        let modules = &self.rack.modules[..count];
+        if self.rack.filter_due() {
+            return Some(if self.rack.filter_needs_replacement() {
+                RackWork::ReplaceFilter
+            } else {
+                RackWork::CleanFilter
+            });
+        }
+        modules.iter().any(|m| m.worn() || m.isolated).then_some(RackWork::ServiceModules)
+    }
+
+    /// Reset all cooled tripped drawers, without clearing thermal limits,
+    /// replacing worn parts or re-enabling a deliberately isolated branch.
+    pub fn reset_modules(&mut self) -> Result<(), &'static str> {
+        if self.rack_work() != Some(RackWork::Reset) {
+            return Err("no cooled module available for reset");
+        }
+        let count = self.rack_spec().count;
+        for m in &mut self.rack.modules[..count] {
+            if !m.isolated && m.can_reset() {
+                m.reset()?;
+            }
+        }
+        self.rack.revision = self.rack.revision.wrapping_add(1);
+        Ok(())
+    }
+
+    pub fn cooled_trip(&self) -> bool {
+        self.rack.modules[..self.rack_spec().count].iter()
+            .any(|m| !m.isolated && m.can_reset())
     }
 
     pub fn reset_readings(&mut self) {
@@ -241,6 +300,51 @@ mod tests {
         assert!(dirty.modules[0].limited && !swept.modules[0].limited);
         assert_eq!(dirty.modules[0].wear, swept.modules[0].wear);
         close(spec.convert(swept).capacity_kw, spec.nominal_kw());
+    }
+
+    #[test]
+    fn cleaning_recovers_capacity_under_continuous_full_demand() {
+        let spec = Charger::default().rack_spec();
+        let mut rack = PowerRack::default();
+        rack.filter.zones = [1.; 3];
+        let run = |rack: &mut PowerRack| {
+            for _ in 0..900 {
+                let flow = PowerFlow {
+                    slot_kw: rack.modules.map(|m| spec.slot_kw(m)),
+                    ..Default::default()
+                };
+                rack.run(spec, &flow, 1.);
+            }
+        };
+        run(&mut rack);
+        close(spec.convert(rack).capacity_kw, spec.nominal_kw() / 2.);
+        rack.filter.sweep();
+        assert!(rack.modules[0].limited, "a sweep must not bypass cooling");
+        run(&mut rack);
+        close(spec.convert(rack).capacity_kw, spec.nominal_kw());
+        assert!(!rack.modules[0].limited);
+    }
+
+    #[test]
+    fn cooled_reset_recovers_a_dead_rack_without_bypassing_limits_or_isolation() {
+        let mut unit = Charger::default();
+        let spec = unit.rack_spec();
+        unit.rack.modules[0] = PowerModule {
+            tripped: true, limited: true, heat: 1., ..Default::default()
+        };
+        unit.rack.modules[1].isolated = true;
+        assert!(unit.rack_offline() && !unit.cooled_trip());
+        assert!(unit.reset_modules().is_err());
+        assert_eq!(unit.rack.revision, 0);
+        unit.rack.run(spec, &PowerFlow::default(), 45.);
+        assert!(unit.rack_offline() && unit.cooled_trip());
+        unit.reset_modules().unwrap();
+        assert!(unit.can_book() && unit.rack.modules[1].isolated);
+        close(unit.conversion().capacity_kw, spec.nominal_kw() / 4.);
+        unit.rack.run(spec, &PowerFlow::default(), 300.);
+        close(unit.conversion().capacity_kw, spec.nominal_kw() / 2.);
+        assert!(unit.reset_modules().is_err());
+        assert_eq!(unit.rack.revision, 1);
     }
 
     #[test]

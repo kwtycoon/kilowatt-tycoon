@@ -8,6 +8,8 @@ use crate::events::{
 };
 use crate::resources::fleet::FleetContractTerminatedEvent;
 use crate::resources::{AchievementKind, GridEventType, SiteId, UpgradeId, WeatherType};
+use crate::ui::fault_text;
+use crate::ui::input::Interaction;
 
 mod feed;
 mod view;
@@ -55,6 +57,8 @@ pub enum NoticeKind {
     Save,
     Confirmed,
     Command,
+    /// The site's internet, never a fault.
+    Network,
     Activity,
 }
 
@@ -74,6 +78,7 @@ impl NoticeKind {
             Self::Save => "Company save",
             Self::Confirmed => "Power settings",
             Self::Command => "Station control",
+            Self::Network => "Network",
             Self::Activity => "Operations",
         }
     }
@@ -85,7 +90,7 @@ impl NoticeKind {
             Self::Fault => "wrench",
             Self::Fire => "flame",
             Self::Attack => "shield",
-            Self::Overload | Self::Save | Self::Command => "warning",
+            Self::Overload | Self::Save | Self::Command | Self::Network => "warning",
             Self::Protected => "protected",
             Self::Grid => "zap",
             Self::Tip => "help",
@@ -102,7 +107,9 @@ impl NoticeKind {
                 Color::srgb_u8(255, 137, 116)
             }
             Self::Protected | Self::Confirmed => Color::srgb_u8(114, 235, 185),
-            Self::Demand | Self::Fault | Self::Contract => Color::srgb_u8(255, 191, 95),
+            Self::Demand | Self::Fault | Self::Contract | Self::Network => {
+                Color::srgb_u8(255, 191, 95)
+            }
             Self::Badge(_) => Color::srgb_u8(255, 210, 100),
             Self::Grid | Self::Scenario | Self::Tip | Self::Activity => {
                 Color::srgb_u8(134, 209, 255)
@@ -113,7 +120,7 @@ impl NoticeKind {
     fn priority(self) -> u8 {
         match self {
             Self::Fire | Self::Overload => 0,
-            Self::Attack | Self::Save | Self::Fault | Self::Command => 1,
+            Self::Attack | Self::Save | Self::Fault | Self::Command | Self::Network => 1,
             Self::Demand | Self::Confirmed | Self::Contract | Self::Grid => 2,
             Self::Badge(_) => 3,
             Self::Scenario | Self::Protected => 4,
@@ -135,6 +142,8 @@ pub(crate) enum NoticeAction {
     Limit(f32),
     Sell(GridEventType),
     Inspect(Entity),
+    /// Approve a second technician visit to this charger at this labour cost.
+    Retry(Entity, f32),
     #[cfg(feature = "v2")]
     Station(crate::network::StationLink),
     #[cfg(feature = "v2")]
@@ -234,13 +243,17 @@ fn number(id: &str) -> &str {
 
 /// Aggregate the whole frame before issuing commands. Deferred spawns aren't
 /// queryable during this loop and used to create a pile of identical cards.
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_fault_toasts(
     mut commands: Commands,
     mut events: MessageReader<ChargerFaultEvent>,
     mut incidents: MessageReader<HackerAttackEvent>,
     existing: Query<(Entity, &FaultToast, &ToastNotification)>,
-    stations: Query<&BelongsToSite>,
-    container: Single<Entity, With<ToastContainer>>,
+    stations: Query<(&BelongsToSite, &crate::components::Charger)>,
+    profile: Option<Res<crate::resources::PlayerProfile>>,
+    clock: Res<crate::resources::GameClock>,
+    sites: Res<crate::resources::MultiSiteManager>,
+    mut container: Single<(Entity, &mut NoticeHistory), With<ToastContainer>>,
 ) {
     let cuts = incidents
         .read()
@@ -249,13 +262,23 @@ pub fn spawn_fault_toasts(
         .collect::<Vec<_>>();
     let mut groups = Vec::<(Option<SiteId>, u32, &ChargerFaultEvent)>::new();
     for event in events.read() {
-        if event.auto_remediated
-            || event.fault_type == FaultType::StuckConnector
+        let site = stations.get(event.charger_entity).ok().map(|s| s.0.site_id);
+        if event.auto_remediated {
+            let mut msg = ToastNotification::new(
+                NoticeKind::Activity,
+                format!("Charger {}", number(&event.charger_id)),
+                format!("{} cleared automatically", event.fault_type.display_name()),
+            );
+            msg.site = site;
+            let name = site.and_then(|id| sites.get_site(id)).map(|s| s.name.clone());
+            container.1.record(&msg, &clock, name, true);
+            continue;
+        }
+        if event.fault_type == FaultType::StuckConnector
             || (event.fault_type == FaultType::CableDamage && cuts.contains(&event.charger_entity))
         {
             continue;
         }
-        let site = stations.get(event.charger_entity).ok().map(|s| s.site_id);
         if let Some((_, n, last)) = groups.iter_mut().find(|g| g.0 == site) {
             *n += 1;
             *last = event;
@@ -273,7 +296,17 @@ pub fn spawn_fault_toasts(
         let bay = number(&last.charger_id);
         let fault = last.fault_type.display_name();
         let (title, detail) = if n == 1 {
-            (format!("Charger {bay} offline"), fault.to_string())
+            let hero = profile
+                .as_deref()
+                .map_or("your hero", fault_text::hero_name);
+            let detail = stations.get(last.charger_entity).map_or_else(
+                |_| fault_text::next_step(last.fault_type, false, hero),
+                |(_, c)| fault_text::fault_detail(c, last.fault_type, hero),
+            );
+            (
+                fault_text::fault_title(&format!("Charger {bay}"), last.fault_type),
+                detail,
+            )
         } else {
             (
                 format!("{n} charger faults"),
@@ -283,7 +316,7 @@ pub fn spawn_fault_toasts(
         let mut notice = ToastNotification::new(NoticeKind::Fault, title, detail)
             .with(NoticeAction::Inspect(last.charger_entity));
         notice.site = site;
-        let id = notice.post(&mut commands, *container);
+        let id = notice.post(&mut commands, container.0);
         commands.entity(id).insert(FaultToast(n));
     }
 }
@@ -295,10 +328,101 @@ pub fn spawn_repair_failed_toasts(
     container: Single<Entity, With<ToastContainer>>,
 ) {
     for event in events.read() {
+        // A second visit waits for the player. Nothing is charged until then.
         let mut msg = ToastNotification::new(
             NoticeKind::Fault,
-            format!("Charger {} repair failed", number(&event.charger_id)),
-            &event.failure_reason,
+            format!(
+                "Charger {} · Technician could not finish",
+                number(&event.charger_id)
+            ),
+            fault_text::retry_prompt(event.repair_cost),
+        )
+        .with(NoticeAction::Retry(event.charger_entity, event.repair_cost));
+        msg.site = stations.get(event.charger_entity).ok().map(|s| s.site_id);
+        msg.post(&mut commands, *container);
+    }
+}
+
+/// Marks the button that approves a second technician visit.
+#[derive(Component)]
+pub struct RetryButton(pub Entity);
+
+/// The player approves another visit from the notice. It is the same
+/// approval as the charger's Dispatch control.
+pub fn approve_retry_clicks(
+    buttons: Query<(&Interaction, &RetryButton), Changed<Interaction>>,
+    registry: Option<Res<crate::resources::RepairRequestRegistry>>,
+    mut jobs: MessageWriter<crate::events::TechnicianDispatchEvent>,
+    mut tips: ResMut<crate::systems::gameplay_tips::GameplayTipsState>,
+) {
+    let Some(registry) = registry else {
+        return;
+    };
+    for (interaction, button) in &buttons {
+        if *interaction == Interaction::Pressed
+            && let Some(job) = registry
+                .active_request_id_for_charger(button.0)
+                .and_then(|id| registry.approve_retry(id))
+        {
+            tips.manual_dispatches += 1;
+            jobs.write(job);
+        }
+    }
+}
+
+/// The whole site lost or regained its internet. One charger losing its
+/// link is shown only on that charger.
+pub fn spawn_site_link_toasts(
+    mut commands: Commands,
+    sites: Res<crate::resources::MultiSiteManager>,
+    mut seen: Local<std::collections::HashMap<SiteId, bool>>,
+    container: Single<Entity, With<ToastContainer>>,
+) {
+    for (&id, site) in &sites.owned_sites {
+        let down = site.rf_environment.internet_down;
+        let Some(was) = seen.insert(id, down) else {
+            continue;
+        };
+        if was == down {
+            continue;
+        }
+        let mut msg = if down {
+            ToastNotification::new(
+                NoticeKind::Network,
+                "Site offline",
+                "No new cars can start. Cars already charging finish.",
+            )
+        } else {
+            ToastNotification::new(
+                NoticeKind::Network,
+                "Site back online",
+                "New cars can start again",
+            )
+        };
+        msg.site = Some(id);
+        msg.post(&mut commands, *container);
+    }
+}
+
+/// Tell the player when a remote restart did not clear the fault.
+pub fn spawn_restart_toasts(
+    mut commands: Commands,
+    mut events: MessageReader<crate::events::RestartFinishedEvent>,
+    stations: Query<&BelongsToSite>,
+    profile: Option<Res<crate::resources::PlayerProfile>>,
+    container: Single<Entity, With<ToastContainer>>,
+) {
+    let hero = profile
+        .as_deref()
+        .map_or("your hero", fault_text::hero_name);
+    for event in events.read() {
+        let kwt_engine::faults::RestartOutcome::Failed(fault) = event.outcome else {
+            continue;
+        };
+        let mut msg = ToastNotification::new(
+            NoticeKind::Fault,
+            fault_text::fault_title(&format!("Charger {}", number(&event.charger_id)), fault),
+            fault_text::restart_failed(hero),
         )
         .with(NoticeAction::Inspect(event.charger_entity));
         msg.site = stations.get(event.charger_entity).ok().map(|s| s.site_id);
@@ -406,4 +530,106 @@ pub fn spawn_tip_toast(
         .post(commands, container);
     commands.entity(entity).insert(TipToast);
     entity
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::events::TechnicianDispatchEvent;
+    use crate::resources::{
+        MultiSiteManager, RepairRequestRegistry, RepairRequestSource, RepairRequestStatus,
+        SiteArchetype, SiteState,
+    };
+    use crate::systems::gameplay_tips::GameplayTipsState;
+
+    #[test]
+    fn a_second_visit_is_sent_only_when_the_player_approves() {
+        let mut app = App::new();
+        app.init_resource::<RepairRequestRegistry>()
+            .init_resource::<GameplayTipsState>()
+            .add_message::<TechnicianDispatchEvent>()
+            .add_systems(Update, approve_retry_clicks);
+        let charger = app.world_mut().spawn_empty().id();
+        let id = app
+            .world_mut()
+            .resource_mut::<RepairRequestRegistry>()
+            .create_or_update_for_fault(
+                charger,
+                "chg_1".into(),
+                SiteId(1),
+                FaultType::GroundFault,
+                0.,
+                RepairRequestSource::ManualDispatch,
+            );
+        let press = |app: &mut App| {
+            app.world_mut()
+                .spawn((Interaction::Pressed, RetryButton(charger)));
+            app.update();
+            app.world_mut()
+                .resource_mut::<Messages<TechnicianDispatchEvent>>()
+                .drain()
+                .map(|job| job.request_id)
+                .collect::<Vec<_>>()
+        };
+        // Nothing to approve until a visit has failed.
+        assert!(press(&mut app).is_empty());
+        app.world_mut()
+            .resource_mut::<RepairRequestRegistry>()
+            .set_status(id, RepairRequestStatus::NeedsRetry);
+        assert_eq!(press(&mut app), [id]);
+        assert_eq!(
+            app.world()
+                .resource::<GameplayTipsState>()
+                .manual_dispatches,
+            1
+        );
+    }
+
+    #[test]
+    fn only_the_whole_site_losing_its_internet_is_a_card() {
+        let mut app = App::new();
+        app.init_resource::<MultiSiteManager>()
+            .add_systems(Update, spawn_site_link_toasts);
+        app.world_mut().spawn(ToastContainer);
+        let id = SiteId(1);
+        let site = SiteState::new(
+            id,
+            SiteArchetype::GasStation,
+            "Test".into(),
+            500.,
+            1.,
+            1,
+            (10, 10),
+        );
+        app.world_mut()
+            .resource_mut::<MultiSiteManager>()
+            .owned_sites
+            .insert(id, site);
+        let cards = |app: &mut App| {
+            app.update();
+            let mut notices = app.world_mut().query::<&ToastNotification>();
+            notices
+                .iter(app.world())
+                .map(|n| n.headline().to_owned())
+                .collect::<Vec<_>>()
+        };
+        let down = |app: &mut App, value: bool| {
+            let mut sites = app.world_mut().resource_mut::<MultiSiteManager>();
+            sites
+                .owned_sites
+                .get_mut(&id)
+                .unwrap()
+                .rf_environment
+                .internet_down = value;
+        };
+        // Loading or joining is not a change.
+        down(&mut app, true);
+        assert!(cards(&mut app).is_empty());
+        down(&mut app, false);
+        assert_eq!(cards(&mut app), ["Site back online"]);
+        down(&mut app, true);
+        let mut shown = cards(&mut app);
+        shown.sort();
+        assert_eq!(shown, ["Site back online", "Site offline"]);
+    }
 }

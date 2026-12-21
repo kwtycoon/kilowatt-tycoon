@@ -9,7 +9,7 @@ use crate::{
     resources::*,
     ui::{
         AchievementModalState, NoticeHistory, NoticeKind, RecordsPage, ToastContainer,
-        ToastNotification, demand_toasts, fire_toasts,
+        ToastNotification, demand_toasts, fault_text, fire_toasts,
         toast::{self, NoticeAction},
     },
 };
@@ -52,7 +52,7 @@ pub(super) fn validate(frame: &Snapshot) -> Result<(), String> {
     for item in &company.activity {
         let valid = match &item.event {
             Fact::Station(e) => e.charger().is_none_or(|c| Some(c.location.0) == item.site),
-            Fact::Service { charger, .. } | Fact::IdleFee { charger, .. } => {
+            Fact::RackReset(charger) | Fact::Service { charger, .. } | Fact::IdleFee { charger, .. } => {
                 Some(charger.location.0) == item.site
             }
             Fact::Achievement(_) => item.site.is_none(),
@@ -82,6 +82,11 @@ fn station_label(id: ChargerId, site: &Site) -> String {
         .and_then(|i| site.property.cabinets.get(i))
         .map(|c| c.name.clone())
         .unwrap_or_else(|| format!("Charger {}", id.serial))
+}
+
+fn cabinet(id: ChargerId, site: &Site) -> Option<&crate::components::Charger> {
+    let index = site.outlets.iter().position(|o| o.charger_id == id)?;
+    site.property.cabinets.get(index)
 }
 
 fn limit(kw: Option<f32>) -> String {
@@ -144,10 +149,17 @@ fn station_notice(event: &Transition, site: &Site) -> Option<(ToastNotification,
             )
         }
         FaultDetected { charger, fault } => {
+            // Name the fault, never "offline". The cabinet says what
+            // happened to the car and whether a remote restart can arrive.
+            let hero = site.property.hero.kind.call_sign();
+            let detail = cabinet(*charger, site).map_or_else(
+                || fault_text::next_step(*fault, false, hero),
+                |c| fault_text::fault_detail(c, *fault, hero),
+            );
             let mut msg = ToastNotification::new(
                 NoticeKind::Fault,
-                format!("{label} offline"),
-                fault.display_name(),
+                fault_text::fault_title(&label, *fault),
+                detail,
             );
             if let Some(o) = site.outlets.iter().find(|o| {
                 o.charger_id == *charger && o.fault_reported && o.active_fault == Some(*fault)
@@ -158,6 +170,9 @@ fn station_notice(event: &Transition, site: &Site) -> Option<(ToastNotification,
                 )));
             }
             return Some((msg, true));
+        }
+        FaultCleared { automatic: true, fault, .. } => {
+            format!("{} cleared automatically", fault.display_name())
         }
         FaultCleared {
             reported: true,
@@ -190,12 +205,40 @@ fn station_notice(event: &Transition, site: &Site) -> Option<(ToastNotification,
             format!("{device} {}", if *open { "opened" } else { "closed" })
         }
         ChargerPowerChanged { reset: None, .. } => return None,
-        ChargerPowerChanged { powered, .. } => if *powered {
-            "Power restored"
-        } else {
-            "Restarting"
+        ChargerPowerChanged {
+            powered, charger, ..
+        } => {
+            // Power came back after a restart and the fault is still there.
+            let failed = site
+                .outlets
+                .iter()
+                .find(|o| o.charger_id == *charger && o.fault_reported)
+                .and_then(|o| Some((o.active_fault?, o.fault_revision)))
+                .filter(|_| *powered && cabinet(*charger, site).is_none_or(|unit| {
+                    unit.automatic_restart().is_none() && !unit.is_restarting()
+                }));
+            let Some((fault, revision)) = failed else {
+                let detail = if *powered {
+                    "Power restored"
+                } else {
+                    "Restarting"
+                };
+                return Some((
+                    ToastNotification::new(NoticeKind::Activity, label, detail),
+                    false,
+                ));
+            };
+            let hero = site.property.hero.kind.call_sign();
+            let msg = ToastNotification::new(
+                NoticeKind::Fault,
+                fault_text::fault_title(&label, fault),
+                fault_text::restart_failed(hero),
+            )
+            .with(NoticeAction::Station(StationLink::Fault(
+                *charger, revision,
+            )));
+            return Some((msg, true));
         }
-        .into(),
         ChargerReset { .. } => "Rebooted".into(),
         ReservationCreated { .. } => "Reserved".into(),
         ReservationEnded { reason, .. } => match reason {
@@ -317,6 +360,10 @@ fn format_notice(item: &Activity, site: Option<&Site>) -> Option<(ToastNotificat
                 true,
             )
         }
+        Fact::RackReset(charger) => (
+            ToastNotification::new(NoticeKind::Confirmed, station_label(*charger, site?), "Cooled modules reset"),
+            false,
+        ),
         Fact::Service { charger, status } => {
             let detail = match status {
                 Status::Requested => "Service requested",
@@ -324,7 +371,9 @@ fn format_notice(item: &Activity, site: Option<&Site>) -> Option<(ToastNotificat
                 Status::Travelling => "Technician on the way",
                 Status::OnSite => "Technician on site",
                 Status::Resolved => "Repair complete",
-                Status::NeedsRetry => "Repair failed. Book another visit.",
+                Status::NeedsRetry => {
+                    "Technician could not finish. Send again? Nothing is charged until you approve."
+                }
                 Status::Cancelled => "Job cancelled",
                 Status::Reschedule => "Choose another service time",
             };
@@ -494,9 +543,15 @@ pub(super) fn post_activity(
         }
         if !baseline && let Some(state) = tips.as_deref_mut() {
             match item.event {
-                Fact::Station(Transition::ChargerReset { .. }) => {
-                    state.manual_reboots = state.manual_reboots.saturating_add(1)
-                }
+                // Connected play shows a reboot as the power cycle.
+                Fact::Station(
+                    Transition::ChargerReset { .. }
+                    | Transition::ChargerPowerChanged {
+                        powered: false,
+                        reset: Some(_),
+                        ..
+                    },
+                ) => state.manual_reboots = state.manual_reboots.saturating_add(1),
                 Fact::Service {
                     status: Status::Approved,
                     ..

@@ -1,5 +1,52 @@
 //! OCPP 2.0.1 station messages.
+use kwt_server::FaultType;
 pub use rust_ocpp::v2_0_1::messages;
+use serde_json::{Value, json};
+
+/// Where the device model shows a fault, and its code. The codes match
+/// OCPP 1.6 error codes, or ChargeX codes where 1.6 has none.
+pub fn fault_variable(fault: FaultType) -> (&'static str, &'static str, &'static str) {
+    match fault {
+        FaultType::CommunicationError => ("Connector", "Problem", "EVCommunicationError"),
+        FaultType::PaymentError => ("TokenReader", "Problem", "ReaderFailure"),
+        FaultType::FirmwareFault => ("ChargingStation", "Problem", "InternalError"),
+        FaultType::GroundFault => ("RCD", "Tripped", "GroundFailure"),
+        FaultType::CableDamage => ("Connector", "Problem", "CX001"),
+        FaultType::StuckConnector => (
+            "ConnectorPlugRetentionLock",
+            "Problem",
+            "ConnectorLockFailure",
+        ),
+        FaultType::CableTheft => ("Connector", "Problem", "CX026"),
+    }
+}
+
+/// A NotifyEvent for a fault that was raised, or has `cleared`.
+pub fn fault_event(fault: FaultType, event_id: u32, cleared: bool, time: String) -> Value {
+    let (name, variable, code) = fault_variable(fault);
+    // The whole station has one card reader and one controller.
+    let component = match name {
+        "ChargingStation" | "TokenReader" => json!({"name": name}),
+        _ => json!({"name": name, "evse": {"id": 1}}),
+    };
+    json!({
+        "generatedAt": time,
+        "seqNo": 0,
+        "tbc": false,
+        "eventData": [{
+            "eventId": event_id,
+            "timestamp": time,
+            "trigger": "Alerting",
+            "actualValue": if cleared { "false" } else { "true" },
+            "techCode": code,
+            "techInfo": fault.display_name(),
+            "cleared": cleared,
+            "eventNotificationType": "HardWiredNotification",
+            "component": component,
+            "variable": {"name": variable},
+        }],
+    })
+}
 
 crate::wire::messages! {
     Authorize Adapter authorize AuthorizeRequest AuthorizeResponse;

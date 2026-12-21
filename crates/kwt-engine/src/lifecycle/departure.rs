@@ -1,10 +1,9 @@
 //! Time spent waiting, abandoned visits and release after settlement.
 use super::*;
-use crate::driver::{ConnectorOperation, VehicleMovement, VehicleType};
+use crate::driver::{ConnectorOperation, FaultRetry, VehicleMovement, VehicleType};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Completion {
-    Unpaid,
     Assisted,
     Normal,
 }
@@ -55,8 +54,11 @@ impl Driver {
         self.waiting_tile = None;
         queue.leave_all_queues(id);
     }
+    /// The charger this driver uses has failed. They look for another one
+    /// the first time, and leave after that.
     pub fn eject_on_fault(&mut self, id: Entity, unit: Entity) -> Option<DriverLeftEvent> {
         if self.assigned_charger != Some(unit)
+            || self.fault_retry == FaultRetry::Seeking
             || !matches!(
                 self.state,
                 DriverState::Charging | DriverState::WaitingForCharger
@@ -64,8 +66,24 @@ impl Driver {
         {
             return None;
         }
-        self.state = DriverState::LeftAngry;
-        Some(self.departure(id, 0.))
+        self.after_fault();
+        (self.state == DriverState::LeftAngry).then(|| self.departure(id, 0.))
+    }
+
+    /// A fault ended this driver's charge. Settle the meter first.
+    pub fn after_fault(&mut self) {
+        if self.fault_retry == FaultRetry::None {
+            self.fault_retry = FaultRetry::Seeking;
+            self.state = DriverState::WaitingForCharger;
+        } else {
+            self.state = DriverState::LeftAngry;
+        }
+        self.waiting_tile = None;
+    }
+
+    /// Billed for a charge a fault ended, and still on site to find another.
+    pub fn seeking_after_fault(&self) -> bool {
+        self.fault_retry == FaultRetry::Seeking && self.state == DriverState::WaitingForCharger
     }
 
     pub fn abandon(
@@ -91,13 +109,8 @@ impl Driver {
         }
     }
     /// The physical controller can hold a paid customer for assistance.
-    /// A jam on a station with instantaneous handling ends service unpaid.
-    pub fn complete_visit<O>(&mut self, charger: &mut Charger<O>, jammed: bool) -> Completion {
-        if jammed && !charger.connectors.jammed {
-            charger.stop_session();
-            self.state = DriverState::LeftAngry;
-            return Completion::Unpaid;
-        }
+    /// Every completed delivery closes its meter, including instant handoffs.
+    pub fn complete_visit<O>(&mut self, charger: &Charger<O>) -> Completion {
         self.state = DriverState::Complete;
         if charger.connectors.jammed {
             Completion::Assisted
@@ -108,7 +121,11 @@ impl Driver {
 
     /// Return whether traffic is still draining. Post the partial meter
     /// before changing state so repeated closing ticks settle exactly once.
-    pub fn wind_down(&mut self, phase: MovementPhase, settle: impl FnOnce(&Self, Entity)) -> bool {
+    pub fn wind_down(
+        &mut self,
+        phase: MovementPhase,
+        settle: impl FnOnce(&mut Self, Entity),
+    ) -> bool {
         match self.state {
             DriverState::Charging => {
                 if let Some(e) = self.assigned_charger {

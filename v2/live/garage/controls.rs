@@ -87,7 +87,7 @@ pub(super) fn suggest(w: &Work, chosen: bool, packing: bool) -> Action {
             }
         } else if let Some(i) = w.power.drawer {
             let module = w.power.rack.modules[i];
-            if !packing && !module.online() && (!module.tripped || module.heat <= 0.8) {
+            if !packing && module.can_reset() {
                 ModuleSwitch(i)
             } else {
                 Drawer(i)

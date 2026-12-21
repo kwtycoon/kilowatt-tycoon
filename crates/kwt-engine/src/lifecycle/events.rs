@@ -5,8 +5,8 @@ pub struct ChargerFaultEvent {
     pub charger_entity: Entity,
     pub charger_id: String,
     pub fault_type: FaultType,
-    /// When true the fault was instantly cleared by O&M auto-remediation;
-    /// UI systems should suppress the notification.
+    /// An actual self-test or monitored restart succeeded. Record it
+    /// quietly in activity instead of requesting service.
     pub auto_remediated: bool,
 }
 

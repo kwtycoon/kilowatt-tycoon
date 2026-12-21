@@ -222,12 +222,12 @@ fn partial_sale_advances_the_meter_without_counting_a_completed_session() {
         ..default()
     };
     unit.connectors.interrupted = true;
-    let first = unit.close_meter(&driver, NOON, 0.50, Some(("booking", 0.25)));
+    let first = unit.close_meter(&mut driver.clone(), NOON, 0.50, Some(("booking", 0.25)));
     assert!(first.interrupted);
     assert_eq!((first.opening_kwh, first.revenue), (0., 0.5));
     assert_eq!(unit.session_count, 0);
 
-    let next = unit.close_meter(&driver, NOON + 60., 0.50, None);
+    let next = unit.close_meter(&mut driver.clone(), NOON + 60., 0.50, None);
     assert!(!next.interrupted);
     assert_eq!((next.opening_kwh, next.serial), (2., 2));
     assert_eq!(unit.session_count, 1);
