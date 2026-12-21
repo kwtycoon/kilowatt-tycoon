@@ -4,9 +4,9 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 ## Current priorities
 
-**39 of 52 tasks done · 13 open · Hold the release.** Updated 2026-12-21 at 03:42 UTC.
+**39 of 52 tasks done · 13 open · Hold the release.** Updated 2026-12-21 at 04:25 UTC.
 
-**Verified branch build.** All 16 [CI jobs for `51780ca`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50712048474) passed. The game built in 9m 27s. The longest of the six browser jobs took 13m 14s. The [game and embedded host](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50712048474/artifacts/17400928096) passed 81 package checks. The deployed site passed the 3D and classic landing checks at phone and tablet widths.
+**Verified branch build.** All 16 [CI jobs for `dea344c`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50723197489) passed. The game built in 9m 50s. The longest of the six browser jobs took 14m 16s. The [game and embedded host](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50723197489/artifacts/17405876797) passed 81 package checks and all three [catalog scenarios](../v2/tests/catalog-3d.mjs), including an outage, booster purchase and reload in two tabs. The deployed site passed the 3D and classic landing checks at phone and tablet widths.
 
 **Branch builds.** Open the [latest v2 run](https://github.com/kwtycoon/kilowatt-tycoon/actions/workflows/ci.yml?query=branch%3Av2) and download the `kwt-web-integration` artifact for the commit under test. [Check the pair](../tools/network/integration.md) before installing it. Confirm the [deployed version](https://v2.kwtycoon.com/version.txt) separately. CI can upload the pair before the browser tests finish.
 
@@ -594,7 +594,7 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
   - [x] Inspect the operator portraits, selection and rotation, then review each model’s face, hands, grip and footwear.
   - [x] Recheck a saved gallery without launching either browser. Require a new output directory and preserve the originals.
   - [x] Check the guided opening, pointer zoom, free orbit, redirecting the operator and selecting them through the charger.
-  - [x] Check the [Garage light grid](evidence/tablet.md#garage-lighting) on a 1280 × 648 drawing buffer. The downloaded `4341555` game used one light list on touch and retained clustered lighting on desktop.
+  - [x] Check the [Garage light grid](evidence/tablet.md#garage-lighting) on a 1280 × 648 drawing buffer. The deployed `dea344c` game used one light list on emulated touch, even after resize. Its desktop build retained clustered lighting.
   - Evidence — [Tablet investigation](evidence/tablet.md) · The reported grid on `d9e6901` did not appear in Chromium or WebKit screenshots or 312 canvas samples. Recheck both settings on the affected device. The low setting passed resize and touch checks. Two connected tabs applied a price change once after a lost reply and transferred control.
   - Evidence — [Toolbar purchase](evidence/tablet.md#toolbar-purchase) · Local game `65a144461c8c5a7b` with host `cb31982a8481d0be`. All four input traces bought one charger and left $997,000. The original tablet test scrolled the report from 0 to 333 pixels without retries. The [branch fix](https://github.com/kwtycoon/kilowatt-tycoon/commit/546ebe9) passed the tablet CI job. Formatting and 20 pointer, navigation, HUD and welcome tests passed on `86f3d50`.
   - Evidence — [Frostpeak](../v2/tests/frostpeak-3d.mjs) cleared all three mouse and touch scenarios in both browsers on the local pair. The 2× speed control waits for the station to open. One software-rendered run first charged at 59.5 seconds and completed a 12 kWh session at 61.4 seconds.
@@ -737,9 +737,10 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 ### CI-003 Schedule long regression checks
 
-- [ ] **Open** · Unassigned
+- [ ] **In progress** · Codex · `v2` · 2026-12-21
   - [ ] Run extended traffic, cable and weekly scenarios, seeded simulation replay, checkpoint recovery and visual comparisons nightly. Include the [desktop and compact HUD baselines](#3d-002-verify-rendering-and-interaction) for all three modes. Record seeds, layouts, build and capture settings.
-  - [ ] Track SDK-005 runtime and checkpoint growth under a fixed workload. Retain timing, memory and recovery results alongside the tested host digest.
+  - [x] Track SDK-005 runtime and checkpoint growth under a fixed workload. Retain timing, memory and recovery results alongside the tested host digest.
+  - Evidence — 2026-12-21 · Linux x86-64, workerd 2026-12-17, V8 16.0.141.12 · The [four-site probe](PROTOCOL_INTEGRATION.md#verify-the-installed-host-in-workerd) measured installed hosts `51780ca` (`03e719a32e430bdb…`) and `dea344c` (`f8ba9c37278f7620…`) under the same load. Both restored exactly under both OCPP versions. Across two runs of `dea344c`, the checkpoint grew from 77 KB to 326 KB, peak RSS stayed under 190 MiB and restore took under 611 ms. A deliberately lowered 0.18 MiB limit rejected the final checkpoint and preserved a failed report.
   - [ ] Track performance trends on comparable hardware. Surface regressions with reproduction steps and distinguish hardware results from software rendering.
   - Handoff — Reuse the 1, 2 and 10 site replay loop from [SRV-003](#srv-003-fix-the-multi-site-replay-comparison) alongside the 224-week run from [QA-001](#qa-001-play-a-solo-company-through-multiple-days). Keep load and replay results separate.
 
@@ -751,7 +752,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
   - [ ] Demonstrate a clean run from a fresh clone and a failing run for a broken fixture. Confirm the command leaves tracked files unchanged.
   - Evidence — `bca1b02` · [Independent checks](../tools/network/interop/README.md#verify-a-release-pair) recorded both EVerest versions with ocpi-kit and four receipts per run in Chromium. Offline verification rejected missing results, a different host digest, a mismatched source and a changed charge. A disposable checkout with an invalid `Expres` layout failed the installed TypeScript test and retained exactly the same tracked diff.
   - Evidence — 2026-12-20 · On the `b0180bd` package the old [First Street check](../tools/network/interop/README.md#first-street-power-checks) expected both AC vehicles to draw the full 11.5 kW. The corrected check confirmed 10.9 and 11 kW in both live peer runs, a restored 11,500 W profile and four matching receipts per run. The [offline tests](../tools/network/test-evidence.mjs) reject a false power, profile or energy reading even when the price matches.
-  - Evidence — 2026-12-21 · Linux, clean clone of `f358145` · `make web` produced a local game (`c83818fa178fa5a5…`) and host (`b69dc6031d6a5f2a…`). [Package verification](../tools/network/interop/README.md#verify-a-release-pair) checked 933 game files, 35 host files and 74 installed tests. Both OCPP versions passed EVerest with four receipts each. The peer reported its known `ClearedChargingLimit` limitation. All 17 OCPI tests passed. Both workerd runs recovered exactly. In a second clone, `make verify-release` rejected the invalid layout `Expres` and preserved the injected diff byte for byte.
+  - Evidence — 2026-12-21 · Linux, clean clone of `f358145` · `make web` produced a local game (`c83818fa178fa5a5…`) and host (`b69dc6031d6a5f2a…`). [Package verification](../tools/network/interop/README.md#verify-a-release-pair) checked 933 game files, 35 host files and 74 installed tests. Both OCPP versions passed EVerest with four receipts each. The peer reported its known `ClearedChargingLimit` limitation. All 17 OCPI tests passed. Both workerd runs recovered exactly. The installed browser suite passed all 41 tests in each of Chromium and Firefox on Linux Mesa. In a second clone, `make verify-release` rejected the invalid layout `Expres` and preserved the injected diff byte for byte.
   - Handoff — Run `make verify-release` on the [latest contract](EMBEDDING.md) and fresh peer evidence. Check the full clean run, fixture failures and both browsers before closing. Keep the platform matrix, extended run and candidate decision separate.
 
 ### DOC-002 Maintain contributor and release guides

@@ -309,7 +309,16 @@ jobs:
         run: |
           npm install --prefix "$RUNNER_TEMP/runtime" --ignore-scripts --no-fund --no-audit workerd@1.20261217.1
           export WORKERD="$RUNNER_TEMP/runtime/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
-          python3 tools/network/workerd/test.py
+          python3 tools/network/workerd/test.py --report target/workerd-report.json
+
+      - name: Keep runtime measurements with the tested host digest
+        if: ${{ !cancelled() && hashFiles('target/workerd-report.json') != '' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: workerd-${{ github.sha }}-${{ github.run_attempt }}
+          path: target/workerd-report.json
+          if-no-files-found: error
+          retention-days: 30
 
       - name: Compile the native Rust host
         id: native

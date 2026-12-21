@@ -43,7 +43,10 @@ function start(version) {
   service()
   const locations = get(OcpiModule.Locations)
   check(locations.length === layouts.length, 'missing location')
-  return { manifest, layouts: Object.fromEntries(parse(company.advance(0)).sites.map(s => [s.layout, s.layout_revision])) }
+  return {
+    manifest, layouts: Object.fromEntries(parse(company.advance(0)).sites.map(s => [s.layout, s.layout_revision])),
+    epoch, sites: config.map(({ site, layout, seed }) => ({ site, layout, seed })),
+  }
 }
 
 function get(path) {
@@ -161,6 +164,11 @@ function save() {
   const calls = station.take_host_requests()
   check(calls.length === 1 && parse(calls[0])[1] === 'hold', 'missing host request')
   log.pending = calls[0]
+  return checkpoint()
+}
+
+// Measuring an idle checkpoint must not repeat the handoff or the host request.
+function checkpoint() {
   return {
     company: company.checkpoint(), ocpp: station.checkpoint(company),
     ocpi: cpo.checkpoint(company), players: company.player_state(), log,
@@ -202,7 +210,7 @@ export default {
     try {
       if (request.method !== 'POST') return new Response(null, { status: 405 })
       const { op, arg } = await request.json()
-      const result = { start, wake, save, resume, finish }[op](arg)
+      const result = { start, wake, checkpoint, save, resume, finish }[op](arg)
       return Response.json(result)
     } catch (error) {
       return new Response(String(error) + '\n' + (error.stack ?? ''), { status: 500 })

@@ -27,6 +27,10 @@ The check used Ant at First Street, Bay 04, with cable A cut and cable B at 0% w
 | `51780ca` | Touch, low | 1 × 1 × 1 |
 | [`4341555`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50715887718) | Touch, default | 1 × 1 × 1, including after resize |
 | `4341555` | Mouse, no touch, default | 18 × 9 × 24 |
+| [`dea344c`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50723197489) | Touch, default, downloaded and deployed | 1 × 1 × 1, including after resize |
+| `dea344c` | Mouse, no touch, default | 18 × 9 × 24 |
+
+In the same scene, WebKit 26.5 on Linux accepted taps but reported zero touch points. The browser exposed a coarse pointer. The updated camera used one light list before and after resizing. The affected physical tablet still needs the checks above.
 
 The [Garage regression test](../../tests/e2e/specs/web-quality.spec.ts) opens a service shift through the welcome screen. At 1280 × 648 drawing pixels it checks the active camera on desktop and a 2× tablet. Both passed on the `4341555` archive. On the affected tablet, reload the default game, select Ant, open a company on service shift and check the pavement, cabinet and bollard at Bay 04. Recheck after rotating back to landscape. Keep the hardware item open until that run is confirmed.
 

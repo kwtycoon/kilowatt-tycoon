@@ -25,7 +25,7 @@ cmp spec/embedding.schema.json "$out/kwt-host/embedding.schema.json" || {
 }
 sh tools/network/test-package.sh
 if [ "$(uname)" = Linux ]; then
-  python3 tools/network/workerd/test.py
+  python3 tools/network/workerd/test.py --report "$out/workerd-report.json"
 else
   echo 'Outstanding on Linux: workerd cold start and checkpoint recovery.'
 fi

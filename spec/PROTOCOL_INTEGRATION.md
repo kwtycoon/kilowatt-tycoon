@@ -175,12 +175,16 @@ On Linux x86-64 with Python 3.11+ and Node 24, run `make web-host` and then the 
 ```sh
 npm install --prefix target/worker-tools --ignore-scripts --no-fund --no-audit workerd@1.20261217.1
 export WORKERD="$PWD/target/worker-tools/node_modules/@cloudflare/workerd-linux-64/bin/workerd"
-python3 tools/network/workerd/test.py
+python3 tools/network/workerd/test.py --report target/workerd-report.json
 ```
 
 The [runner](../tools/network/workerd/test.py) installs the archive offline and reports its digest. Use `--archive FILE` to check a different build. The [test isolate](../tools/network/workerd/probe.mjs) loads only the ES module and compiled Wasm. Outbound networking is disabled. The local peers answer OCPP and OCPI requests for four layouts over 180 simulated seconds. A replacement process restores the company, both adapters, a pending host request and two player sessions while a charge is in progress. A handoff retry must preserve the new controller, keep the stale write rejected and return the original outcome only to its sender. The runner compares each batch and the final receipts and CDRs with continuous operation, including late and backward wakes and a charge crossing midnight.
 
 [SDK-005](V2_RELEASE_PLAN.md#sdk-005-verify-the-installed-host-in-workerd) defines the local budgets. CPU time and peak resident memory cover the Linux process including the runtime. Batch latency includes loopback transport. These results measure local regression risk. Deployment capacity and independent protocol interoperability require separate tests.
+
+The existing host job retains `workerd-report.json` for 30 days in the `workerd-<commit>-<attempt>` artifact. On Linux, `make verify-release` writes the same report next to the archives. To repeat a measurement, pass the matching `--archive` and use a new `--report` path. Confirm that `host_sha256` matches the tested archive. A failed run keeps any completed measurements with `passed` set to false. Only a successful comparison adds an OCPP version to `restored`.
+
+Compare runs with the same workload digest, runtime, processor and CPU count. The probe records the sites, seeds and clock. Each OCPP version has a continuous run and a replacement run. Compare like runs. The `checkpoint_bytes` values measure the JSON group at startup, during the live handoff and after 180 seconds. The 16 MiB budget applies to the largest sample. Reports retain sizes and aggregate results only. Keep raw checkpoints private.
 
 ## Configure demand
 
