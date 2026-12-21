@@ -40,6 +40,9 @@ struct ElementRect {
 struct BridgeSnapshot {
     app_state: String,
     perspective: bool,
+    #[cfg(feature = "v2")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    light_clusters: Option<[u32; 3]>,
     hud_hidden: bool,
     sound: bool,
     music: &'static str,
@@ -149,6 +152,13 @@ pub struct DragHandle(pub &'static str);
 /// Bundled UI element queries to keep the system under Bevy's 16-param limit.
 #[derive(SystemParam)]
 pub struct UiElementQueries<'w, 's> {
+    #[cfg(feature = "v2")]
+    site_lights: Query<
+        'w,
+        's,
+        &'static bevy::light::cluster::Clusters,
+        With<crate::helpers::SiteProjection>,
+    >,
     weather_details: Query<
         'w,
         's,
@@ -404,6 +414,12 @@ pub fn update_test_bridge(
         }),
         app_state: format!("{:?}", *app_state.get()),
         perspective: view.as_ref().is_some_and(|view| view.site.is_some()),
+        #[cfg(feature = "v2")]
+        light_clusters: ui
+            .site_lights
+            .single()
+            .ok()
+            .map(|c| c.dimensions.to_array()),
         // The browser's protocol tab must leave the service controls clear.
         hud_hidden: game_clock.in_service() || hud.iter().any(|camera| !camera.is_active),
         sound: sound.0,

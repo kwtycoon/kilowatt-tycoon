@@ -28,6 +28,7 @@ export interface ElementRect {
 export interface BridgeState {
   app_state: string;
   perspective: boolean;
+  light_clusters?: [number, number, number];
   hud_hidden: boolean;
   tutorial_step: string | null;
   day_number: number;

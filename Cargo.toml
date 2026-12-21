@@ -127,7 +127,7 @@ wasm-bindgen-futures = { version = "0.4", optional = true }
 console_error_panic_hook = { version = "0.1", optional = true }
 reqwest = { version = "0.12", default-features = false, features = ["json"], optional = true }
 js-sys = { version = "0.3", optional = true }
-web-sys = { version = "0.3", features = ["HtmlAudioElement", "HtmlMediaElement", "Document", "Window", "Location", "WebSocket", "BinaryType", "MessageEvent", "Storage"], optional = true }
+web-sys = { version = "0.3", features = ["HtmlAudioElement", "HtmlMediaElement", "Document", "Window", "Navigator", "Location", "WebSocket", "BinaryType", "MessageEvent", "Storage"], optional = true }
 
 # One incremental profile for checking, testing and playing locally. Keep
 # source locations in our backtraces and skip code optimization in the UI.

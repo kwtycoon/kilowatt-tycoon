@@ -226,6 +226,8 @@ pub(super) fn target() -> impl Bundle {
 pub(super) fn studio(_thickness: f32) -> impl Bundle {
     (
         target(),
+        #[cfg(target_arch = "wasm32")]
+        web_light_clusters(),
         Tonemapping::TonyMcMapface,
         #[cfg(not(target_arch = "wasm32"))]
         (
@@ -257,20 +259,27 @@ pub(super) fn antialiasing() -> impl Bundle {
     bevy::anti_alias::taa::TemporalAntiAliasing::default()
 }
 
-pub(super) fn lens() -> impl Bundle {
-    #[cfg(target_arch = "wasm32")]
+// On some mobile WebGL drivers the lamp contribution flashes in rectangles
+// matching the camera's light grid. Share one list across the view, including
+// studio cameras. Keep resolution, FXAA and asset quality independent of this.
+#[cfg(target_arch = "wasm32")]
+fn web_light_clusters() -> bevy::light::cluster::ClusterConfig {
     use bevy::light::cluster::ClusterConfig;
 
+    if crate::low_quality()
+        || web_sys::window().is_some_and(|window| window.navigator().max_touch_points() > 0)
+    {
+        ClusterConfig::Single
+    } else {
+        ClusterConfig::default()
+    }
+}
+
+pub(super) fn lens() -> impl Bundle {
     (
         antialiasing(),
-        // Avoid screen-space light tiles on the fallback path. The station
-        // still needs its lamps at night, so keep one shared light list.
         #[cfg(target_arch = "wasm32")]
-        if crate::low_quality() {
-            ClusterConfig::Single
-        } else {
-            ClusterConfig::default()
-        },
+        web_light_clusters(),
         if cfg!(target_arch = "wasm32") {
             Tonemapping::Linear
         } else {

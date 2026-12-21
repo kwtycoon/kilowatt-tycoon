@@ -30,6 +30,7 @@ test("low quality keeps tablet touch targets aligned at 1x after resize", async 
   await tap("StartButton");
   await waitForElement(page, "TutorialSkipButton");
   await expect.poll(async () => (await bridge(page))?.perspective).toBe(true);
+  await expect.poll(async () => (await bridge(page))?.light_clusters).toEqual([1, 1, 1]);
 });
 
 for (const mode of ["1", "film"]) {
@@ -62,3 +63,25 @@ for (const mode of ["1", "film"]) {
     });
   }
 }
+
+test("Garage lighting avoids screen tiles on touch displays at native resolution", async ({
+  page, deviceScaleFactor, hasTouch,
+}, info) => {
+  test.skip(!["ipad-air-landscape-retina", "desktop-chromium"].includes(info.project.name));
+  // Match the reported 1280 × 648 drawing buffer. Software WebGL can draw a
+  // clean frame even with the 18 × 9 light grid that flashed on the tablet.
+  const scale = deviceScaleFactor ?? 1;
+  await page.setViewportSize({ width: 1280 / scale, height: 648 / scale });
+  await page.goto("/?garage=1&dc=350&hero=ant&mute=1#play", { waitUntil: "domcontentloaded" });
+  await waitForElement(page, "Button_Call technician", 90_000);
+  await expect.poll(() => page.locator("body > canvas").evaluate((canvas: HTMLCanvasElement) => {
+    const gl = canvas.getContext("webgl2")!;
+    return [gl.drawingBufferWidth, gl.drawingBufferHeight];
+  })).toEqual([1280, 648]);
+  const clusters = async () => (await bridge(page))?.light_clusters;
+  if (hasTouch) {
+    await expect.poll(clusters).toEqual([1, 1, 1]);
+  } else {
+    await expect.poll(async () => (await clusters())?.[0]).toBeGreaterThan(1);
+  }
+});
