@@ -231,6 +231,19 @@ export async function tapElementUntil(
   await logBridge(page, label);
 }
 
+/** Open the First Street garage and return the pre-purchase state. */
+export async function openServiceShift(page: Page): Promise<BridgeState> {
+  await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
+  await waitForElement(page, "NextButton", 120_000);
+  await tapElementUntil(page, "NextButton", "Choose operator", b => !!b?.elements.StartButton?.width);
+  await tapElementUntil(page, "StartButton", "Open welcome card", b =>
+    !!b?.elements["Button_Open a company on service shift"]?.width);
+  const initial = (await bridge(page))!;
+  await tapElementUntil(page, "Button_Open a company on service shift", "Take over First Street", b =>
+    !!b?.hud_hidden && !!b.elements["Button_Back to station"]?.width, 90_000);
+  return initial;
+}
+
 /**
  * Skip the tutorial regardless of what step it's on.
  * Escape now skips both modal and pointer steps.

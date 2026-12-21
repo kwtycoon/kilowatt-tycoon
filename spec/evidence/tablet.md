@@ -15,6 +15,21 @@ Check the operator picker, the stationary lot, a camera pan and the Pricing pane
 
 The [low setting](../MOBILE.md#tablet-graphics) uses one light list and disables FXAA. The published `d9e6901` build predates this option. Removing the parameter restores normal rendering.
 
+## Garage lighting
+
+On 21 December a second report showed a grid across the 3D scene behind the Garage controls. The canvas was 1280 × 648. Strong edges were spaced about 71 pixels horizontally and 72 pixels vertically. That matches the 18 × 9 screen tiles in the default light grid. Software rendering did not reproduce the flashing itself.
+
+The check used Ant at First Street, Bay 04, with cable A cut and cable B at 0% wear. Chromium on Linux read the active WebGL light buffer in the downloaded games.
+
+| Build | Input | Light grid (columns × rows × depth) |
+| --- | --- | --- |
+| [`51780ca`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50712048474) | Touch, default | 18 × 9 × 24 |
+| `51780ca` | Touch, low | 1 × 1 × 1 |
+| [`4341555`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50715887718) | Touch, default | 1 × 1 × 1, including after resize |
+| `4341555` | Mouse, no touch, default | 18 × 9 × 24 |
+
+The [Garage regression test](../../tests/e2e/specs/web-quality.spec.ts) opens a service shift through the welcome screen. At 1280 × 648 drawing pixels it checks the active camera on desktop and a 2× tablet. Both passed on the `4341555` archive. On the affected tablet, reload the default game, select Ant, open a company on service shift and check the pavement, cabinet and bollard at Bay 04. Recheck after rotating back to landscape. Keep the hardware item open until that run is confirmed.
+
 ## What the browser checks established
 
 Chromium 149 and WebKit 26.5 ran on Linux with software rendering and emulated touch. The viewport was 1180 × 820 at 2×. Neither browser showed the reported grid in screenshots or in 312 sampled frames across the published game and the first local low setting. The frames sampled the canvas at 590 × 410 before browser composition. Changes during a pan followed the crossing and bay markings. These samples cannot rule out brief flashes during presentation on a physical display.

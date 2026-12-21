@@ -80,6 +80,19 @@ class GameChecks(TestCase):
             with self.assertRaises(ValueError):
                 check_game.mobile_tests(invalid, check_game.MOBILE_GROUPS[0])
 
+    def test_repeated_device_flows_rotate_even_when_a_project_fills_whole_groups(self):
+        for names in (check_game.BRANCH_MOBILE, check_game.FULL_MOBILE):
+            size = len(names)
+            tests = [
+                f"[device {device}] › flow.spec.ts:1:1 › flow {case}"
+                for device in range(size) for case in range(2 * size)
+            ]
+            listing = "\n".join(tests) + f"\nTotal: {len(tests)} tests in 1 file\n"
+            groups = [check_game.mobile_tests(listing, group) for group in names]
+            self.assertCountEqual([test for group in groups for test in group], tests)
+            for group in groups:
+                self.assertCountEqual([int(row.split()[-1]) for row in group], range(2 * size))
+
     def test_desktop_and_mobile_share_one_browser_installation(self):
         def browser_driver(project):
             lock = check_game.ROOT / project / "package-lock.json"

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { inflateSync } from "node:zlib";
 import { expect, type Page } from "@playwright/test";
 import {
-  test, IS_CI, bridge, log, logBridge, placeOnGrid, skipTutorial, tapElement, tapElementUntil,
+  test, IS_CI, bridge, log, logBridge, openServiceShift, placeOnGrid, skipTutorial, tapElement, tapElementUntil,
   waitForBridge, waitForElement, waitForState, enterClassicLot, waitForFastDay, type BridgeState, type ElementRect,
 } from "../game";
 
@@ -659,14 +659,7 @@ test.describe("Full gameplay flow", () => {
     const desktop = info.project.name === "desktop-chromium";
     test.skip(!desktop && info.project.name !== "iphone-14-landscape");
     test.setTimeout(720_000);
-    await page.goto("/?mute=1#play", { waitUntil: "domcontentloaded" });
-    await waitForElement(page, "NextButton", 120_000);
-    await tapElementUntil(page, "NextButton", "Choose operator", b => !!b?.elements.StartButton?.width);
-    await tapElementUntil(page, "StartButton", "Open welcome card", b =>
-      !!b?.elements["Button_Open a company on service shift"]?.width);
-    const initial = (await bridge(page))!;
-    await tapElementUntil(page, "Button_Open a company on service shift", "Take over First Street", b =>
-      !!b?.hud_hidden && !!b.elements["Button_Back to station"]?.width, 90_000);
+    const initial = await openServiceShift(page);
     const opened = (await bridge(page))!;
     expect(opened.perspective).toBe(true);
     expect(opened.cash).toBe(initial.cash - 240_000);

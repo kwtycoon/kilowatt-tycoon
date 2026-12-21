@@ -1,5 +1,5 @@
 import { expect } from "@playwright/test";
-import { bridge, test, waitForElement } from "../game";
+import { bridge, openServiceShift, test, waitForElement } from "../game";
 
 test("low quality keeps tablet touch targets aligned at 1x after resize", async ({ page }, info) => {
   test.skip(info.project.name !== "ipad-air-landscape-retina");
@@ -72,8 +72,7 @@ test("Garage lighting avoids screen tiles on touch displays at native resolution
   // clean frame even with the 18 × 9 light grid that flashed on the tablet.
   const scale = deviceScaleFactor ?? 1;
   await page.setViewportSize({ width: 1280 / scale, height: 648 / scale });
-  await page.goto("/?garage=1&dc=350&hero=ant&mute=1#play", { waitUntil: "domcontentloaded" });
-  await waitForElement(page, "Button_Call technician", 90_000);
+  await openServiceShift(page);
   await expect.poll(() => page.locator("body > canvas").evaluate((canvas: HTMLCanvasElement) => {
     const gl = canvas.getContext("webgl2")!;
     return [gl.drawingBufferWidth, gl.drawingBufferHeight];

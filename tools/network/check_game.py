@@ -64,15 +64,23 @@ def ci_matrix(event):
 
 
 def mobile_tests(listing, group):
-    # Most long flows run only on the first phone profile. Interleave the
-    # project-qualified Playwright list so contiguous device blocks cannot
-    # put all those flows on a single runner.
     rows = [line.strip() for line in listing.splitlines() if line.lstrip().startswith("[")]
     total = re.search(r"^Total: (\d+) tests? in ", listing, re.MULTILINE)
     groups = BRANCH_MOBILE if group in BRANCH_MOBILE else FULL_MOBILE
     if not total or int(total[1]) != len(rows) or len(set(rows)) != len(rows) or len(rows) < len(groups):
         raise ValueError("Incomplete or duplicate Playwright test list")
-    return rows[groups.index(group)::len(groups)]
+    # Rotate the starting runner for each device. When the number of cases
+    # per device divides evenly, a single global stride puts every copy of
+    # the same slow scenario on one runner.
+    projects = {}
+    for row in rows:
+        projects.setdefault(row.partition("]")[0], []).append(row)
+    runner = groups.index(group)
+    selected = []
+    for offset, tests in enumerate(projects.values()):
+        start = (runner + offset) % len(groups)
+        selected.extend(tests[start::len(groups)])
+    return selected
 
 
 class GameServer(ThreadingHTTPServer):
