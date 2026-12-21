@@ -14,7 +14,7 @@ The host authorizes every player command and every [adapter request](PROTOCOL_IN
 
 | Decision | Who writes it | Rule |
 | --- | --- | --- |
-| Contact, faults and delivery | The site simulation | No power before the connector is seated and the visit is admitted. No command bypasses isolation, an open breaker or a technician hold. |
+| Contact, faults and delivery | The site simulation | No power before the connector is seated and the visit is admitted. No command bypasses isolation, an open breaker or a technician hold. A remote stop ends energy but can't move the car; the bay stays held until the lead is released and the car drives out. |
 | Admission on a `supervised` site | One authority: the CSMS over OCPP, the eMSP over OCPI, or the host's own `authorize` | Only a driver who is already plugged in can be admitted. A late or mismatched approval has no effect. See [choosing the admission authority](PROTOCOL_INTEGRATION.md#ocpi-230-per-network). |
 | Charger output | Player or host, a CSMS profile, OCPI profiles and driver preferences | Each source owns one named ceiling. The lowest active ceiling applies. Clearing one leaves the others. |
 | Site import | The utility over OpenADR (`import`) and the operator or player (`operator_import`) | The lower active ceiling applies at the site meter. |

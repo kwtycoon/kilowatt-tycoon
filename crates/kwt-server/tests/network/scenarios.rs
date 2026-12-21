@@ -235,3 +235,243 @@ fn an_arrival_is_a_known_model_with_room_for_its_energy() {
     assert!(plan(None, 90.).unwrap_err().contains("Ioniq 6 holds 74"));
     assert!(plan(Some("Batmobile"), 1.).unwrap_err().contains("unknown"));
 }
+
+mod runtime_arrival {
+    use super::*;
+
+    fn quiet(config: Config) -> Network {
+        Network::new(vec![Config {
+            arrivals_until: 0,
+            ..config
+        }])
+        .unwrap()
+    }
+
+    fn arrive(n: &mut Network, arrival: Arrival) -> CommandOutcome {
+        let command = Command::Arrive { arrival };
+        // The same decimal-safe decode path a host uses.
+        let json = serde_json::to_string(&command).unwrap();
+        n.execute(&Command::from_json(&json).unwrap())
+    }
+
+    fn refused(n: &mut Network, arrival: Arrival, reason: ArrivalRefusal) {
+        let outcome = arrive(n, arrival);
+        assert_eq!(outcome.status, CommandStatus::Rejected);
+        assert_eq!(outcome.reason.as_deref(), Some(reason.as_str()));
+    }
+
+    fn guest_events(n: &Network) -> Vec<Transition> {
+        n.events_since(0)
+            .unwrap()
+            .events
+            .into_iter()
+            .map(|e| e.event)
+            .collect()
+    }
+
+    #[test]
+    fn a_runtime_arrival_matches_the_same_configured_arrival() {
+        let mut configured = company();
+        configured
+            .configure_scenario(Scenario {
+                arrivals: [driver(1, 2 * HZ)].into(),
+                ..Scenario::default()
+            })
+            .unwrap();
+        let mut runtime = Network::new(
+            (1..=2)
+                .map(|i| Config {
+                    arrivals_until: 0,
+                    ..Config::new(i, Layout::Express)
+                })
+                .collect(),
+        )
+        .unwrap();
+        advance(&mut configured, HZ);
+        advance(&mut runtime, HZ);
+        assert_eq!(
+            arrive(&mut runtime, driver(1, 2 * HZ)).status,
+            CommandStatus::Applied
+        );
+        advance(&mut configured, 200 * HZ);
+        advance(&mut runtime, 200 * HZ);
+        assert_eq!(configured.business_report(), runtime.business_report());
+        assert_eq!(guest_events(&configured), guest_events(&runtime));
+        let s = &runtime.business_report().locations[0];
+        assert_eq!((s.arrivals, s.served), (1, 1));
+    }
+
+    #[test]
+    fn a_pending_runtime_arrival_survives_a_checkpoint() {
+        let mut n = quiet(Config::accelerated(1, Layout::Express));
+        advance(&mut n, HZ);
+        arrive(&mut n, driver(1, 3 * HZ));
+        let mut copy = restore(&mut n);
+        assert_eq!(
+            arrive(&mut copy, driver(1, 3 * HZ)).status,
+            CommandStatus::Applied
+        );
+        for tick in [3 * HZ, 3 * HZ + 1, 200 * HZ] {
+            advance(&mut n, tick);
+            advance(&mut copy, tick);
+            assert_eq!(n.business_report(), copy.business_report());
+        }
+        assert_eq!(copy.sites[&1].observations().arrivals, 1);
+        assert_eq!(copy.business_report().locations[0].served, 1);
+    }
+
+    #[test]
+    fn refusals_name_the_reason_and_a_repeat_applies_once() {
+        for reason in [ArrivalRefusal::PastTick, ArrivalRefusal::AboveBattery] {
+            assert_eq!(
+                serde_json::to_value(reason).unwrap(),
+                serde_json::json!(reason.as_str())
+            );
+        }
+        let mut n = quiet(Config::accelerated(1, Layout::Express));
+        advance(&mut n, HZ);
+        let now = n.tick;
+        refused(&mut n, driver(1, now), ArrivalRefusal::PastTick);
+        refused(&mut n, driver(9, now + 5), ArrivalRefusal::UnknownLocation);
+        let fleet = Arrival {
+            visit: "fleet-1".into(),
+            ..driver(1, now + 5)
+        };
+        refused(&mut n, fleet, ArrivalRefusal::InvalidVisit);
+        let empty = Arrival {
+            energy_kwh: 0.,
+            ..driver(1, now + 5)
+        };
+        refused(&mut n, empty, ArrivalRefusal::InvalidEnergy);
+        let big = Arrival {
+            energy_kwh: 90.,
+            ..driver(1, now + 5)
+        };
+        refused(&mut n, big, ArrivalRefusal::AboveBattery);
+        let unknown = Arrival {
+            model: Some("Batmobile".into()),
+            ..driver(1, now + 5)
+        };
+        refused(&mut n, unknown, ArrivalRefusal::UnknownModel);
+
+        let guest = driver(1, now + 5);
+        assert_eq!(arrive(&mut n, guest.clone()).status, CommandStatus::Applied);
+        assert_eq!(arrive(&mut n, guest.clone()).status, CommandStatus::Applied);
+        let changed = Arrival {
+            energy_kwh: 0.6,
+            ..guest.clone()
+        };
+        refused(&mut n, changed, ArrivalRefusal::DuplicateVisit);
+        // Another location has its own visits.
+        let mut two = company();
+        assert_eq!(
+            arrive(&mut two, driver(2, 5)).status,
+            CommandStatus::Applied
+        );
+        assert_eq!(
+            arrive(&mut two, driver(1, 5)).status,
+            CommandStatus::Applied
+        );
+        // A queued arrival is a scenario, so configure it first.
+        assert!(two.configure_scenario(Scenario::default()).is_err());
+
+        // The step that completes the arrival's tick drives the car in.
+        advance(&mut n, now + 4);
+        assert!(!n.sites[&1].observations().active.contains_key("guest"));
+        n.step();
+        assert!(n.sites[&1].observations().active.contains_key("guest"));
+        let later = driver(1, n.tick + 5);
+        refused(&mut n, later, ArrivalRefusal::DuplicateVisit);
+        advance(&mut n, 200 * HZ);
+        assert_eq!(n.sites[&1].observations().arrivals, 1);
+
+        n.apply(&Command::Drain).unwrap();
+        let after = Arrival {
+            visit: "late".into(),
+            ..driver(1, n.tick + 5)
+        };
+        refused(&mut n, after, ArrivalRefusal::Draining);
+    }
+
+    #[test]
+    fn runs_with_random_faults_and_normal_traffic() {
+        let mut n = Network::new(vec![Config {
+            random_faults: true,
+            ..Config::accelerated(1, Layout::Express)
+        }])
+        .unwrap();
+        advance(&mut n, HZ);
+        let guest = Arrival {
+            visit: "extra".into(),
+            ..driver(1, n.tick + 1)
+        };
+        assert_eq!(arrive(&mut n, guest).status, CommandStatus::Applied);
+        let mut seen = false;
+        while n.tick < 60 * HZ && !seen {
+            n.step();
+            seen = n.sites[&1].observations().active.contains_key("extra");
+        }
+        assert!(seen, "the extra driver never drove in");
+        let config = &n.sites[&1].config;
+        assert!(config.random_faults);
+        assert_ne!(config.arrivals_until, 0);
+        let mut copy = restore(&mut n);
+        let end = n.tick + 10 * HZ;
+        advance(&mut n, end);
+        advance(&mut copy, end);
+        assert_eq!(n.business_report(), copy.business_report());
+    }
+
+    #[test]
+    fn a_remote_start_charges_the_arrived_visit() {
+        let mut n = quiet(Config {
+            supervised: true,
+            ..Config::accelerated(1, Layout::Express)
+        });
+        n.step();
+        let guest = driver(1, n.tick + 1);
+        assert_eq!(arrive(&mut n, guest).status, CommandStatus::Applied);
+        let connected = |n: &Network| {
+            n.sites[&1]
+                .observations()
+                .outlets
+                .iter()
+                .find(|o| o.awaiting_admission)
+                .and_then(|o| o.contact.clone())
+        };
+        while connected(&n).is_none() {
+            assert!(n.tick < 120 * HZ, "the guest never plugged in");
+            n.step();
+        }
+        let contact = connected(&n).unwrap();
+        assert_eq!(contact.visit, "guest");
+        let start = Command::Operate {
+            network_id: n.id().clone(),
+            operation: Operation::Start {
+                attempt: contact.attempt,
+                visit: contact.visit,
+            },
+        };
+        assert_eq!(n.execute(&start).status, CommandStatus::Pending);
+        let end = n.tick + 200 * HZ;
+        advance(&mut n, end);
+        let events = guest_events(&n);
+        assert!(
+            events.iter().any(
+                |e| matches!(e, Transition::ChargingStarted { visit, .. } if visit == "guest")
+            )
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Transition::MeterUpdated(r) if r.energy_wh > 0.))
+        );
+        assert!(
+            events
+                .iter()
+                .any(|e| matches!(e, Transition::ChargingStopped { .. }))
+        );
+        let s = &n.business_report().locations[0];
+        assert_eq!((s.arrivals, s.served), (1, 1));
+    }
+}

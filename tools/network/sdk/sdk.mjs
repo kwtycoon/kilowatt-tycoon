@@ -35,6 +35,21 @@ export function configureScenario(company, scenario) {
   company.configure_scenario(encode(scenario))
 }
 
+// Trusted host only. The car drives in during the step that ends at
+// arrival.tick. KWT moves, parks, plugs and charges it. A refusal reason is an ArrivalRefusal.
+export function dispatchDriver(company, arrival) {
+  return JSON.parse(company.dispatch_driver(encode(arrival)))
+}
+
+// Trusted host only. Send the network technician to an open incident, as
+// listed in a snapshot's sites[].incidents. KWT plans the travel and repair.
+export function dispatchTechnician(company, { charger, incident, priority = 1, ...unknown }) {
+  if (Object.keys(unknown).length) throw new TypeError('Unknown dispatch option: ' + Object.keys(unknown)[0])
+  if (!Number.isSafeInteger(incident) || incident < 0) throw new RangeError('Expected an incident number')
+  if (!Number.isInteger(priority) || priority < 0 || priority > 255) throw new RangeError('Expected a priority from 0 to 255')
+  return JSON.parse(company.dispatch_repair(encode(charger), BigInt(incident), priority))
+}
+
 export function pollPlayer(company, token, nowMs, request = {}) {
   return JSON.parse(company.poll_player(token, nowMs, encode(request)))
 }

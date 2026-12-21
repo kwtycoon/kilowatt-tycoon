@@ -53,7 +53,7 @@ mod observe;
 pub mod operations;
 mod scenario;
 mod service;
-pub use scenario::{Arrival, Scenario, ScheduledFault, TechnicianPlan};
+pub use scenario::{Arrival, ArrivalRefusal, Scenario, ScheduledFault, TechnicianPlan};
 #[cfg(test)]
 mod tests;
 

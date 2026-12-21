@@ -6,8 +6,8 @@ use kwt_company::{Company, player};
 use kwt_ocpi::{CommandKind, status, types};
 use kwt_ocpp::{Version, message_type};
 use kwt_server::{
-    BusinessReport, CampaignLocation, ChargerStatus, Config, HZ, InstalledCharger, NetworkClock,
-    Operation, Scenario,
+    ArrivalRefusal, BusinessReport, CampaignLocation, ChargerStatus, Config, HZ, InstalledCharger,
+    NetworkClock, Operation, Scenario,
 };
 use schemars::generate::SchemaSettings;
 use serde_json::{Value, json};
@@ -50,6 +50,7 @@ fn contract() -> Value {
     let mut outputs = SchemaSettings::draft07().for_serialize().into_generator();
     outputs.subschema_for::<player::PollResponse>();
     outputs.subschema_for::<ChargerStatus>();
+    outputs.subschema_for::<ArrivalRefusal>();
     outputs.subschema_for::<NetworkClock>();
     outputs.subschema_for::<InstalledCharger>();
     outputs.subschema_for::<BusinessReport>();

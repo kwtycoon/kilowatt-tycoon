@@ -1,6 +1,6 @@
 import type { GameCompany, OcpiCpo, OcppStation, OpenAdrVen } from './api.mjs'
 import type {
-  BusinessReport, ChargerId, CommandOutcome, GameCommand, InstalledCharger, NetworkClock,
+  Arrival, BusinessReport, ChargerId, CommandOutcome, GameCommand, InstalledCharger, NetworkClock,
   NetworkId, OcpiCommand, OcpiConfig, OcpiRequest, OcpiResponse, OcppAction, OcppHostAction,
   AttemptId, OcpiCdr, OcpiChargingPreferences, OcpiChargingProfile, OcpiLocation, OcpiMethod,
   OcpiModule, OcpiQuery, OcpiSession, OcpiStartSession, OcpiTariff, OcpiToken, OcpiTokenIdentity,
@@ -29,6 +29,17 @@ export function readEquipment(company: GameCompany): InstalledCharger[]
 export function readClock(company: GameCompany): NetworkClock
 export function readReport(company: GameCompany): BusinessReport
 export function configureScenario(company: GameCompany, scenario: Scenario): void
+/** Trusted hosts only. The car drives in during the step that ends at `arrival.tick`. A refused outcome's reason is an `ArrivalRefusal`. */
+export function dispatchDriver(company: GameCompany, arrival: Arrival): CommandOutcome
+export type TechnicianDispatch = {
+  charger: ChargerId
+  /** From a snapshot's `sites[].incidents`, by outlet. */
+  incident: number
+  /** 0 to 255. A larger priority goes first. Defaults to 1. */
+  priority?: number
+}
+/** Trusted hosts only. Book the network technician for an open incident within the next day. */
+export function dispatchTechnician(company: GameCompany, dispatch: TechnicianDispatch): CommandOutcome
 /** Apply a tab's grant, retry policy and optional batch in the shared player session. */
 export function pollPlayer(company: GameCompany, token: string, nowMs: number, request?: PollRequest): PollResponse
 /** Apply one authorized game command. For connected players, use the session policy instead. */

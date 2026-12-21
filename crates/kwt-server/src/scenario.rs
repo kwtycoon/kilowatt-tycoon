@@ -5,7 +5,7 @@ use kwt_engine::driver::Model;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Arrival {
     pub tick: u64,
@@ -20,6 +20,43 @@ pub struct Arrival {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     pub inlet: Option<ConnectorStandard>,
+}
+
+/// Why a trusted host's runtime arrival was refused. The command outcome
+/// carries the snake_case name as its reason.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ArrivalRefusal {
+    /// The company is draining and admits no new drivers.
+    Draining,
+    /// The tick has already passed. Use a later tick.
+    PastTick,
+    UnknownLocation,
+    /// Empty, longer than 64 bytes, with control characters, or `fleet-`.
+    InvalidVisit,
+    /// Another arrival, or a car already on site, uses this visit.
+    DuplicateVisit,
+    /// Outside 0.01 to 1000 kWh.
+    InvalidEnergy,
+    UnknownModel,
+    /// More energy than the car's battery holds.
+    AboveBattery,
+}
+
+impl ArrivalRefusal {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Draining => "draining",
+            Self::PastTick => "past_tick",
+            Self::UnknownLocation => "unknown_location",
+            Self::InvalidVisit => "invalid_visit",
+            Self::DuplicateVisit => "duplicate_visit",
+            Self::InvalidEnergy => "invalid_energy",
+            Self::UnknownModel => "unknown_model",
+            Self::AboveBattery => "above_battery",
+        }
+    }
 }
 
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
@@ -59,6 +96,37 @@ impl Arrival {
             None => Some(Model::typical(self.vehicle)),
         }
     }
+
+    /// Checks that do not need the car model. Scenarios and runtime
+    /// arrivals share them.
+    fn check(&self, sites: &BTreeMap<u32, Station>, tick: u64) -> Result<(), ArrivalRefusal> {
+        if self.tick <= tick {
+            return Err(ArrivalRefusal::PastTick);
+        }
+        if !sites.contains_key(&self.location.0) {
+            return Err(ArrivalRefusal::UnknownLocation);
+        }
+        if self.visit.trim().is_empty()
+            || self.visit.len() > 64
+            || self.visit.chars().any(char::is_control)
+            || self.visit.starts_with("fleet-")
+        {
+            return Err(ArrivalRefusal::InvalidVisit);
+        }
+        if !(0.01..=1000.).contains(&self.energy_kwh) {
+            return Err(ArrivalRefusal::InvalidEnergy);
+        }
+        Ok(())
+    }
+
+    /// The named car must exist and hold the requested energy.
+    fn fits(&self) -> Result<&'static Model, ArrivalRefusal> {
+        let car = self.car().ok_or(ArrivalRefusal::UnknownModel)?;
+        if self.energy_kwh > car.battery_kwh {
+            return Err(ArrivalRefusal::AboveBattery);
+        }
+        Ok(car)
+    }
 }
 
 impl Scenario {
@@ -73,15 +141,9 @@ impl Scenario {
         let mut seen = BTreeSet::new();
         let mut previous = tick;
         for a in &self.arrivals {
-            if a.tick <= tick
+            if a.check(sites, tick).is_err()
                 || a.tick < previous
-                || !sites.contains_key(&a.location.0)
-                || a.visit.trim().is_empty()
-                || a.visit.len() > 64
-                || a.visit.chars().any(char::is_control)
-                || a.visit.starts_with("fleet-")
                 || !seen.insert((a.location, &a.visit))
-                || !(0.01..=1000.).contains(&a.energy_kwh)
             {
                 return Err(format!(
                     "invalid or duplicate arrival {} at tick {}",
@@ -124,14 +186,21 @@ impl Network {
         plan.faults.make_contiguous().sort_by_key(|f| f.tick);
         plan.validate(&self.sites, 0)?;
         for a in &plan.arrivals {
-            let car = a
-                .car()
-                .ok_or_else(|| format!("unknown {:?} model for arrival {}", a.vehicle, a.visit))?;
-            if a.energy_kwh > car.battery_kwh {
-                return Err(format!(
-                    "arrival {} asks for {} kWh, but a {} holds {}",
-                    a.visit, a.energy_kwh, car.name, car.battery_kwh
-                ));
+            match a.fits() {
+                Ok(_) => {}
+                Err(ArrivalRefusal::AboveBattery) => {
+                    let car = a.car().unwrap();
+                    return Err(format!(
+                        "arrival {} asks for {} kWh, but a {} holds {}",
+                        a.visit, a.energy_kwh, car.name, car.battery_kwh
+                    ));
+                }
+                Err(_) => {
+                    return Err(format!(
+                        "unknown {:?} model for arrival {}",
+                        a.vehicle, a.visit
+                    ));
+                }
             }
         }
         for s in self.sites.values_mut() {
@@ -140,6 +209,38 @@ impl Network {
         }
         self.scenario = Some(plan);
         Ok(())
+    }
+
+    /// Add one driver to a running company. The car drives in during the
+    /// step that ends at `arrival.tick`, through the same queue as a
+    /// configured scenario.
+    /// Random traffic and faults keep running. Repeating the same arrival
+    /// is applied once.
+    pub fn arrive(&mut self, arrival: &Arrival) -> Result<CommandStatus, ArrivalRefusal> {
+        if self.draining {
+            return Err(ArrivalRefusal::Draining);
+        }
+        let pending = self
+            .scenario
+            .iter()
+            .flat_map(|s| &s.arrivals)
+            .find(|a| a.location == arrival.location && a.visit == arrival.visit);
+        if let Some(a) = pending {
+            return if a == arrival {
+                Ok(CommandStatus::Applied)
+            } else {
+                Err(ArrivalRefusal::DuplicateVisit)
+            };
+        }
+        arrival.check(&self.sites, self.tick)?;
+        arrival.fits()?;
+        if self.sites[&arrival.location.0].has_visit(&arrival.visit) {
+            return Err(ArrivalRefusal::DuplicateVisit);
+        }
+        let plan = self.scenario.get_or_insert_default();
+        let at = plan.arrivals.partition_point(|a| a.tick <= arrival.tick);
+        plan.arrivals.insert(at, arrival.clone());
+        Ok(CommandStatus::Applied)
     }
 
     pub(super) fn schedule_inputs(&mut self) {
@@ -182,6 +283,17 @@ impl Network {
                 .expect("validated location");
             s.world_mut().resource_mut::<DueFaults>().0.push(f);
         }
+    }
+}
+
+impl Station {
+    /// A car with this visit is on site or waiting to drive in.
+    fn has_visit(&self, visit: &str) -> bool {
+        let queue = &self.site().arrivals;
+        self.observations().active.contains_key(visit)
+            || queue.drivers[queue.next_driver_index..]
+                .iter()
+                .any(|d| d.id == visit)
     }
 }
 

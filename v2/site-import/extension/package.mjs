@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cp, mkdir, mkdtemp, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { join, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { build } from 'vite'
 import { VERSION } from '../index.mjs'
@@ -15,7 +15,7 @@ const stage = await mkdtemp(join(out, 'kwt-bundle-'))
 const name = 'kwt-site-import-v' + VERSION + '.zip'
 const path = file => join(stage, file)
 const sha = async file => createHash('sha256').update(await readFile(file)).digest('hex')
-const docs = ['BROWSER_PLUGIN.md', 'CSMS_INTEGRATION.md', 'BROWSER_VIEWER.md', 'VIEWER_LOCAL.md']
+const docs = ['INTEGRATION.md']
 
 function guide(markdown) {
   // Keep all integration references local. Extra source links point back
@@ -23,13 +23,12 @@ function guide(markdown) {
   return markdown.replace(/\]\(([^)]+)\)/g, (match, ref) => {
     if (/^https?:|^#/.test(ref) || docs.includes(ref.split('#')[0])) return match
     let url
-    if (ref.startsWith('../v2/site-import/contract/') || ref === '../v2/site-import/client.mjs') {
-      url = ref.replace('../v2/site-import/', '../sdk/')
-    } else if (ref.startsWith('../assets/js/site/') || ref.startsWith('../assets/maps/')) {
-      url = ref.replace('../assets/', '../extension/game/assets/')
+    if (ref.startsWith('contract/') || ref === 'client.mjs') {
+      url = '../sdk/' + ref
+    } else if (ref.startsWith('../../assets/js/site/') || ref.startsWith('../../assets/maps/')) {
+      url = ref.replace('../../assets/', '../extension/game/assets/')
     } else {
-      url = 'https://github.com/kwtycoon/kilowatt-tycoon/tree/v2/' +
-        (ref.startsWith('../') ? ref.slice(3) : 'spec/' + ref)
+      url = 'https://github.com/kwtycoon/kilowatt-tycoon/tree/v2/' + posix.join('v2/site-import', ref)
     }
     return '](' + url + ')'
   })
@@ -56,7 +55,7 @@ try {
   }
   await mkdir(path('docs'))
   for (const file of docs) {
-    await writeFile(path('docs/' + file), guide(await readFile(join(repo, 'spec', file), 'utf8')))
+    await writeFile(path('docs/' + file), guide(await readFile(join(root, file), 'utf8')))
   }
   await cp(join(root, 'extension/README.md'), path('README.md'))
   await cp(join(repo, 'LICENSE'), path('LICENSE'))

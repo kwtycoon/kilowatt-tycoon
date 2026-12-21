@@ -10,9 +10,9 @@ Unzip the kit. Open `chrome://extensions`, enable **Developer mode**, choose **L
 
 ## Use the game in your plugin
 
-1. Copy `extension/game/` intact to `game/` in your extension root. Use your own manifest and worker. The [plugin guide](docs/BROWSER_PLUGIN.md#connect-the-extension) contains the MV3 settings.
+1. Copy `extension/game/` intact to `game/` in your extension root. Use your own manifest and worker. The [integration guide](docs/INTEGRATION.md#browser-extension) contains the MV3 settings.
 2. Bundle `sdk/index.mjs` into your content script. Call `mountSite(frame, chrome.runtime.getURL('game/index.html'), readSite, onEvent)`. The callback reads one sanitized site through your worker. Run `validateSnapshot(site)` before returning the original site.
 3. Start with [one charger](sdk/contract/v1/fixtures/valid-location.json), [a session](sdk/contract/v1/fixtures/valid-session.json), [a cut and a theft](sdk/contract/v1/fixtures/valid-cables.json) or [other faults](sdk/contract/v1/fixtures/valid-faults.json). The session fixture has a fixed historical timestamp. Use a fresh source reading to test live kW.
 4. Wait for `kwt:started`. Compare the actual counts, positions, warnings and faults. Handle `kwt:error` by code and field. Call `close()` on the returned handle to end a run.
 
-See the [CSMS recipe](docs/CSMS_INTEGRATION.md), [messages and limitations](docs/BROWSER_VIEWER.md), [snapshot schema](sdk/contract/v1/snapshot.schema.json), [message schema](sdk/contract/v1/messages.schema.json) and [TypeScript definitions](sdk/contract/v1/index.d.ts). `BUILD.json` records hashes of the game binary and contract files.
+See the [integration guide](docs/INTEGRATION.md) for fields, maps, messages and limits, and the [snapshot schema](sdk/contract/v1/snapshot.schema.json), [message schema](sdk/contract/v1/messages.schema.json) and [TypeScript definitions](sdk/contract/v1/index.d.ts). `BUILD.json` records hashes of the game binary and contract files.

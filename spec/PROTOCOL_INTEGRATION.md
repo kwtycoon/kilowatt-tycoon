@@ -211,6 +211,34 @@ The example calls `configure_scenario` once before tick one with [fixed inputs](
 
 The program replays from tick 150 and checks that every event, decision and [business report](../crates/kwt-server/src/business.rs) matches, then runs the late policy from the same checkpoint. The JSON holds the inputs, units, event digests, decisions and both reports. Compare chargers by location and serial. Count served and abandoned visits apart from attempts. Energy includes Wh delivered before a failed attempt. Operating profit includes accrued expenses.
 
+## Add a driver or send a technician
+
+A trusted host can add one driver to a company that is already running. KWT still drives, parks, plugs in and charges the car. Never pass player or page input to these calls.
+
+```js
+import {
+  ArrivalRefusal, CommandStatus, PatienceLevel, VehicleType, dispatchDriver, dispatchTechnician, readClock,
+} from '@kwt/host'
+
+const outcome = dispatchDriver(company, {
+  tick: readClock(company).tick + 30, location: 1, visit: 'trip-42', energy_kwh: 20,
+  patience: PatienceLevel.High, vehicle: VehicleType.Sedan, inlet: null,
+})
+if (outcome.status === CommandStatus.Rejected && outcome.reason === ArrivalRefusal.DuplicateVisit) { /* ... */ }
+```
+
+The arrival has the same fields as a scenario arrival. `tick` must be later than the current tick. The car drives in during the step that ends at `tick`, so the snapshot at `tick` is the first to show it. If the lot is full it waits in the queue. Normal traffic and random faults keep running. On a supervised site, wait for the `vehicle_connected` transition with this `visit`, then start it with the `start` operation and that `attempt` and `visit`. Meter updates and the stop follow as for any other car.
+
+Sending the same arrival again is applied once. A different arrival with a visit that is already queued, or already on site, is refused. Each refusal reason is an `ArrivalRefusal` constant: `draining`, `past_tick`, `unknown_location`, `invalid_visit` (empty, over 64 bytes, control characters or a `fleet-` prefix), `duplicate_visit`, `invalid_energy`, `unknown_model` or `above_battery`. A queued arrival is part of the run's scenario. It is deterministic and survives a checkpoint. If you also use `configure_scenario`, call it first, because it only works before any input is queued.
+
+To send the network technician to an open incident, read the incident number from a snapshot's `sites[].incidents`, indexed by outlet, and book it:
+
+```js
+const outcome = dispatchTechnician(company, { charger, incident, priority: 1 })
+```
+
+The visit is booked for the next day from now. The outcome is `pending`, and repeating it is refused while that order is open. KWT plans the travel, walks the technician to the cabinet and repairs it, and the order and repair cost show in the snapshot's `calendar` and the business report. A technician visit needs an open incident. There is no visit without one. In Rust, use `Command::Arrive` and `Company::dispatch_repair`.
+
 ## Connect game clients
 
 For browser integration, open the same game with `?network`. Use `company.advance(0)` for the initial JSON, then `company.snapshot_since(BigInt(cursor))` for the next observation with ordered transitions. Keep each recipient's cursor independently. A cursor gap requires full resync. The [game callbacks](CONNECTED_PLAY.md#page-integration) show how to apply state and control grants. Verify the network-wide controller revision before passing a player's game command to `company.execute`. Never accept a player's raw `operate` payload.

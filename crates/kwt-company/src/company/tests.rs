@@ -1343,12 +1343,25 @@ fn cost_plus_controls_can_meet_but_never_invert_the_price_bounds() {
 #[test]
 fn player_commands_cannot_issue_server_or_scenario_operations() {
     let mut host = quiet();
+    let arrive = Command::Arrive {
+        arrival: kwt_server::Arrival {
+            tick: 2 * HZ,
+            location: SiteId(1),
+            visit: "guest".into(),
+            energy_kwh: 0.5,
+            patience: kwt_server::PatienceLevel::High,
+            vehicle: kwt_server::VehicleType::Sedan,
+            model: None,
+            inlet: None,
+        },
+    };
     for command in [
         Command::Drain,
         Command::Site {
             site: 1,
             input: Input::Fault { outlet: 0 },
         },
+        arrive.clone(),
     ] {
         assert!(
             host.apply_json(&serde_json::to_string(&command).unwrap())
@@ -1374,6 +1387,17 @@ fn player_commands_cannot_issue_server_or_scenario_operations() {
         );
     }
     assert!(!host.network.draining);
+    // The trusted host path admits the same driver.
+    assert_eq!(host.execute(&arrive).status, CommandStatus::Applied);
+    for _ in 0..3 * HZ {
+        host.step();
+    }
+    assert!(
+        host.network.sites[&1]
+            .observations()
+            .active
+            .contains_key("guest")
+    );
 }
 
 #[test]

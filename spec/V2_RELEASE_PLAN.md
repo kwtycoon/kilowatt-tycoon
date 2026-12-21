@@ -4,7 +4,7 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 ## Current priorities
 
-**38 of 52 tasks done · 14 open · Hold the release.** Updated 2026-12-21 at 00:01 UTC.
+**39 of 52 tasks done · 13 open · Hold the release.** Updated 2026-12-21 at 02:04 UTC.
 
 **Verified branch build.** All 16 [CI jobs for `f358145`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50696464528) passed. The game built in 12m 14s. The longest of the six browser jobs took 12m 49s. The [game and embedded host](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50696464528/artifacts/17394634357) are packaged together. The deployed site passed the 3D and classic landing checks at phone and tablet widths.
 
@@ -16,7 +16,6 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 
 | Open work | What remains |
 | --- | --- |
-| Charging · 1 | [Finish charger recovery](#eng-003-finish-charger-recovery) and verify it in connected browser play. |
 | Game and devices · 3 | [Finish 3D](#3d-002-verify-rendering-and-interaction) by checking the tablet grid, equipment, inputs and HUD against approved references. Measure [performance](#perf-001-resolve-startup-latency-and-meet-frame-budgets) on real devices and complete the [beta matrix](#qa-003-complete-the-platform-matrix). |
 | Setup and embedding · 2 | Have a new contributor follow the [setup guide](#doc-001-verify-the-clean-checkout) on a clean machine. Test the [external Rust examples](#srv-002-exercise-external-rust-consumers) against the candidate tag. |
 | Verification and guides · 4 | Run [`make verify-release`](#ci-004-provide-one-local-release-check) from a clean clone. Run the [production browser checks](#ci-002-run-production-regression-tests-on-merge) on one matched pair. Set up [long regression runs](#ci-003-schedule-long-regression-checks) and finish the [release guides](#doc-002-maintain-contributor-and-release-guides). |
@@ -25,7 +24,7 @@ Use this file to claim work, hand it off and decide whether to ship `v2.0.0`. Th
 | Milestone | Target | Original estimate | Tasks done | Exit gate |
 | --- | --- | --- | --- | --- |
 | [M1 Repository cleanup](#m1-repository-cleanup) | `alpha.1` | 1 week | 4 / 5 | A new contributor can build, test and launch from a clean checkout. |
-| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 17 / 19 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
+| [M2 Embeddable engine and server](#m2-embeddable-engine-and-server) | `alpha.2` | 2 weeks | 18 / 19 | External Rust and JS consumers run from tagged source and packages. The installed host passes [runtime](#sdk-005-verify-the-installed-host-in-workerd) and [protocol interoperability](#protocol-interoperability-gate) checks. |
 | [M3 Connected gameplay](#m3-connected-gameplay) | `alpha.3` | 2 weeks | 11 / 11 | Solo, controller and observer use the same game HUD. Two tabs can operate, observe and recover the same company. |
 | [M4 3D verification](#m4-3d-verification) | `beta.1` | 3 weeks | 4 / 7 | The [platform matrix](#platform-matrix), HUD comparisons and performance checks pass. |
 | [M5 Maintenance and CI](#m5-maintenance-and-ci) | `rc.1` | 1 week | 1 / 5 | Contributors and CI can reproduce the release checks, including shared HUD regressions. |
@@ -43,7 +42,7 @@ The [solo campaign](levels/README.md) has one starter station, seven rentals and
 | Can another application run the game? | [Rust embedding examples](../tools/network/README.md#embed-the-simulation-in-rust) run independently. [The installed example](CONNECTED_PLAY.md#try-the-installed-host) served the regular game to two tabs. The [handoff and recovery checks](#net-003-verify-two-tab-control-and-recovery) passed. The [local workerd test](#sdk-005-verify-the-installed-host-in-workerd) restored both adapters mid-charge. The [SDK catalog](EMBEDDING.md#campaign-locations-and-installed-layouts) exposes all eight properties and the layouts each can host. [Verify all five Rust examples](#srv-002-exercise-external-rust-consumers) against the candidate tag. |
 | Can an external system operate the network? | The installed host passed [independent tests](../tools/network/interop/README.md#m2-trace) with EVerest for OCPP 1.6J and 2.0.1 and ocpi-kit for OCPI 2.3.0. Repeat the [interoperability gate](#protocol-interoperability-gate) for the candidate. |
 | Is the shared HUD ready? | The [shared HUD walkthrough](#hud-001-verify-the-shared-game-hud) passed on equivalent lots in all three roles. [Manage station](#hud-002-verify-manage-station) passed all 18 settings and reconciled both ledgers over a restart. [Command feedback](#hud-003-verify-command-feedback-and-notifications) passed handoff, storage failure, retry and late replies. Only the controller saw the reboot refusal when a new fault arrived in the same poll. The [visual comparison](#3d-002-verify-rendering-and-interaction) remains open. |
-| How much of connected play has been tested? | [Connected scope](#connected-scope-for-v20) covers operating an existing company. The [evidence index](HUD_EVIDENCE.md) maps all 357 required controls to checks. The [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host) passed 32 scenarios in each browser, including repair shortcuts. The native and installed inspectors showed the fault with the cart instructions. |
+| How much of connected play has been tested? | [Connected scope](#connected-scope-for-v20) covers operating an existing company. The [evidence index](HUD_EVIDENCE.md) maps the required controls to checks. The [packaged host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host) passed 32 scenarios in each browser, including repair shortcuts. The native and installed inspectors showed the fault with the cart instructions. |
 | Can we ship the 3D build? | The [solo checks](#qa-001-play-a-solo-company-through-multiple-days) cover all eight properties. The [service-shift recovery test](#qa-002-verify-repairs-and-persistence) now passes. The [two-hour soak](evidence/perf-002/README.md) passed. Verify remaining HUD comparisons, hardware frame budgets and the [platform matrix](#platform-matrix). |
 
 The Bevy 0.20.1 architecture review at `ba4ddce` (its open guidance is now in [ARCHITECTURE.md](ARCHITECTURE.md#fragile-boundaries)) covers the original five crates and the new company library, records the replay and autosave fixes, and gives test cases for host retries, atomic construction and Company extraction.
@@ -183,13 +182,15 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### ENG-003 Finish charger recovery
 
-- [ ] **In progress** · Codex (charger faults) · `v2` · 2026-12-21
-  - [ ] Complete automatic recovery and self-tests using the shared [fault rules](CHARGER_FAULTS.md).
-  - [ ] Separate solo and connected incident rates and test them.
-  - [ ] Keep First Street's first day focused on the tutorial and one ground fault. Remove forced theft.
-  - [ ] Recover tripped and hot power modules and show the available kW in both modes.
-  - [ ] Exercise the finished controls and recovery in connected browser play.
-  - Handoff — To the parallel agent on `v2` · I’m continuing the fault implementation and browser checks here. Please leave these paths to this session.
+- [x] **Done** · Codex · `v2` · 2026-12-21
+  - [x] Complete automatic recovery and self-tests using the shared [fault rules](CHARGER_FAULTS.md).
+  - [x] Separate solo and connected incident rates and test them.
+  - [x] Keep First Street's first day focused on the tutorial and one ground fault. Remove forced theft.
+  - [x] Recover tripped and hot power modules and show the available kW in both modes.
+  - [x] Exercise the finished controls and recovery in connected browser play.
+  - Follow-up — The [fault guide](CHARGER_FAULTS.md) still calls out two separate checks. Derive upgrade uptime estimates from measured downtime and confirm a live CSMS interprets the OCPP 2.0.1 fault component and variable names as intended.
+  - Evidence — 2026-12-21 · `505dc0b` through `532332b` · The [fault and cooling rules](CHARGER_FAULTS.md) passed 133 engine tests, 66 running simulations, 62 server tests, 16 network tests and 93 Company tests. The game passed 308 gameplay tests and 921 library and 3D tests with the two mirror loopback tests run separately. The host contract, control inventory and 52 installed host tests passed.
+  - Evidence — Chromium 149 on Linux with Mesa · Game `9035a23c0e58ef97…` and host `281f86f4c69fc04e…` verified with `tools/network/release.mjs verify`. Four [two-tab service cases](../v2/tests/service-3d.mjs) passed. A hot rack showed 92 of 138 kW, rose to 115 kW on free reset and recovered as it cooled. O&M restarted the neighboring charger. A restored filter job billed $75.04 and module work billed $440.42. A trapped driver incurred no idle fee. Both manual reboot paths and Send again passed. The Firefox repeat is tracked in [CI-002](#ci-002-run-production-regression-tests-on-merge).
 
 ### SRV-001 Verify station coordination and recovery
 
@@ -391,8 +392,9 @@ For [deferred features](#deferred-work), hide the action or disable it with a re
   - [x] Inspect a fault on site two from both tabs. Verify that observer dispatch sends no command and controller dispatch creates one job that travels, resolves and clears the fault.
   - [x] Exercise both reboot paths in the UI. Verify pending, rejection, cooldown and resumed charging. Test a second dispatch against an already booked job.
   - [x] Rejoin during repair. Both tabs must show the same job, progress, cost and recovered state with one charge.
-  - [x] Verify that a failed visit waits across a restore even with O&M Optimize. Approve a second trip through Dispatch and reject duplicate approval without buying parts again.
-  - Evidence — 2026-12-20 · Working tree based on `6affbba` · All 90 [Company tests](../crates/kwt-company/src/company/tests.rs) passed, including the failed visit. In the [native menu check](../src/ui/radial_menu/tests.rs), Send again issued one Dispatch for the controller and none for the observer. The prompt matched only the displayed site, charger and incident. `cargo v2-check -- network:: ui::radial_menu:: live::inspect:: live::host::orders::` passed 31 library and 19 game tests. The retry prompt still needs a browser walkthrough.
+  - [x] Verify that a failed visit waits across a restore even with O&M Optimize. Use Send again to approve a return visit at the displayed labor estimate. Reject duplicates without buying parts again.
+  - Evidence — 2026-12-21 · `532332b` · The [installed browser test](../v2/tests/service-3d.mjs) restored a failed $294.69 repair. Both inspectors showed $19.69 for return labor. The observer could not approve it. The controller approved the current revision once and the host rejected stale and duplicate approvals. After a second restore, one order resolved with exactly $19.69 in new charges.
+  - Evidence — 2026-12-20 · Working tree based on `6affbba` · All 90 [Company tests](../crates/kwt-company/src/company/tests.rs) passed, including the failed visit. In the [native menu check](../src/ui/radial_menu/tests.rs), Send again issued one Dispatch for the controller and none for the observer. The prompt matched only the displayed site, charger and incident. `cargo v2-check -- network:: ui::radial_menu:: live::inspect:: live::host::orders::` passed 31 library and 19 game tests. The subsequent browser check below covers the revised approval command.
   - Evidence — The [reset test](../crates/kwt-server/src/interface_tests.rs) and [dispatch, coverage and invoice tests](../crates/kwt-company/src/company/tests.rs) passed.
   - Evidence — [Company tests](../crates/kwt-company/src/company/tests.rs) passed for two successive communication faults without a technician ticket, a saved cooldown, a late reboot after firmware failure and a restored $200.25 invoice.
   - Evidence — [Service and recovery](../v2/tests/service-3d.mjs) passed in two Chromium tabs. Both reboots recovered, an old revision and duplicate dispatch were rejected, and a new observer watched the remaining work after restore. One $201.04 invoice reached both inspectors and the ledger. Charging resumed.
@@ -722,6 +724,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
   - [x] Run the SDK-005 cold-start and recovery checks and local fixtures for PROTO-003 through PROTO-005 with the installed archive. Keep independent peer verification in [PROTO-002](#proto-002-verify-independent-peers) separate from these repeatable CI runs.
   - [x] Explicitly run [Explore](../v2/tests/explore-3d.mjs), [Frostpeak](../v2/tests/frostpeak-3d.mjs) and [two-tab play](../v2/tests/network-3d.mjs) against the regular game. Build the Company guest first. Extend the Chromium-only runners for desktop Firefox. Retain traces, logs and screenshots on failure.
   - [ ] Run HUD-001 through HUD-003 and the [installed host audit](#net-007-audit-connected-controls-and-verify-the-packaged-host) in the production browser suites. Fail on missing required control coverage, stale actions, duplicate settlement or unreviewed HUD differences. Save expected, actual and difference images by mode and viewport.
+  - [ ] Repeat the [ENG-003 service checks](../v2/tests/service-3d.mjs) in Firefox on the verified game and host pair. On 2026-12-21 the local runner stopped after Chromium passed all four cases. Set `KWT_BROWSER=firefox`, `KWT_GAME_DIST` and `KWT_HOST_ARCHIVE` and run `node --test --test-concurrency=1 v2/tests/service-3d.mjs`. Verify cooling and filter service, automatic and manual restarts, return labor and trapped-driver billing.
   - Evidence — Served the fresh game bundle locally and pointed `KWT_GAME_URL` and `FROSTPEAK_URL` at it. `node --test --test-concurrency=1 v2/tests/explore-3d.mjs v2/tests/frostpeak-3d.mjs` passed six Chromium cases, including all eight Explore cards, a nine-post street import, readable charger screens and Frostpeak’s touch takeoff. The initial run used Chromium alone.
   - Evidence — The [production runner](../tools/network/check_game.py) runs Explore, Frostpeak, the solo HUD and both two-tab routes on pushes to `main`. Chromium and Firefox passed all six Explore and Frostpeak checks locally. Chromium passed the full in-process scenario with the installed host. Firefox exposed an overlapping Playwright route during a poll. The [loopback page](../v2/tests/embedded-3d.mjs) passed after moving the lost-response fixture to one router. Failures leave screenshots, traces and the browser log under `target/browser-tests/`.
   - Evidence — Firefox 151 (Mesa on Linux) passed all nine cases in the production suite on `3b3bca7`, including the installed example with a lost reply and the two-tab network handoff. The expanded suite also runs pricing, charging and repair paths.

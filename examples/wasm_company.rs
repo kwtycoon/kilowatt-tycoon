@@ -141,6 +141,14 @@ impl GameCompany {
             .map_err(|e| e.to_string())
     }
 
+    /// Trusted host operation. The driver drives in during the step that
+    /// ends at `arrival.tick`. A refusal reason is an `ArrivalRefusal` name.
+    pub fn dispatch_driver(&mut self, arrival: &str) -> Result<String, String> {
+        let arrival = serde_json::from_str(arrival).map_err(|e| e.to_string())?;
+        serde_json::to_string(&self.0.execute(&Command::Arrive { arrival }))
+            .map_err(|e| e.to_string())
+    }
+
     /// Cumulative physical outcomes and accrued game operating profit.
     pub fn business_report(&self) -> Result<String, String> {
         serde_json::to_string(&self.0.business_report()).map_err(|e| e.to_string())

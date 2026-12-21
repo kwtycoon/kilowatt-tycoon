@@ -35,6 +35,7 @@ This catalog covers the game boundary. Host equipment and protocol work belongs 
 | Schedule an existing order | Integration | Host | Host | Required | Check order ID, revision and optional window against the shared schedule before booking. A second tab cannot dispatch the same work again. | Network.Dispatch |
 | Register a fleet contract | Integration | Host | Host | Required | Define a contract with its energy commitment. The in-game fleet offer, acceptance and reporting flow is tracked separately. | Network.Contract |
 | Book fleet work | Integration | Host | Host | Required | Check booking ID, eligible sites, deadline, energy and terms. Do not confuse creating a booking with the player accepting an offer. | Network.Fleet |
+| Add a driver | Integration | Host | Host | Required | Check tick, site, visit, energy and the car's battery. KWT drives, parks and charges the car; repeating the same queued arrival applies once. Never offered to players. | Network.Arrive |
 | Drain the network | Integration | Host | Host | Required | Trusted lifecycle operation to wind down new traffic. Leaving a tab, failing a login or opening an ordinary menu must never initiate it. | Network.Drain |
 | Address equipment from a host | Integration | Host | Host | Required | The server’s [typed operations](../../crates/kwt-server/src/command.rs) apply to a named network and a stable target. The HUD must only expose the actions that the game supports for that target. A host method never grants a player permission. | Network.Operate |
 

@@ -26,7 +26,7 @@ assert.deepEqual(LOCATION_INFO[CampaignLocation.QuickChargeExpress].layouts, [La
 assert.deepEqual(LOCATION_INFO[CampaignLocation.CanalStreet].layouts, [])
 console.log('Loaded campaign locations without WebAssembly')
 JS
-cp "$checks/test-contract.ts" "$checks/test-contract.mjs" .
+cp "$checks/test-contract.ts" "$checks/test-contract.mjs" "$checks/test-dispatch.ts" .
 cat > consumer.ts <<'TS'
 import { initSync, GameCompany, OcppStation, OcpiCpo, release_manifest } from '@kwt/host'
 import module from '@kwt/host/module.wasm'
@@ -50,7 +50,7 @@ export function start(configs: string) {
   return { company, station, cpo, clock, due, first, report, manifest, opening, players }
 }
 TS
-"$compiler" --target es2022 --lib ES2022,WebWorker --module nodenext --strict --noEmit consumer.ts test-contract.ts
+"$compiler" --target es2022 --lib ES2022,WebWorker --module nodenext --strict --noEmit consumer.ts test-contract.ts test-dispatch.ts
 # Exercise the Node-only entry separately. A worker consumer requires no
 # filesystem, Node types or additional Wasm initialization to load its types.
 cat > node.ts <<'TS'
@@ -137,7 +137,8 @@ node --test test-serve.mjs
 node node_modules/@kwt/host/smoke.mjs
 # Run from outside node_modules as a new application using only the public package.
 cp "$checks/test-connected.mjs" "$checks/test-routing.mjs" "$checks/protocol-fixture.mjs" \
-    "$checks/test-recovery.mjs" "$checks/test-billing.mjs" "$checks/test-online.mjs" .
+    "$checks/test-recovery.mjs" "$checks/test-billing.mjs" "$checks/test-online.mjs" \
+    "$checks/test-dispatch.mjs" .
 node node_modules/@kwt/host/examples/protocol-host.mjs
 node node_modules/@kwt/host/examples/scenario.mjs > scenario.json
 node --input-type=module <<'JS'
@@ -148,4 +149,5 @@ assert.equal(run.replay_matched, true)
 assert.notEqual(run.early.events_sha256, run.late.events_sha256)
 console.log('Restored two-site scenario matched all', run.early.event_count, 'events and totals')
 JS
-node --test test-contract.mjs test-connected.mjs test-routing.mjs test-recovery.mjs test-billing.mjs test-online.mjs
+node --test test-contract.mjs test-connected.mjs test-routing.mjs test-recovery.mjs test-billing.mjs test-online.mjs \
+    test-dispatch.mjs

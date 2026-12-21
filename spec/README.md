@@ -87,6 +87,7 @@ There is no migration. To change the Company interface, follow [changing the emb
 
 - [GAMEPLAY.md](GAMEPLAY.md): drivers, traffic, weather, demand charges, fleet contracts and hackers.
 - [CHARGER_FAULTS.md](CHARGER_FAULTS.md), [BREAKER_PANELS.md](BREAKER_PANELS.md), [RF.md](RF.md) and [RETURN_VISITS.md](RETURN_VISITS.md).
+- [garage/cabinet.svg](garage/cabinet.svg): the cabinet diagram used by [GARAGE.md](../GARAGE.md).
 - [PROTOCOL_FEED.md](PROTOCOL_FEED.md): the player's **F2** protocol panel.
 
 **Controls** (test-enforced inventory)
@@ -96,4 +97,5 @@ There is no migration. To change the Company interface, follow [changing the emb
 **Release**
 
 - [V2_RELEASE_PLAN.md](V2_RELEASE_PLAN.md): tasks, claims, evidence and the platform matrix.
+- [evidence/](evidence/): dated captures the release plan cites ([first-street](evidence/first-street.md), [hud-review](evidence/hud-review.md), [tablet](evidence/tablet.md), [perf-002](evidence/perf-002/README.md)).
 - [The v2 site](../tools/cloudflare/README.md): deployment, rollback and the leaderboard.

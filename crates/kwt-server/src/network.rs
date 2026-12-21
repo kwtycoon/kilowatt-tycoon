@@ -40,6 +40,11 @@ pub enum Command {
         kwh: f32,
         price: f32,
     },
+    /// Trusted host only. Add a driver to the running company. Refusal
+    /// reasons are the names of `ArrivalRefusal`.
+    Arrive {
+        arrival: Arrival,
+    },
     Drain,
 }
 
@@ -306,6 +311,9 @@ impl Network {
                     },
                 );
                 Ok(())
+            }
+            Command::Arrive { ref arrival } => {
+                return self.arrive(arrival).map_err(ArrivalRefusal::as_str);
             }
             Command::Drain => {
                 self.draining = true;
