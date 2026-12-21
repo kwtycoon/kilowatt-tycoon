@@ -4,7 +4,7 @@ How a tap on a phone or tablet becomes a button press, and how the UI scales. Th
 
 ## Tablet graphics
 
-Touch-capable browsers use one light list for the 3D views at native resolution, including Garage and the operator picker. This avoids the screen-space light grid seen in the [tablet report](evidence/tablet.md#garage-lighting). Browsers without touch keep clustered lighting by default. The game uses `navigator.maxTouchPoints` so a connected mouse does not change the setting.
+Touch-capable browsers use one light list for the 3D views at native resolution, including Garage and the operator picker. This avoids the screen-space light grid seen in the [tablet report](evidence/tablet.md#garage-lighting). Browsers without touch keep clustered lighting by default. The game checks both `navigator.maxTouchPoints` and `(any-pointer: coarse)`. This covers touch browsers that report zero touch points and keeps the same settings with a mouse attached.
 
 Use `?quality=low#play` to run 3D with one drawing pixel per CSS pixel. The canvas still covers the screen. On a 2× tablet at 1180 × 820 this reduces the drawing buffer from 2360 × 1640 to 1180 × 820. The station uses one light list and skips FXAA. The setting applies only to the current page, works with a connected game (`?network&quality=low`), and is removed by dropping the parameter. [web-quality.spec.ts](../tests/e2e/specs/web-quality.spec.ts) covers it.
 

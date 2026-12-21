@@ -190,20 +190,17 @@ fn advice(site: &SiteState, panel: Tab, tool: BuildTool, guide: &PlacementGuide)
     }
     if !selected && panel == Tab::BuildSecurity {
         let security = count_up_to_two(site, StructureSize::TwoByTwo) > 0;
-        let radio = grid.count_content(crate::resources::TileContent::Lot) > 0;
+        let radio = grid.has_booster_space();
         return match (security, radio) {
             (true, true) => (
-                "Security needs open ground. RF boosters sit on pavement.".into(),
+                "RF boosters add backup internet on one free tile. Security needs 2 × 2.".into(),
                 false,
             ),
             (false, true) => (
                 "Only an RF booster fits. Security needs a free 2 × 2 area.".into(),
                 false,
             ),
-            (true, false) => (
-                "Only security fits. RF boosters need an open lot tile.".into(),
-                false,
-            ),
+            (true, false) => ("Only security fits. Leave charger pads free.".into(), false),
             (false, false) => ("No room for security or RF equipment here.".into(), true),
         };
     }
@@ -235,10 +232,13 @@ fn advice(site: &SiteState, panel: Tab, tool: BuildTool, guide: &PlacementGuide)
     }
     if tool == BuildTool::RfBooster {
         return if guide.anchors.is_empty() {
-            ("No free lot tile for an RF booster.".into(), true)
+            (
+                "Free one ground or pavement tile away from charger pads.".into(),
+                true,
+            )
         } else {
             (
-                "Point at an open lot tile to preview signal quality before placing a booster."
+                "Any highlighted tile adds backup internet. Build near a charger to boost its Wi-Fi."
                     .into(),
                 false,
             )
@@ -355,14 +355,15 @@ pub(crate) fn update_placement_guide(
         let (message, warning) = match preview {
             Some(position) if radio => (booster_effect(site, position), false),
             _ if hint.connected && hint.tab == Tab::BuildSecurity && !radio => {
-                if site.grid.count_content(crate::resources::TileContent::Lot) == 0 {
+                if !site.grid.has_booster_space() {
                     (
-                        "No open pavement for an RF booster. Security is solo only.".into(),
+                        "No free tile for an RF booster. Security is solo only.".into(),
                         true,
                     )
                 } else {
                     (
-                        "RF boosters sit on pavement. Security is solo only.".into(),
+                        "RF boosters add backup internet on one free tile. Security is solo only."
+                            .into(),
                         false,
                     )
                 }
@@ -411,24 +412,17 @@ mod tests {
         use SiteArchetype::*;
         let game = GameState::default();
         let mut guide = PlacementGuide::default();
-        for (file, kind, pads, transformer_sites, ground_solar, booster) in [
-            ("01_first_street.tmx", ParkingLot, 8, 73, true, true),
-            ("02_quick_charge_express.tmx", GasStation, 2, 1, false, true),
-            (
-                "03_central_fleet_plaza.tmx",
-                FleetDepot,
-                24,
-                261,
-                true,
-                true,
-            ),
-            ("04_scooter_alley.tmx", ScooterHub, 36, 36, true, true),
-            ("05_breakwater_marina.tmx", Marina, 12, 47, true, true),
-            ("06_dirtworks_depot.tmx", Dirtworks, 6, 79, true, false),
-            ("07_frostpeak_resort.tmx", Frostpeak, 10, 92, true, false),
-            ("08_canal_street.tmx", Curbside, 4, 16, true, true),
+        for (file, kind, pads, transformer_sites, ground_solar) in [
+            ("01_first_street.tmx", ParkingLot, 8, 73, true),
+            ("02_quick_charge_express.tmx", GasStation, 2, 1, false),
+            ("03_central_fleet_plaza.tmx", FleetDepot, 24, 261, true),
+            ("04_scooter_alley.tmx", ScooterHub, 36, 36, true),
+            ("05_breakwater_marina.tmx", Marina, 12, 47, true),
+            ("06_dirtworks_depot.tmx", Dirtworks, 6, 79, true),
+            ("07_frostpeak_resort.tmx", Frostpeak, 10, 92, true),
+            ("08_canal_street.tmx", Curbside, 4, 16, true),
         ] {
-            let site = authored_site(file, kind);
+            let mut site = authored_site(file, kind);
             let tool = if kind == Dirtworks {
                 BuildTool::ChargerDCFC350
             } else {
@@ -445,7 +439,7 @@ mod tests {
                     Tab::BuildAmenities,
                     ground_solar,
                 ),
-                (BuildTool::RfBooster, Tab::BuildSecurity, booster),
+                (BuildTool::RfBooster, Tab::BuildSecurity, true),
             ] {
                 guide.refresh(&site, tool, &game, Kit::default());
                 assert_eq!(!guide.anchors.is_empty(), possible, "{file} {tool:?}");
@@ -455,6 +449,17 @@ mod tests {
                     "{file} {tool:?}"
                 );
             }
+            assert!(site.grid.has_booster_space(), "{file}");
+            let (x, y) = guide.anchors(&site, BuildTool::RfBooster)[0];
+            let ground = site.grid.get_content(x, y);
+            site.grid
+                .install(x, y, kwt_engine::grid::Equipment::Booster)
+                .unwrap();
+            guide.refresh(&site, BuildTool::RfBooster, &game, Kit::default());
+            assert!(!guide.anchors.contains(&(x, y)), "{file}");
+            site.grid.sell(x, y).unwrap();
+            assert_eq!(site.grid.get_content(x, y), ground, "{file}");
+            assert!(site.grid.can_place_booster(x, y), "{file}");
         }
     }
 

@@ -8,6 +8,7 @@ use crate::events::{
 };
 use crate::resources::fleet::FleetContractTerminatedEvent;
 use crate::resources::{AchievementKind, GridEventType, SiteId, UpgradeId, WeatherType};
+use crate::ui::SecondaryNav;
 use crate::ui::fault_text;
 use crate::ui::input::Interaction;
 
@@ -18,12 +19,33 @@ pub use feed::{NoticeHistory, NoticeRecord, present_notices};
 pub(super) use view::{hover_controls, mount_notices};
 
 #[derive(Component)]
-#[require(NoticeHistory)]
+#[require(NoticeHistory, SiteLinks)]
 pub struct ToastContainer;
 
-/// Observers can open a power recommendation in the regular controls.
-#[derive(Message)]
-pub struct ReviewPower(pub SiteId);
+/// Reset the last connection state and open card when the company changes.
+#[derive(Component, Default)]
+pub struct SiteLinks(std::collections::HashMap<SiteId, (bool, Option<Entity>)>);
+
+/// Open the local controls without applying a recommendation or spending money.
+#[derive(Message, Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ReviewPanel {
+    pub site: SiteId,
+    pub tab: SecondaryNav,
+}
+
+impl ReviewPanel {
+    /// Drain the batch so a stale request cannot reopen a panel on a site switch.
+    pub fn requested_tab(
+        reader: &mut MessageReader<Self>,
+        viewed: Option<SiteId>,
+    ) -> Option<SecondaryNav> {
+        reader
+            .read()
+            .filter(|request| Some(request.site) == viewed)
+            .map(|request| request.tab)
+            .last()
+    }
+}
 
 /// A direct link into the station's upgrades, never an automatic purchase.
 #[derive(Component)]
@@ -146,8 +168,7 @@ pub(crate) enum NoticeAction {
     Retry(Entity, f32),
     #[cfg(feature = "v2")]
     Station(crate::network::StationLink),
-    #[cfg(feature = "v2")]
-    Review,
+    Review(SecondaryNav),
     MuteTips,
 }
 
@@ -377,32 +398,46 @@ pub fn approve_retry_clicks(
 pub fn spawn_site_link_toasts(
     mut commands: Commands,
     sites: Res<crate::resources::MultiSiteManager>,
-    mut seen: Local<std::collections::HashMap<SiteId, bool>>,
-    container: Single<Entity, With<ToastContainer>>,
+    container: Single<(Entity, &mut SiteLinks), With<ToastContainer>>,
 ) {
+    let (root, mut links) = container.into_inner();
+    links.0.retain(|id, _| sites.owned_sites.contains_key(id));
     for (&id, site) in &sites.owned_sites {
         let down = site.rf_environment.internet_down;
-        let Some(was) = seen.insert(id, down) else {
-            continue;
-        };
-        if was == down {
+        let (was, card) = links.0.entry(id).or_insert((down, None));
+        if *was == down {
             continue;
         }
-        let mut msg = if down {
-            ToastNotification::new(
-                NoticeKind::Network,
+        *was = down;
+        // An outage can end in seconds at high speed. Keep both events in
+        // history, but never show an obsolete status above the current one.
+        if let Some(old) = card.take() {
+            commands.entity(old).try_despawn();
+        }
+        let backup = site.rf_environment.booster_count() > 0;
+        let (title, detail) = if down {
+            (
                 "Site offline",
-                "No new cars can start. Cars already charging finish.",
+                "No new starts. Active charges finish. Internet reconnects automatically.",
+            )
+        } else if !backup && site.grid.has_booster_space() {
+            (
+                "Site back online",
+                "New cars can start. Add an RF booster for backup internet.",
+            )
+        } else if !backup {
+            (
+                "Site back online",
+                "New cars can start. Free one ground tile for a backup RF booster.",
             )
         } else {
-            ToastNotification::new(
-                NoticeKind::Network,
-                "Site back online",
-                "New cars can start again",
-            )
+            ("Site back online", "New cars can start again.")
         };
-        msg.site = Some(id);
-        msg.post(&mut commands, *container);
+        let mut msg = ToastNotification::new(NoticeKind::Network, title, detail).at(id);
+        if !backup {
+            msg = msg.with(NoticeAction::Review(SecondaryNav::BuildSecurity));
+        }
+        *card = Some(msg.post(&mut commands, root));
     }
 }
 
@@ -630,8 +665,29 @@ mod tests {
         down(&mut app, false);
         assert_eq!(cards(&mut app), ["Site back online"]);
         down(&mut app, true);
-        let mut shown = cards(&mut app);
-        shown.sort();
-        assert_eq!(shown, ["Site back online", "Site offline"]);
+        assert_eq!(cards(&mut app), ["Site offline"]);
+        assert_eq!(cards(&mut app), ["Site offline"]);
+        let notice = app
+            .world_mut()
+            .query::<&ToastNotification>()
+            .single(app.world())
+            .unwrap();
+        assert!(notice.detail.contains("automatically"));
+        assert_eq!(
+            notice.action(),
+            Some(NoticeAction::Review(SecondaryNav::BuildSecurity))
+        );
+        down(&mut app, false);
+        assert_eq!(cards(&mut app), ["Site back online"]);
+        let notice = app
+            .world_mut()
+            .query::<&ToastNotification>()
+            .single(app.world())
+            .unwrap();
+        assert!(notice.detail.contains("RF booster"));
+        assert_eq!(
+            notice.action(),
+            Some(NoticeAction::Review(SecondaryNav::BuildSecurity))
+        );
     }
 }

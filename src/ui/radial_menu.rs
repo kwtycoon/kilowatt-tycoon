@@ -339,7 +339,7 @@ pub fn spawn_radial_menu(
             let retry = session
                 .as_deref()
                 .map_or(retry, |s| s.awaiting_repair_approval(charger.grid_position));
-            let label = match right {
+            let label: String = match right {
                 #[cfg(feature = "v2")]
                 RadialMenuAction::Rack(offer) => fault_text::rack_label(offer),
                 _ if retry => "Send again".into(),

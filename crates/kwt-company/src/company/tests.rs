@@ -292,6 +292,43 @@ fn a_heatwave_derates_a_live_charge_without_changing_the_operator_setting() {
 }
 
 #[test]
+fn every_connected_layout_can_add_backup_internet_and_restore_the_original_tile() {
+    for &layout in kwt_server::Layout::ALL {
+        let mut host = Company::new(vec![station(1, layout)]).unwrap();
+        host.step();
+        let original = host.network.sites[&1].site();
+        let grid = &original.grid;
+        let boosters = original.radio.booster_count();
+        let tile = grid
+            .iter_tiles()
+            .map(|(pos, _)| pos)
+            .filter(|&(x, y)| grid.can_place_booster(x, y))
+            .min_by_key(|&(x, y)| (grid.get_content(x, y) == TileContent::Lot, x, y))
+            .unwrap_or_else(|| panic!("no room for backup internet on {layout:?}"));
+        let (x, y) = tile;
+        let surface = grid.get_content(x, y);
+        let locked = grid.is_tile_locked(x, y);
+        let build = |tool| Action::Build {
+            tool,
+            tile,
+            kit: Kit::default(),
+        };
+        play(&mut host, 1, build(BuildTool::RfBooster));
+        host.step();
+        let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+        let installed = host.network.sites[&1].site();
+        assert_eq!(installed.radio.booster_count(), boosters + 1, "{layout:?}");
+        assert_eq!(installed.grid.get_content(x, y), TileContent::BoosterPad);
+        play(&mut host, 1, build(BuildTool::Sell));
+        host.step();
+        let sold = host.network.sites[&1].site();
+        assert_eq!(sold.grid.get_content(x, y), surface, "{layout:?}");
+        assert_eq!(sold.grid.is_tile_locked(x, y), locked);
+        assert_eq!(sold.radio.booster_count(), boosters);
+    }
+}
+
+#[test]
 fn connected_build_catalog_charges_once_restores_and_resells_on_supported_lots() {
     let layouts = kwt_server::Layout::ALL;
     let mut host = Company::new(

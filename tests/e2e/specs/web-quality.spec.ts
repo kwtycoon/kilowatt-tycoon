@@ -72,6 +72,10 @@ test("Garage lighting avoids screen tiles on touch displays at native resolution
   // clean frame even with the 18 × 9 light grid that flashed on the tablet.
   const scale = deviceScaleFactor ?? 1;
   await page.setViewportSize({ width: 1280 / scale, height: 648 / scale });
+  if (hasTouch) {
+    // Some touch browsers expose a coarse pointer but zero touch points.
+    await page.addInitScript(() => Object.defineProperty(navigator, "maxTouchPoints", { value: 0 }));
+  }
   await openServiceShift(page);
   await expect.poll(() => page.locator("body > canvas").evaluate((canvas: HTMLCanvasElement) => {
     const gl = canvas.getContext("webgl2")!;

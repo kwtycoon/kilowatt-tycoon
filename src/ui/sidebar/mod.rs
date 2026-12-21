@@ -380,6 +380,8 @@ fn spawn_secondary_tab_button(parent: &mut ChildSpawnerCommands, tab: SecondaryN
 pub fn handle_secondary_tab_clicks(
     mut build: ResMut<BuildState>,
     mut nav_state: ResMut<NavigationState>,
+    mut review: MessageReader<crate::ui::ReviewPanel>,
+    sites: Res<crate::resources::MultiSiteManager>,
     mut interaction_query: Query<(&Interaction, &SecondaryTabButton), Changed<Interaction>>,
 ) {
     for (interaction, btn) in &mut interaction_query {
@@ -387,6 +389,10 @@ pub fn handle_secondary_tab_clicks(
             build.cancel_placement();
             nav_state.set_secondary(btn.tab);
         }
+    }
+    if let Some(tab) = crate::ui::ReviewPanel::requested_tab(&mut review, sites.viewed_site_id) {
+        build.cancel_placement();
+        nav_state.set_secondary(tab);
     }
 }
 

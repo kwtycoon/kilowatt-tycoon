@@ -203,7 +203,11 @@ fn spawn(mut commands: Commands, assets: Res<AssetServer>, mode: Res<ViewMode>) 
                 });
             }
             row.spawn((button(Action::Activity), Name::new("Station operations")))
-                .with_child((text("", 16., PAPER), Label::Bays));
+                .with_child((
+                    text("", 16., PAPER),
+                    Label::Bays,
+                    Name::new("Reading/Deck/Bays"),
+                ));
         });
     commands
         .spawn(panel(Node {
@@ -524,7 +528,7 @@ pub(super) fn cancel_tool(build: &mut BuildState) {
 #[allow(clippy::type_complexity)]
 fn navigate(
     (mut feedback, mut station_input): (Option<ResMut<ui::ControlFeedback>>, ui::StationInput),
-    mut review: MessageReader<ui::ReviewPower>,
+    mut review: MessageReader<ui::ReviewPanel>,
     (mut mode, mut nav, mut energy): (
         ResMut<ViewMode>,
         ResMut<ui::NavigationState>,
@@ -543,20 +547,15 @@ fn navigate(
         Changed<Interaction>,
     >,
 ) {
-    // Consume the whole batch. A second notice must not reopen a closed
-    // drawer or acquire a different target after a site change.
-    let mut review_power = false;
-    for request in review.read() {
-        review_power |= Some(request.0) == sites.viewed_site_id;
-    }
+    let requested = ui::ReviewPanel::requested_tab(&mut review, sites.viewed_site_id);
     if !mode.compact || mode.photo.is_some() || mode.local_menu {
         return;
     }
     let pressed = actions.iter().filter_map(|(state, action, power, tab)| {
         (*state == Interaction::Pressed && (power || action.is_some() || tab.is_some()))
-            .then_some((action.copied(), power))
+            .then_some((action.copied(), power.then_some(Tab::StrategyPower)))
     });
-    for (action, power) in pressed.chain(review_power.then_some((None, true))) {
+    for (action, panel) in pressed.chain(requested.map(|tab| (None, Some(tab)))) {
         mode.view_controls = false;
         if action != Some(Action::Manage) {
             mode.manage = false;
@@ -564,8 +563,7 @@ fn navigate(
 
         // There is nothing to inspect on a new lot. The empty status
         // opens the charger catalog just like the first-build prompt.
-        let action = match action {
-            _ if power => Some(Action::Open(Tab::StrategyPower)),
+        let action = match panel.map(Action::Open).or(action) {
             Some(Action::Activity)
                 if sites
                     .active_site()
@@ -604,7 +602,7 @@ fn navigate(
             }
             Some(Action::Open(tab)) => {
                 mode.locations = false;
-                mode.drawer = power || !(mode.drawer && active(tab, &nav));
+                mode.drawer = panel.is_some() || !(mode.drawer && active(tab, &nav));
                 cancel_tool(&mut build);
                 if mode.drawer {
                     nav.set_secondary(tab);
@@ -784,6 +782,7 @@ pub(super) struct Bays {
     charging: usize,
     handling: usize,
     ready: usize,
+    offline: usize,
     held: usize,
     faults: usize,
     worn: usize,
@@ -808,6 +807,11 @@ impl Bays {
                     b.handling += 1
                 }
                 ChargerState::Available if charger.reserved_for_service() => b.held += 1,
+                // Active sessions can finish without a connection. Only an
+                // idle bay loses its ability to accept a new driver.
+                ChargerState::Available if charger.link == kwt_engine::rf::LinkState::Offline => {
+                    b.offline += 1
+                }
                 ChargerState::Available => b.ready += 1,
                 ChargerState::Charging
                     if charger.requested_power_kw == 0. && charger.connectors.engaged.is_some() =>
@@ -839,6 +843,9 @@ impl Bays {
         if self.held > 0 {
             info.push_str(&format!("  ·  {} held", self.held));
         }
+        if self.offline > 0 {
+            info.push_str(&format!("  ·  {} offline", self.offline));
+        }
         if self.disabled > 0 {
             info.push_str(&format!("  ·  {} disabled", self.disabled));
         }
@@ -855,7 +862,7 @@ impl Bays {
         }
         let color = if self.faults > 0 {
             WARN
-        } else if self.disabled + self.held + self.worn > 0 {
+        } else if self.disabled + self.held + self.worn + self.offline > 0 {
             GOLD
         } else {
             MINT
@@ -1036,7 +1043,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn power_notices_open_the_current_site_once_without_a_game_command() {
+    fn notices_open_the_current_site_once_without_a_game_command() {
         let mut app = App::new();
         app.insert_resource(ViewMode {
             compact: true,
@@ -1053,28 +1060,33 @@ mod tests {
             is_dragging: true,
             ..default()
         })
-        .add_message::<ui::ReviewPower>()
+        .add_message::<ui::ReviewPanel>()
         .add_systems(Update, navigate);
         let here = SiteId(1);
         let other = SiteId(2);
         app.world_mut()
             .resource_mut::<MultiSiteManager>()
             .viewed_site_id = Some(here);
-        app.world_mut().write_message(ui::ReviewPower(other));
+        app.world_mut().write_message(ui::ReviewPanel {
+            site: other,
+            tab: Tab::StrategyPower,
+        });
         app.update();
         assert!(!app.world().resource::<ViewMode>().drawer);
         assert!(app.world().resource::<BuildState>().is_dragging);
 
-        for _ in 0..2 {
+        for tab in [
+            Tab::StrategyPower,
+            Tab::StrategyPower,
+            Tab::BuildSecurity,
+            Tab::BuildSecurity,
+        ] {
             for site in [here, here, other] {
-                app.world_mut().write_message(ui::ReviewPower(site));
+                app.world_mut().write_message(ui::ReviewPanel { site, tab });
             }
             app.update();
             assert!(app.world().resource::<ViewMode>().drawer);
-            assert_eq!(
-                app.world().resource::<ui::NavigationState>().secondary,
-                Tab::StrategyPower
-            );
+            assert_eq!(app.world().resource::<ui::NavigationState>().secondary, tab);
             assert_eq!(
                 app.world().resource::<BuildState>().selected_tool,
                 BuildTool::Select
@@ -1107,7 +1119,7 @@ mod tests {
         .init_resource::<super::super::management::EnergyView>()
         .init_resource::<SelectedChargerEntity>()
         .init_resource::<MultiSiteManager>()
-        .add_message::<ui::ReviewPower>()
+        .add_message::<ui::ReviewPanel>()
         .add_systems(Update, (navigate, ui::handle_secondary_tab_clicks).chain());
         let tab = |app: &mut App, tab| {
             let button = app
@@ -1174,7 +1186,7 @@ mod tests {
         .init_resource::<GameClock>()
         .init_resource::<GameState>()
         .init_resource::<NextState<AppState>>()
-        .add_message::<ui::ReviewPower>()
+        .add_message::<ui::ReviewPanel>()
         .add_systems(Update, (navigate, ui::handle_start_day_button).chain());
         let id = SiteId(12);
         let mut site = SiteState::new(
@@ -1264,6 +1276,33 @@ mod tests {
             busy.status().0,
             "0 charging  ·  6 ready\n1 disabled  ·  2 faults"
         );
+    }
+
+    #[test]
+    fn offline_chargers_finish_active_sessions_but_never_count_as_ready_or_faulted() {
+        let mut app = App::new();
+        for charging in [true, false, false] {
+            app.world_mut().spawn((
+                Charger {
+                    is_charging: charging,
+                    link: kwt_engine::rf::LinkState::Offline,
+                    ..default()
+                },
+                BelongsToSite::new(SiteId(1)),
+            ));
+        }
+        app.add_systems(
+            Update,
+            |chargers: Query<(Entity, &Charger, &BelongsToSite)>,
+             leads: Query<&ConnectorOperation>| {
+                let counts = Bays::at(SiteId(1), &chargers, &leads);
+                assert_eq!(
+                    counts.status(),
+                    ("1 charging  ·  0 ready  ·  2 offline".into(), GOLD)
+                );
+            },
+        );
+        app.update();
     }
 
     #[test]

@@ -662,6 +662,8 @@ test.describe("Full gameplay flow", () => {
     const initial = await openServiceShift(page);
     const opened = (await bridge(page))!;
     expect(opened.perspective).toBe(true);
+    if (desktop) expect(opened.light_clusters?.[0]).toBeGreaterThan(1);
+    else expect(opened.light_clusters).toEqual([1, 1, 1]);
     expect(opened.cash).toBe(initial.cash - 240_000);
     expect(opened.num_owned_sites).toBe(1);
     // Other bays keep trading during the quote and repair. Match any cash

@@ -89,7 +89,7 @@ impl Plugin for UiPlugin {
                 .before(GameSystemSet::Input),
         );
         // Initialize persistent UI resources
-        app.add_message::<ReviewPower>()
+        app.add_message::<ReviewPanel>()
             .init_resource::<PowerPanelState>()
             .init_resource::<RentCarouselState>()
             .init_resource::<TutorialFaultInjected>()

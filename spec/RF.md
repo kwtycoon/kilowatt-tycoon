@@ -20,7 +20,7 @@ The [engine](../crates/kwt-engine/src/rf.rs) models three links separately:
 
 - **Faults on an offline charger** are still noticed by restaurant staff and by the next driver. A software fault then waits for the link, because only a reboot clears it. A technician can repair a hardware fault as usual.
 - **Parked vehicles block the signal.** A bus or a semi beside a charger costs up to 20 dB. So do buildings and battery containers. Most transformers are lower and cost less.
-- **An RF booster** is a second Wi-Fi mast with its own mobile connection. It gets around obstacles, and it keeps the site online when the entrance mast loses the internet.
+- **An RF booster** is a second Wi-Fi mast with its own mobile connection. It can bypass an obstacle. New sessions can start as long as the charger has Wi-Fi and at least one mast has internet.
 - **Random outages** start after the first day in the solo game, so they can't interrupt the tutorial's reboot. A parked truck still can until it leaves. A headless `Station` has them only while `FaultRolls` is set. Without it, only a poor signal takes a charger offline.
 - **Stuck plugs** no longer depend on the radio. They come from heat and wear in the latch. Quiet sites see more of them than before, because good reception used to lower the odds.
 
@@ -45,6 +45,14 @@ The charger's WebSocket closes as soon as its link drops, and a new one opens wh
 The solo game's [F2 viewer](PROTOCOL_FEED.md) shows the same behaviour, because its chargers run the same OCPP station. A charger without power has no connection either.
 
 **OCPI** shows an offline charger as `UNKNOWN` and publishes its current status when the link returns. Until then the operator refuses commands, reservations and charging profiles for it, and holds back the session's running updates. The final session and its charge detail record still go out at once. The operator also refuses commands for a charger without power.
+
+## Restoring connectivity
+
+- **Site offline** means every internet connection at this site is down. Current sessions finish. New starts and remote commands wait for automatic reconnection. The current card replaces the previous status for that site. Both events stay in history.
+- **View RF booster** opens **Build → Security & RF** without selecting a tool or spending money. If the site has no backup, the shortcut remains available on the recovery card. A second mast anywhere on the lot supplies independent internet.
+- The top bar and site list count an idle charger without a connection as offline. An active session stays in the charging count.
+- **Wi-Fi lost** or **Weak Wi-Fi** concerns one charger. A parked vehicle may move away. For a recurring problem, place the booster near that charger with a clear path past buildings and vehicles. A radio outage alone needs no paid repair.
+- **Placement** costs $25,000. Each of the eight maps has a valid location. Use a highlighted pavement tile or unlocked grass or bare ground. Keep entrances, exits, roads, waiting spaces, parking and charger pads clear. Selling the mast restores the original surface and its lock.
 
 ## Reading the meter
 
@@ -123,7 +131,7 @@ Below 2 dB the drops merge into longer outages, so there are fewer of them. A li
 
 First Street with eight chargers and a vehicle in every bay keeps each charger at 24 dB or more, so no charger drops on its own there. Real traffic over a day gave the same lowest reading. A charger drops often only when something stands between it and a mast: an amenity building in the way can bring a bay down to about 5 dB and 20 drops a week. Move the building or add a booster.
 
-**The whole site.** Each mast's mobile connection has one outage of 10 to 110 minutes on 15% of days. At Breakwater Marina, Dirtworks Depot and Frostpeak Resort it is 38%. Shorter drops are left out because the charger reconnects by itself.
+**The whole site.** Each mast can lose mobile service once per game day for 10 to 110 game minutes. The daily chance is 5% at five locations and 12% at Breakwater Marina, Dirtworks Depot and Frostpeak Resort. With one mast, that averages one outage every 20 or 8.3 game days respectively. With more than one, only overlapping outages interrupt the site.
 
 Every outage is read from a fixed place in a seeded random stream, addressed by site, tile and time. Scanning twice or restoring a `Station` checkpoint gives the same answer, and nothing extra is saved. The solo game draws a new seed each time it starts.
 
@@ -145,7 +153,7 @@ A new lead has 6 dB to spare and a worn-out one is 4 dB short. Communication fau
 | Signal drift | 3 dB, from hour to hour | Tuned, and checked against the aim of no more than two single-charger drops a week on an ordinary eight-charger site. The same size as the spread between links in [3GPP TR 37.885](https://www.3gpp.org/ftp/Specs/archive/37_series/37.885/37885-f30.zip), which also models vehicle blockage separately |
 | Lowest usable SINR | 2 dB | [Planning chart](https://community.cisco.com/kxiwq67737/attachments/kxiwq67737/discussions-wireless/109359/1/revolution-wi-fi-mcs-to-snr-single-page.pdf) for the slowest 802.11n rate |
 | Largest obstacle loss | 20 dB | [Measured behind trucks](https://vbn.aau.dk/ws/files/407602953/PID6661939_accepted.pdf) from a 5 m mast at 3.5 GHz: 6.9, 14.9 and 20.7 dB at the 50th, 90th and 99th percentile |
-| Days with a long mobile outage | 15% and 38% | Tuned to a [Norwegian study](https://conferences.sigcomm.org/imc/2014/papers/p45.pdf) of fixed 2G and 3G connections from 2013 to 2014. There, 15% of connections on the best network and 38% on the worst were down for more than 10 minutes a day |
+| Days with a long mobile outage per mast | 5% or 12% | Tuned for the short game day and multi-site play. The [seeded check](../crates/kwt-engine/src/rf/outage.rs) samples 4,000 days at each rate and measures simultaneous outages with a second mast. |
 | Lead isolation | 22 dB new, 12 dB worn out | Commonest and worst lead [measured on DC chargers](https://repo.uni-hannover.de/server/api/core/bitstreams/93f16deb-5659-47ba-8c27-57ecd3e4c53a/content), which also gives the 26 dB of isolation needed (20 dB plus 6 dB of lead loss) and the 4 dB from first errors to a lost link. That wear moves a lead from one to the other is assumed |
 | Converter noise band | Up to about 10 MHz | [Measured on DC chargers](https://repo.uni-hannover.de/server/api/core/bitstreams/51c762b4-2218-43c8-9540-6a82936a426c/content) |
 | Megawatt leads | No power-line noise faults | [About 40 dB more immune](https://www.ise.fraunhofer.de/content/dam/ise/de/documents/news/whitepaper_megawatt_charging_system.pdf) |

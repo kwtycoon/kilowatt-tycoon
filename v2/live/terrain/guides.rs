@@ -121,19 +121,19 @@ mod tests {
             ..default()
         };
         for (file, road, pads, equipment) in [
-            ("01_first_street.tmx", 11, 8, [73, 56, 42, 13, 12, 54]),
-            ("02_quick_charge_express.tmx", 11, 2, [1, 0, 0, 0, 0, 101]),
+            ("01_first_street.tmx", 11, 8, [73, 56, 42, 13, 12, 157]),
+            ("02_quick_charge_express.tmx", 11, 2, [1, 0, 0, 0, 0, 116]),
             (
                 "03_central_fleet_plaza.tmx",
                 10,
                 24,
-                [261, 252, 224, 189, 182, 218],
+                [261, 252, 224, 189, 182, 512],
             ),
-            ("04_scooter_alley.tmx", 2, 36, [36, 30, 1, 0, 0, 2]),
-            ("05_breakwater_marina.tmx", 2, 12, [47, 40, 15, 8, 4, 4]),
-            ("06_dirtworks_depot.tmx", 3, 6, [79, 70, 40, 5, 0, 0]),
-            ("07_frostpeak_resort.tmx", 2, 10, [92, 76, 20, 1, 0, 0]),
-            ("08_canal_street.tmx", 12, 4, [16, 12, 6, 0, 0, 36]),
+            ("04_scooter_alley.tmx", 2, 36, [36, 30, 1, 0, 0, 79]),
+            ("05_breakwater_marina.tmx", 2, 12, [47, 40, 15, 8, 4, 87]),
+            ("06_dirtworks_depot.tmx", 3, 6, [79, 70, 40, 5, 0, 122]),
+            ("07_frostpeak_resort.tmx", 2, 10, [92, 76, 20, 1, 0, 216]),
+            ("08_canal_street.tmx", 12, 4, [16, 12, 6, 0, 0, 88]),
         ] {
             let map = tiled::Loader::new().load_tmx_map(root.join(file)).unwrap();
             let grid = build_site_grid_from_map(&map, (0, road), (map.width as i32 - 1, road));

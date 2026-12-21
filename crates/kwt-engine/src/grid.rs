@@ -380,9 +380,9 @@ pub struct Tile {
     pub charger_entity: Option<Entity>,
     /// Charger type if this is a charger pad
     pub charger_type: Option<ChargerPadType>,
-    /// Surface temporarily covered by installed hardware. An authored pad
-    /// remains a pad after sale. Locking and visual metadata stay on the tile.
-    pub charger_surface: Option<TileContent>,
+    /// Surface under a charger or RF booster. Selling the equipment
+    /// restores the original ground and preserves the tile's lock.
+    pub covered_surface: Option<TileContent>,
     /// Whether this tile is locked (cannot be sold)
     pub is_locked: bool,
     /// For occupied tiles, points to the anchor tile position
@@ -400,7 +400,7 @@ impl Default for Tile {
             visual_entity: None,
             charger_entity: None,
             charger_type: None,
-            charger_surface: None,
+            covered_surface: None,
             is_locked: false,
             anchor_pos: None,
             linked_charger_pad: None,
@@ -1283,7 +1283,7 @@ impl SiteGrid {
             .to_string());
         }
         let pad = self.tiles.get_mut(&pos).expect("validated pad");
-        pad.charger_surface = Some(pad.content);
+        pad.covered_surface = Some(pad.content);
         pad.content = TileContent::ChargerPad;
         pad.charger_type = Some(charger_type);
         pad.linked_parking_bay = Some((bay_x, bay_y));
@@ -1832,6 +1832,65 @@ mod tests {
     }
 
     #[test]
+    fn booster_sale_restores_buildable_ground_and_locked_pavement() {
+        for (surface, locked) in [
+            (TileContent::Lot, true),
+            (TileContent::Lot, false),
+            (TileContent::Grass, false),
+            (TileContent::Empty, false),
+        ] {
+            let mut grid = SiteGrid::new(16, 12);
+            grid.set_tile_content(2, 3, surface);
+            if locked {
+                grid.lock_tile(2, 3);
+            }
+            let revision = grid.revision;
+            assert!(grid.can_place_booster(2, 3));
+            grid.install(2, 3, Equipment::Booster).unwrap();
+            assert_eq!(grid.get_content(2, 3), TileContent::BoosterPad);
+            assert!(!grid.can_place_booster(2, 3));
+            assert!(grid.install(2, 3, Equipment::Booster).is_err());
+            assert_eq!(
+                grid.remove_equipment(2, 3).unwrap().equipment,
+                Equipment::Booster
+            );
+            assert_eq!(grid.get_content(2, 3), surface);
+            assert_eq!(grid.is_tile_locked(2, 3), locked);
+            assert_eq!(grid.get_tile(2, 3).unwrap().covered_surface, None);
+            assert_eq!(grid.revision, revision + 2);
+        }
+    }
+
+    #[test]
+    fn boosters_leave_bays_charger_pads_and_reserved_ground_free() {
+        let mut grid = create_test_grid_with_parking_bay();
+        grid.set_tile_content(5, 6, TileContent::Grass);
+        grid.set_tile_content(2, 3, TileContent::Grass);
+        grid.lock_tile(2, 3);
+        grid.set_tile_content(3, 3, TileContent::Road);
+        grid.set_tile_content(4, 3, TileContent::OpenWater);
+        grid.set_tile_content(5, 3, TileContent::Lot);
+        grid.waiting_spaces.push((5, 3));
+        let revision = grid.revision;
+        for (x, y) in [
+            (-1, 0),
+            (5, 5),
+            (5, 6),
+            (2, 3),
+            (3, 3),
+            (4, 3),
+            (5, 3),
+            grid.entry_pos,
+            grid.exit_pos,
+        ] {
+            assert!(!grid.can_place_booster(x, y), "{x}, {y}");
+            assert!(grid.install(x, y, Equipment::Booster).is_err());
+        }
+        assert_eq!(grid.revision, revision);
+        grid.place_charger(5, 5, ChargerPadType::L2).unwrap();
+    }
+
+    #[test]
     fn selling_by_bay_or_pad_restores_the_original_ground_and_lock() {
         for surface in [
             TileContent::ChargerPad,
@@ -1870,7 +1929,7 @@ mod tests {
                     assert_eq!(pad.charger_type, None);
                     assert_eq!(pad.charger_entity, None);
                     assert_eq!(pad.linked_parking_bay, None);
-                    assert_eq!(pad.charger_surface, None);
+                    assert_eq!(pad.covered_surface, None);
                     assert_eq!(
                         grid.can_place_footprint(5, 6, StructureSize::Single),
                         can_build

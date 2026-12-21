@@ -9,12 +9,13 @@ const timeout = mesa ? 900_000 : 300_000
 const money = dollars => '$' + dollars.toLocaleString('en-US')
 const common = { finish: 0, swivel: false }
 
-async function store(t, networkId) {
+async function store(t, networkId, outageSeed) {
   const app = await installedCompany(t, {
     networkId,
     sites: ['FirstStreet', 'Express'].map((layout, i) => ({
-      layout, site: [24, 41][i], seed: 42, utc_offset_seconds: 0, supervised: false,
-      random_faults: false, arrivals_until: 0,
+      layout, site: [24, 41][i], utc_offset_seconds: 0, supervised: false,
+      seed: i === 0 ? outageSeed ?? 42 : 42,
+      random_faults: i === 0 && outageSeed !== undefined, arrivals_until: 0,
     })),
     nowMs: Date.parse('2027-05-02T12:00:00Z'), viewport: { width: 1600, height: 900 },
   })
@@ -209,8 +210,34 @@ test('all four transformer sizes, solar, a canopy and storage change the same st
 test('amenity prices, wait benefits, hourly charges and radio installations survive a refit', {
   timeout,
 }, async t => {
-  const { a, b, app, buy, restore } = await store(t, 'amenities')
-  await key(a, 'Digit1')
+  // The entrance mast on First Street #24 loses mobile service 3.26 s in.
+  // Use the real host clock so the clients see the loss and the backup.
+  const { a, b, app, buy, restore } = await store(t, 'amenities', 299050)
+  assert.equal(app.frame.sites[0].property.radio.internet_down, false)
+  await a.bringToFront()
+  const down = await app.advance(4 * app.sdk.TICK_HZ)
+  assert.equal(down.sites[0].property.radio.internet_down, true)
+  assert.equal(down.sites[1].property.radio.internet_down, false)
+  await tap(a, 'View RF booster')
+  await readings(a, {
+    'Deck/Bays': '0 charging  ·  0 ready  ·  3 offline',
+    'Build/RfBooster/Price': '$25k', 'Build/RfBooster/Spec': '1 free tile  ·  0 installed',
+  })
+  assert.ok(!(await state(a)).elements.BuildTool_SecuritySystem?.width)
+  await app.inspect(b, [4, 5], true)
+  await b.waitForFunction(() => window.__kwtycoon_bridge.inspector.Status === 'Site internet down')
+  assert.match((await state(b)).inspector.Guidance, /RF booster/)
+  await button(b, 'Close inspector')
+  assert.equal(app.writes.length, 0, 'reviewing backup options is free')
+  await click(a, 'BuildTool_RfBooster')
+  const online = await buy('RfBooster', [10, 6], 25000)
+  assert.equal(online.property.radio.internet_down, false)
+  for (const page of app.tabs) {
+    await page.waitForFunction(() => window.__kwtycoon_bridge.notices.includes('Site back online'))
+    assert.ok((await state(page)).notices.includes('Site offline'))
+    await shown(page, 'View RF booster', false)
+    await readings(page, { 'Deck/Bays': '0 charging  ·  3 ready' })
+  }
   await click(a, 'SubTab_Amenities', true)
   await tap(b, 'Manage station')
   await tap(b, 'Running costs')
@@ -232,14 +259,10 @@ test('amenity prices, wait benefits, hourly charges and radio installations surv
     assert.match((await state(a)).readings['Build/' + tool + '/Spec'], /1 built$/)
   }
   await click(a, 'SubTab_Security & RF')
-  await readings(a, { 'Build/RfBooster/Price': '$25k', 'Build/RfBooster/Spec': '1 lot tile  ·  0 installed' })
-  assert.ok(!(await state(a)).elements.BuildTool_SecuritySystem?.width)
-  await click(a, 'BuildTool_RfBooster')
-  await buy('RfBooster', [10, 6], 25000)
   const site = await restore(5)
   assert.equal(site.property.radio.boosters.length, 1)
   assert.deepEqual(site.property.strategy.amenity_counts, [1, 1, 1, 1])
-  await readings(a, { 'Build/RfBooster/Spec': '1 lot tile  ·  1 installed' })
+  await readings(a, { 'Build/RfBooster/Spec': '1 free tile  ·  1 installed' })
   await readings(b, { 'Station service costs': '$75.00/hr', Amenities: '$65/hr' })
   app.check()
 })

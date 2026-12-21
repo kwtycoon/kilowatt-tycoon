@@ -73,7 +73,7 @@ pub(super) fn specifications(
             format!("2×2 tiles  ·  {} installed", grid.security_system_count())
         } else if tool == BuildTool::RfBooster {
             format!(
-                "1 lot tile  ·  {} installed",
+                "1 free tile  ·  {} installed",
                 grid.count_content(TileContent::BoosterPad)
             )
         } else {

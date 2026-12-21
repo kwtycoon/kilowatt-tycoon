@@ -8,7 +8,7 @@ use crate::components::charger::{Charger, ChargerState};
 use crate::components::{BelongsToSite, SeveredCable};
 use crate::resources::{
     ImageAssets, MultiSiteManager, PHOTOVOLTAIC_CANOPY_FAULT_MULTIPLIER, SelectedChargerEntity,
-    TechStatus, TechnicianLocation, TechnicianState,
+    SiteState, TechStatus, TechnicianLocation, TechnicianState,
 };
 use crate::ui::connector_status::{Condition, Severity};
 use crate::ui::sidebar::{PanelContent, SecondaryNav, colors};
@@ -197,7 +197,7 @@ pub fn update_operations_panel(
                     || "Radio · lot centre".to_owned(),
                     |(_, charger, _)| format!("Weakest link · {}", charger.id),
                 );
-            spawn_rf_stats_section(parent, &title, coverage, rf, site.grid.restaurants() > 0);
+            spawn_rf_stats_section(parent, &title, coverage, site);
         }
     });
 }
@@ -488,13 +488,42 @@ fn spawn_faults_section(
 
 // ============ Helper Functions ============
 
+/// A backup can go anywhere on the lot. A weak local signal needs a
+/// transmitter near the affected charger, with a clear path to it.
+pub fn connection_advice(site: &SiteState, link: LinkState) -> Option<String> {
+    let rf = &site.rf_environment;
+    let problem = if rf.internet_down {
+        if rf.booster_count() > 0 {
+            return Some("Main and backup internet are down. Both reconnect automatically.".into());
+        }
+        "Internet reconnects automatically."
+    } else {
+        match link {
+            LinkState::Online => return None,
+            LinkState::Weak => "Weak Wi-Fi.",
+            LinkState::Offline => "Wi-Fi lost. The charger retries automatically.",
+        }
+    };
+    let help = if !site.grid.has_booster_space() {
+        "Free one tile for an RF booster."
+    } else if rf.internet_down {
+        "Add an RF booster for backup."
+    } else {
+        "Place an RF booster near the charger."
+    };
+    Some(format!(
+        "{problem} {help} {}",
+        SecondaryNav::BuildSecurity.nav_path()
+    ))
+}
+
 fn spawn_rf_stats_section(
     parent: &mut ChildSpawnerCommands,
     title: &str,
     coverage: crate::resources::rf::RfCoverage,
-    rf: &crate::resources::RfEnvironment,
-    staffed: bool,
+    site: &SiteState,
 ) {
+    let rf = &site.rf_environment;
     const BAD: Color = Color::srgb(1.0, 0.4, 0.3);
     const FAIR: Color = Color::srgb(0.8, 0.8, 0.3);
     const GOOD: Color = Color::srgb(0.3, 0.9, 0.3);
@@ -549,6 +578,20 @@ fn spawn_rf_stats_section(
                 &format!("{:.1} dBm", reading.noise_dbm),
                 colors::TEXT_SECONDARY,
             );
+            if rf.internet_down {
+                spawn_stat_row(section, "Site internet", "Down", BAD);
+            }
+            let state = rf.link(coverage.pad);
+            if let Some(advice) = connection_advice(site, state) {
+                section.spawn((
+                    Text::new(advice),
+                    TextFont {
+                        font_size: FontSize::Px(14.),
+                        ..default()
+                    },
+                    TextColor(FAIR),
+                ));
+            }
             spawn_stat_row(
                 section,
                 "Link quality (SINR)",
@@ -564,7 +607,6 @@ fn spawn_rf_stats_section(
                 );
             }
             if coverage.total > 0 {
-                let state = rf.link(coverage.pad);
                 let color = match state {
                     LinkState::Online => GOOD,
                     LinkState::Weak => FAIR,
@@ -578,9 +620,6 @@ fn spawn_rf_stats_section(
                     &format!("{online} of {}", coverage.total),
                     if online == coverage.total { GOOD } else { BAD },
                 );
-                if rf.internet_down {
-                    spawn_stat_row(section, "Site internet", "Down", BAD);
-                }
                 spawn_stat_row(
                     section,
                     "Chargers above 20 dB",
@@ -600,7 +639,7 @@ fn spawn_rf_stats_section(
                 spawn_stat_row(section, "RF boosters", "None", Color::srgb(0.5, 0.5, 0.5));
             }
 
-            if staffed {
+            if site.grid.restaurants() > 0 {
                 spawn_stat_row(section, "Staff", "On-site", Color::srgb(0.3, 0.8, 0.3));
             }
         });
@@ -850,6 +889,40 @@ pub fn handle_fault_row_clicks(
             inspected.write(UnitInspected(row.0));
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn radio_help_distinguishes_site_internet_from_one_chargers_wifi() {
+    use crate::resources::{SiteArchetype, SiteGrid, SiteId, TileContent};
+    let mut site = SiteState::new(
+        SiteId(1),
+        SiteArchetype::GasStation,
+        "Test".into(),
+        500.,
+        1.,
+        1,
+        (10, 10),
+    );
+    site.grid = SiteGrid::new(1, 1);
+    site.grid.entry_pos = (0, 0);
+    assert_eq!(connection_advice(&site, LinkState::Online), None);
+    assert!(
+        connection_advice(&site, LinkState::Offline)
+            .unwrap()
+            .contains("Free one tile")
+    );
+    site.grid = SiteGrid::new(10, 10);
+    site.grid.set_tile_content(5, 5, TileContent::Grass);
+    for link in [LinkState::Weak, LinkState::Offline] {
+        let advice = connection_advice(&site, link).unwrap();
+        assert!(advice.contains("Wi-Fi") && advice.contains("near the charger"));
+        assert!(advice.contains(&SecondaryNav::BuildSecurity.nav_path()));
+    }
+    site.rf_environment.internet_down = true;
+    let advice = connection_advice(&site, LinkState::Offline).unwrap();
+    assert!(advice.contains("automatically") && advice.contains("backup"));
+    assert!(!advice.contains("Wi-Fi"));
 }
 
 #[cfg(test)]

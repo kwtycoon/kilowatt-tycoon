@@ -115,10 +115,24 @@ pub fn compute_transformer_diff(
 
 impl SiteGrid {
     pub fn can_place_booster(&self, x: i32, y: i32) -> bool {
+        // Pavement can be locked in the map. A mast only covers it. On
+        // unpaved lots use the same free ground as other new structures.
         self.is_valid(x, y)
-            && self
-                .get_tile(x, y)
-                .is_some_and(|tile| tile.content == TileContent::Lot && tile.charger_type.is_none())
+            && (x, y) != self.entry_pos
+            && (x, y) != self.exit_pos
+            && !self.waiting_spaces.contains(&(x, y))
+            && self.get_tile(x, y).is_some_and(|tile| {
+                tile.charger_type.is_none()
+                    && (tile.content == TileContent::Lot
+                        || (!tile.is_locked
+                            && matches!(tile.content, TileContent::Grass | TileContent::Empty)))
+            })
+            && self.charger_bay_for_pad(x, y).is_none()
+    }
+
+    pub fn has_booster_space(&self) -> bool {
+        self.iter_tiles()
+            .any(|((x, y), _)| self.can_place_booster(x, y))
     }
 
     /// Chargers are placed by bay, other equipment by anchor position.
@@ -132,9 +146,14 @@ impl SiteGrid {
             Equipment::Security => self.place_security_system(x, y),
             Equipment::Booster => {
                 if !self.can_place_booster(x, y) {
-                    return Err("Booster needs an empty lot tile".into());
+                    return Err(
+                        "RF booster needs free ground or pavement away from charger pads".into(),
+                    );
                 }
-                self.set_tile_content(x, y, TileContent::BoosterPad);
+                let tile = self.get_tile_mut(x, y).expect("checked booster position");
+                tile.covered_surface = Some(tile.content);
+                tile.content = TileContent::BoosterPad;
+                self.mark_changed();
                 Ok(())
             }
             Equipment::Amenity(kind) => self.place_amenity(x, y, kind),

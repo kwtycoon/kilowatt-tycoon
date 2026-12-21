@@ -130,7 +130,9 @@ mod tests {
 
     #[test]
     fn mobile_outages_are_long_rare_and_covered_by_a_second_mast() {
-        for chance in [0.15, 0.38] {
+        use crate::site::CampaignLocation::{FirstStreetStation, FrostpeakResort};
+        for (site, expected) in [(FirstStreetStation, 0.05), (FrostpeakResort, 0.12)] {
+            let chance = site.mobile_outage_chance();
             let (mut days, mut both, mut alone) = (0, 0, 0);
             for day in 0..4000_u32 {
                 let down = |mast, minute: u32| {
@@ -152,7 +154,7 @@ mod tests {
                     .count();
             }
             let share = days as f32 / 4000.;
-            assert!((share - chance).abs() < 0.025, "{share} of days");
+            assert!((share - expected).abs() < 0.015, "{share} of days");
             assert!((alone as f32 / days as f32 * 5. - 60.).abs() < 4.);
             assert!(both * 20 < alone, "{both} of {alone}");
         }

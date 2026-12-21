@@ -1181,7 +1181,13 @@ fn refresh(
                     format!("{} · {}", fault.display_name(), fault_text::NO_CONNECTION),
                     GOLD,
                 ),
-                _ => (fault_text::NO_CONNECTION.into(), SKY),
+                _ if sites
+                    .get_site(belongs.site_id)
+                    .is_some_and(|s| s.rf_environment.internet_down) =>
+                {
+                    ("Site internet down".into(), SKY)
+                }
+                _ => ("Wi-Fi lost".into(), SKY),
             },
             Field::Status if let Some((label, color)) = station_status => (label.into(), color),
             Field::Status if c.reserved_for_service() && c.can_accept_driver() => {
@@ -1397,6 +1403,18 @@ fn refresh(
                         || c.connectors.callout.is_some()) =>
             {
                 guidance(c, queued, name, rate, !mode.connected)
+            }
+            Field::Guidance
+                if c.current_fault.is_none()
+                    && !c.is_disabled
+                    && !c.isolated
+                    && !c.connectors.jammed
+                    && !queued
+                    && c.restart.is_none()
+                    && let Some(site) = sites.get_site(belongs.site_id)
+                    && let Some(tip) = ui::connection_advice(site, c.link) =>
+            {
+                (tip, SKY)
             }
             Field::Guidance if let Some(note) = cart_guidance(c.current_fault, offer) => note,
             Field::Guidance if let Some(UnitOrder::Short { price, .. }) = offer => {

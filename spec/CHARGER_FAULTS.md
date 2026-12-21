@@ -173,13 +173,13 @@ Disconnects come from the [radio model](RF.md#outages), not the fault roll, and 
 | Event | Rate | Length |
 | --- | --- | --- |
 | Random faults, eight-charger solo site | About 0.7 a day, or 5 a week | Until fixed |
-| Whole site loses the internet | 15% of days, or 1 a week. 38% at the marina, quarry depot and ski resort | 10 to 110 game minutes |
+| Whole site loses the internet | 5% of days per mast. 12% at the marina, quarry depot and ski resort. All masts must be down at once. | 10 to 110 game minutes |
 | One charger drops, 13 dB signal or better | Under 1 in 100 days | About 25 game minutes |
 | One charger drops, 10 dB | 1 every 6 days | About 33 game minutes |
 | One charger drops, 8 dB | 0.8 a day | About 40 game minutes |
 | One charger drops, 6 dB | 2.5 a day | About 53 game minutes |
 
-The single-charger rows come from a separate simulation of the same formula at a constant signal. In play the signal changes as vehicles park and leave. **Measured:** on First Street with eight chargers, every bay stays at 24 dB or better with a vehicle in it, so a year of scans gives no single-charger drops and an internet outage on 15% of days. A day of real traffic gave the same lowest signal. No tuning was needed, and this meets the aim of no more than two single-charger drops a week. An amenity building between a charger and the mast can still bring that bay down to about 5 dB and 20 drops a week, until it is moved or a booster is added. See [RF.md](RF.md#outages).
+The single-charger rows come from a separate simulation of the same formula at a constant signal. In play the signal changes as vehicles park and leave. **Measured:** on First Street with eight chargers, every bay stays at 24 dB or better with a vehicle in it, so a year of scans gives no single-charger drops. The separate internet outage rate is about one day in twenty with one mast. A day of real traffic gave the same lowest signal. An amenity building between a charger and the mast can still bring that bay down to about 5 dB and 20 drops a week, until it is moved or a booster is added. See [RF.md](RF.md#outages).
 
 ## Decisions
 

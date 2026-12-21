@@ -44,7 +44,7 @@ pub(in crate::live) fn listing(tool: BuildTool) -> Option<Listing> {
     let (w, h) = tool.footprint_size().dimensions();
     let footprint = |label: &str| format!("{label}  ·  {w}×{h}");
     let specification = match tool {
-        RfBooster => footprint("Open lot tile"),
+        RfBooster => footprint("Free ground or pavement"),
         SecuritySystem => footprint("Open ground"),
         BatteryStorage => "Stores energy for peak hours".into(),
         SolarCanopy => "Output varies with weather".into(),

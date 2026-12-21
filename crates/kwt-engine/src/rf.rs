@@ -117,13 +117,12 @@ impl<O: Send + Sync + 'static> RadioSources<'_, '_, O> {
 }
 
 impl CampaignLocation {
-    /// Share of days with a long mobile outage. Tuned to the spread of a
-    /// Norwegian study, in which 15 to 38% of connections, depending on the
-    /// operator, were down for more than ten minutes a day.
+    /// A game day can take just 30 seconds. Keep outages occasional even
+    /// when a company is operating all eight sites at once.
     const fn mobile_outage_chance(self) -> f32 {
         match self {
-            Self::BreakwaterMarina | Self::DirtworksDepot | Self::FrostpeakResort => 0.38,
-            _ => 0.15,
+            Self::BreakwaterMarina | Self::DirtworksDepot | Self::FrostpeakResort => 0.12,
+            _ => 0.05,
         }
     }
 }
@@ -786,9 +785,9 @@ mod tests {
             world.run_system_once(scans).unwrap()
         };
         assert_eq!(shares(lot(), None), (0., 0.));
-        // An hour on 15% of days, and Q((8.15 − 2) / 3) of the time.
+        // About one hour per 20 days, plus local signal loss at this bay.
         let (offline, down) = shares(lot(), Some([7; 32]));
-        assert!((down - 0.0063).abs() < 0.003, "{down}");
+        assert!((0.0005..0.0045).contains(&down), "{down}");
         assert!((offline - down - 0.0202).abs() < 0.006, "{offline}, {down}");
         let mut grid = lot();
         grid.set_tile_content(13, 6, TileContent::BoosterPad);
@@ -799,7 +798,7 @@ mod tests {
     // eight chargers and an SUV in every bay, scanned every ten minutes.
     #[cfg(feature = "northstar")]
     #[test]
-    fn first_street_rarely_drops_one_charger_and_loses_the_internet_weekly() {
+    fn first_street_keeps_local_links_and_loses_internet_about_once_in_twenty_days() {
         use crate::headless::{Layout, Maps};
         const WEEKS: u32 = 52;
         let site = SiteId(1);
@@ -866,7 +865,10 @@ mod tests {
         // never takes one charger offline on its own.
         assert!(weakest > 20., "{weakest} dB");
         assert_eq!(drops, 0);
-        assert!((0.1..0.2).contains(&outage_days), "{outage_days} of days");
+        assert!(
+            (0.025..0.08).contains(&outage_days),
+            "{outage_days} of days"
+        );
     }
 
     // Vehicles and masts come from unordered storage. A restored site has to

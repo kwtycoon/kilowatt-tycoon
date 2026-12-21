@@ -259,7 +259,7 @@ fn change_power(
 pub(in crate::ui) fn handle_toast_clicks(
     mut commands: Commands,
     #[cfg(feature = "v2")] mut station: crate::ui::StationInput,
-    #[cfg(feature = "v2")] mut review: MessageWriter<ReviewPower>,
+    mut review: MessageWriter<ReviewPanel>,
     mut sites: ResMut<MultiSiteManager>,
     mut tips: ResMut<crate::systems::gameplay_tips::GameplayTipsState>,
     mut modal: ResMut<AchievementModalState>,
@@ -289,15 +289,22 @@ pub(in crate::ui) fn handle_toast_clicks(
             #[cfg(feature = "v2")]
             Intent::Do(NoticeAction::Station(_)) => {} // Resolved with the current projection.
             Intent::Do(action) if card.day == clock.day && msg.site == sites.viewed_site_id => {
+                // A recommendation stays local even if access changed after
+                // the card appeared. Never turn a review into an order.
+                if let NoticeAction::Review(tab) = action {
+                    if let Some(site) = msg.site {
+                        review.write(ReviewPanel { site, tab });
+                    }
+                    continue;
+                }
                 #[cfg(feature = "v2")]
                 if station.shared() {
                     if let Some(site) = msg.site {
-                        // A button labelled Review stays local, even if its tab
-                        // is granted control between presentation and the click.
-                        if matches!(action, NoticeAction::Review)
-                            || crate::ui::station_restriction(station.session()).is_some()
-                        {
-                            review.write(ReviewPower(site));
+                        if crate::ui::station_restriction(station.session()).is_some() {
+                            review.write(ReviewPanel {
+                                site,
+                                tab: SecondaryNav::StrategyPower,
+                            });
                         } else if let Some(sequence) = root
                             .1
                             .recent()
@@ -336,7 +343,7 @@ mod tests {
             .init_resource::<GameplayTipsState>()
             .init_resource::<AchievementModalState>()
             .init_resource::<GameClock>()
-            .add_message::<ReviewPower>()
+            .add_message::<ReviewPanel>()
             .add_systems(Update, handle_toast_clicks);
         app.world_mut().spawn(NoticeHistory::default());
         let id = SiteId(1);
@@ -387,17 +394,28 @@ mod tests {
             ));
             app.update();
             app.world_mut()
-                .resource_mut::<Messages<ReviewPower>>()
+                .resource_mut::<Messages<ReviewPanel>>()
                 .drain()
-                .map(|request| request.0)
                 .collect::<Vec<_>>()
         };
         assert!(click(&mut app, id, today, NoticeAction::MuteTips).is_empty());
         assert!(app.world().resource::<GameplayTipsState>().dismissed_all);
         let limit = NoticeAction::Limit(0.5);
         let sell = NoticeAction::Sell(event);
-        assert_eq!(click(&mut app, id, today, limit), [id]);
-        assert_eq!(click(&mut app, id, today, sell), [id]);
+        let power = ReviewPanel {
+            site: id,
+            tab: SecondaryNav::StrategyPower,
+        };
+        assert_eq!(click(&mut app, id, today, limit), [power]);
+        assert_eq!(click(&mut app, id, today, sell), [power]);
+        let radio = ReviewPanel {
+            site: id,
+            tab: SecondaryNav::BuildSecurity,
+        };
+        let booster = NoticeAction::Review(radio.tab);
+        assert_eq!(click(&mut app, id, today, booster), [radio]);
+        assert!(click(&mut app, SiteId(2), today, booster).is_empty());
+        assert!(click(&mut app, id, today + 1, booster).is_empty());
         assert!(click(&mut app, SiteId(2), today, limit).is_empty());
         assert!(click(&mut app, id, today + 1, sell).is_empty());
         let site = app
@@ -417,6 +435,7 @@ mod tests {
         );
 
         app.world_mut().remove_resource::<crate::network::Session>();
+        assert_eq!(click(&mut app, id, today, booster), [radio]);
         assert!(click(&mut app, id, today, limit).is_empty());
         assert!(click(&mut app, id, today, sell).is_empty());
         let site = app

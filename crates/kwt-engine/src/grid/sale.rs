@@ -177,7 +177,7 @@ impl SiteGrid {
             }
             Equipment::Charger(_) => {
                 let pad = self.tiles.get_mut(&pos).expect("validated charger");
-                if let Some(surface) = pad.charger_surface.take() {
+                if let Some(surface) = pad.covered_surface.take() {
                     pad.content = surface;
                 }
                 pad.charger_type = None;
@@ -190,7 +190,11 @@ impl SiteGrid {
                 }
                 self.mark_changed();
             }
-            Equipment::Booster => self.set_tile_content(x, y, TileContent::Lot),
+            Equipment::Booster => {
+                let tile = self.get_tile_mut(x, y).expect("installed booster");
+                tile.content = tile.covered_surface.take().unwrap_or(TileContent::Lot);
+                self.mark_changed();
+            }
             Equipment::Transformer(_) => self.transformers.retain(|t| t.pos != pos),
             Equipment::Solar => {
                 self.solar_positions.retain(|p| *p != pos);

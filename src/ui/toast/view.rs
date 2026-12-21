@@ -87,13 +87,14 @@ impl Face<'_> {
         let action = if !self.can_apply
             && matches!(action, NoticeAction::Limit(_) | NoticeAction::Sell(_))
         {
-            NoticeAction::Review
+            NoticeAction::Review(SecondaryNav::StrategyPower)
         } else {
             action
         };
         let label = match action {
-            #[cfg(feature = "v2")]
-            NoticeAction::Review => "Review power controls".into(),
+            NoticeAction::Review(SecondaryNav::BuildSecurity) => "View RF booster".into(),
+            NoticeAction::Review(SecondaryNav::StrategyPower) => "Review power controls".into(),
+            NoticeAction::Review(tab) => tab.display_name().into(),
             #[cfg(feature = "v2")]
             NoticeAction::Station(link) => match link {
                 crate::network::StationLink::Admission(_) => "Review visit".into(),

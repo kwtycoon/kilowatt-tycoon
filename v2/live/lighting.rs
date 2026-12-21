@@ -267,7 +267,16 @@ fn web_light_clusters() -> bevy::light::cluster::ClusterConfig {
     use bevy::light::cluster::ClusterConfig;
 
     if crate::low_quality()
-        || web_sys::window().is_some_and(|window| window.navigator().max_touch_points() > 0)
+        || web_sys::window().is_some_and(|window| {
+            // WebKit and Firefox can report zero touch points even when
+            // the device exposes a coarse pointer and accepts real taps.
+            window.navigator().max_touch_points() > 0
+                || window
+                    .match_media("(any-pointer: coarse)")
+                    .ok()
+                    .flatten()
+                    .is_some_and(|query| query.matches())
+        })
     {
         ClusterConfig::Single
     } else {
