@@ -37,7 +37,7 @@ function valuesFor(schema) {
   for (const [name, tag] of Object.entries({ Action: 'kind', PlayerInput: 'kind', Operation: 'kind', Order: 'order' })) {
     table(name + 'Kind', schema.definitions[name].oneOf.map(variant => variant.properties[tag].const))
   }
-  const { ocpp, ocpi } = data
+  const { ocpp, ocpi, openadr } = data
   for (const [name, mapping] of [['OcppMessageType', data.ocpp_message_type], ['OcpiStatus', ocpi.status]]) {
     const entries = Object.entries(mapping)
     table(name, entries.map(([, value]) => value), value => pascal(entries.find(([, n]) => n === value)[0]))
@@ -46,6 +46,10 @@ function valuesFor(schema) {
   assert.deepEqual(ocpp.map(v => v.protocol), literals(schema.definitions.OcppVersion))
   table('OcppVersion', ocpp.map(v => v.protocol), protocol => ocpp.find(v => v.protocol === protocol).name)
   table('OcppAction', [...new Set(ocpp.flatMap(v => v.actions))].sort())
+  table('OcppMeasurand', data.ocpp_measurands, value => value.replaceAll('.', ''))
+  table('OpenAdrVersion', [openadr.version], version => 'V' + version.replaceAll('.', ''))
+  table('OpenAdrPath', openadr.paths)
+  table('OpenAdrQuery', openadr.query, value => value === 'programID' ? 'ProgramId' : pascal(value))
   table('OcpiVersion', [ocpi.version], version => 'V' + version.replaceAll('.', ''))
   table('OcpiModule', ocpi.endpoints.map(([name]) => name),
     name => name === 'chargingprofiles' ? 'ChargingProfiles' : pascal(name))
@@ -64,6 +68,7 @@ export async function buildContract(root, manifest) {
   assert.deepEqual(Object.values(tables.get('Layout')).sort(), Object.keys(manifest.layout_revisions).sort())
   assert.deepEqual(Object.values(tables.get('OcppVersion')), manifest.protocols.ocpp)
   assert.equal(data.ocpi.version, manifest.protocols.ocpi)
+  assert.equal(data.openadr.version, manifest.protocols.openadr)
 
   const header = '// Generated from embedding.schema.json. Edit the Rust types and regenerate.'
   const js = [header]
@@ -106,7 +111,7 @@ export async function buildContract(root, manifest) {
   types.push('export type OcppHostAction = ' + hostActions.map(action => JSON.stringify(action)).join(' | '))
   for (const [name, value] of Object.entries({
     OCPP_MAX_STACK_LEVEL: data.ocpp_max_stack_level, OCPP_MAX_PROFILES: data.ocpp_max_profiles,
-    RESTART_TICKS: data.restart_ticks,
+    RESTART_TICKS: data.restart_ticks, EVENT_HISTORY: data.event_history, OPEN_ADR_PAGE_SIZE: data.openadr.page,
     TICK_HZ: data.tick_hz, MAX_REQUESTS: data.max_requests, INTERFACE_VERSION: data.interface,
   })) {
     assert.ok(Number.isSafeInteger(value) && value > 0)

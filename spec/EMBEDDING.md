@@ -8,6 +8,7 @@
 | Multiple stations, commands and event history | `kwt_server::Network` | [Change a limit and restore](../crates/kwt-server/examples/multi_site.rs) |
 | Your own charging controller | `kwt_server::Network` with supervised sites | [First Rust controller](#first-rust-controller) |
 | Playable company in Rust | `kwt_company::Company` and `kwt_company::player::PlayerSessions` | [Native browser host](CONNECTED_PLAY.md#connect-to-a-native-rust-company) |
+| Playable company in Java | `com.kwtycoon.runtime.Company` and `Players` | [Run a station in the JVM](../sdk/java/README.md) · [Controller with only the contract JAR](../sdk/java/example/src/main/java/example/Controller.java) |
 | Playable company in Node | `Host.live` and `serve` from `@kwt/host/node` | [Attach an existing company](PROTOCOL_INTEGRATION.md#attach-the-game-to-an-existing-company) |
 | An existing backend with its own runtime | `serve` and `PlayerHost` from `@kwt/host/serve` | [Async transport](PROTOCOL_INTEGRATION.md#serve-the-page-with-a-different-backend) |
 | Worker or another Wasm runtime | `initSync` and `createCompany` from `@kwt/host` | [Initialize the guest](PROTOCOL_INTEGRATION.md#start-a-company) |
@@ -16,21 +17,22 @@
 
 ## Named values and message contracts
 
-Import named values from the same entry point as the functions. Each frozen object also supplies its TypeScript type. A host that only needs the vocabulary can import `@kwt/host/contract` without initializing Wasm or Node. Keep network IDs, visit IDs, configuration values, URLs and display text in application data.
+A controller can use `com.kwtycoon:kwt-contract` in Java or `@kwt/host/contract` in JavaScript and TypeScript without starting a simulation. In Java, use `wireName()` when passing an enum to a transport. Keep network IDs, visit IDs, URLs and display text in application data.
 
-| Choice | Rust | JavaScript and TypeScript | Wire value |
-| --- | --- | --- | --- |
-| Site layout | `Layout::Express` | `Layout.Express` | `"Express"` |
-| Demand | `TrafficProfile::Accelerated` | `TrafficProfile.Accelerated` | `"accelerated"` |
-| Request control | `ControlRequest::Request` | `ControlRequest.Request` | `"request"` |
-| Await physical completion | `CommandStatus::Pending` | `CommandStatus.Pending` | `"pending"` |
-| OCPP subprotocol | `kwt_ocpp::Version::V201` | `OcppVersion.V201` | `"ocpp2.0.1"` |
-| Station boot | `kwt_ocpp::v201::Action::BootNotification` | `OcppAction.BootNotification` | `"BootNotification"` |
-| OCPI inventory | `kwt_ocpi::module::LOCATIONS` | `OcpiModule.Locations` | `"locations"` |
-| Session stop | `kwt_ocpi::CommandKind::StopSession` | `OcpiCommand.StopSession` | `"STOP_SESSION"` |
-| OCPI success | `kwt_ocpi::status::SUCCESS` | `OcpiStatus.Success` | `1000` |
+| Choice | Rust | Java | JavaScript and TypeScript | Wire value |
+| --- | --- | --- | --- | --- |
+| Site layout | `Layout::Express` | `Layout.EXPRESS` | `Layout.Express` | `"Express"` |
+| Demand | `TrafficProfile::Accelerated` | `TrafficProfile.ACCELERATED` | `TrafficProfile.Accelerated` | `"accelerated"` |
+| Request control | `ControlRequest::Request` | `ControlRequest.REQUEST` | `ControlRequest.Request` | `"request"` |
+| Await physical completion | `CommandStatus::Pending` | `CommandStatus.PENDING` | `CommandStatus.Pending` | `"pending"` |
+| OCPP subprotocol | `kwt_ocpp::Version::V201` | `OcppVersion.V201` | `OcppVersion.V201` | `"ocpp2.0.1"` |
+| Station boot | `kwt_ocpp::v201::Action::BootNotification` | `OcppAction.BOOT_NOTIFICATION` | `OcppAction.BootNotification` | `"BootNotification"` |
+| OCPI inventory | `kwt_ocpi::module::LOCATIONS` | `OcpiModule.LOCATIONS` | `OcpiModule.Locations` | `"locations"` |
+| Session stop | `kwt_ocpi::CommandKind::StopSession` | `OcpiCommand.STOP_SESSION` | `OcpiCommand.StopSession` | `"STOP_SESSION"` |
+| OCPI success | `kwt_ocpi::status::SUCCESS` | `OcpiStatus.SUCCESS` | `OcpiStatus.Success` | `1000` |
+| OpenADR events | `kwt_openadr::path::EVENTS` | `OpenAdrPath.EVENTS` | `OpenAdrPath.Events` | `"events"` |
 
-The [JSON Schema](embedding.schema.json) ships as `@kwt/host/schema.json`. Its root is `PollRequest`. Reuse `#/definitions/SiteConfig`, `#/definitions/GameCommand`, `#/definitions/Operation` and `#/definitions/PollResponse` for other messages. The `x-kwt` extension lists the interface, tick rate, batch limit, OCPP actions per version and OCPI endpoints. The schema describes message structure. Rust checks live ownership, installation revisions, increasing request IDs and physical constraints at execution time.
+The [JSON Schema](embedding.schema.json) ships as `@kwt/host/schema.json` and inside the Java contract JAR. Its root is `PollRequest`. Reuse `#/definitions/SiteConfig`, `#/definitions/GameCommand`, `#/definitions/Operation`, `#/definitions/EventBatch` and `#/definitions/PollResponse` for other messages. The `x-kwt` extension lists the interface, tick rate, limits and protocol constants. Rust checks live ownership, installation revisions, increasing request IDs and physical constraints at execution time.
 
 A site needs `site` and `layout`. Omit `arrivals_until` for continuous traffic. Use `TrafficProfile.Realistic` or `TrafficProfile.Accelerated` for presets, or a structured `{ custom: { arrivals_per_day: 120 } }` value. The object API rejects non-finite values and unsafe integers before converting to JSON. A deliberate `kw: null` clears a limit.
 

@@ -4,7 +4,9 @@ Run simulated charging sites in real time, on your own servers and protocols. [S
 
 ## Integrate the game company
 
-For a new integration run `npm ci --prefix v2` and `make web-host` at the repository root. The [Company guide](../../spec/PROTOCOL_INTEGRATION.md) covers the private Wasm package, OCPP 1.6J and 2.0.1, OCPI 2.3.0 and recovery of in-flight commands. [`online.mjs`](#run-a-live-network-on-your-own-servers) is a complete host to start from.
+For Java 17 and later, [install the Maven SDK](../../sdk/java/README.md). The JVM runs the WASI company directly.
+
+For a JavaScript or TypeScript integration run `npm ci --prefix v2` and `make web-host` at the repository root. The [Company guide](../../spec/PROTOCOL_INTEGRATION.md) covers the private Wasm package, OCPP 1.6J and 2.0.1, OCPI 2.3.0 and recovery of in-flight commands. [`online.mjs`](#run-a-live-network-on-your-own-servers) is a complete host to start from.
 
 For a repeatable experiment, run `node target/kwt-host/examples/scenario.mjs > outcomes.json` after `make web-host`. The [two-site scenario](../../spec/PROTOCOL_INTEGRATION.md#compare-repair-decisions) checks a restore and compares two technician dispatch policies with the same traffic and faults.
 
@@ -21,6 +23,7 @@ KWT_WRITE_SCHEMA=1 cargo test --locked --no-default-features --features host-sch
 git diff -- spec/embedding.schema.json
 make web-host
 sh tools/network/test-package.sh
+sdk/java/check.sh
 ```
 
 Normal `cargo test --locked --workspace --all-features` checks the schema without updating it. Build and type-check the host after `npm ci --prefix v2`. Consumers need only the archive.

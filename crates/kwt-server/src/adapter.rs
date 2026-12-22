@@ -114,6 +114,22 @@ struct Pending<T> {
     issued: bool,
 }
 
+impl<T> Pending<T> {
+    fn issue(&mut self, network_id: &NetworkId, id: u64) -> Option<CommandRequest> {
+        if self.issued {
+            return None;
+        }
+        self.issued = true;
+        Some(CommandRequest {
+            id,
+            command: Command::Operate {
+                network_id: network_id.clone(),
+                operation: self.operation.clone(),
+            },
+        })
+    }
+}
+
 // With arbitrary_precision enabled, serde's tagged enum buffer would hand
 // decimal kW to the operation as a map during checkpoint restoration.
 fn decode_operation<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Operation, D::Error> {
@@ -148,20 +164,21 @@ impl<T> Commands<T> {
         );
         id
     }
+    /// Inspect unissued requests. Leaving them here keeps cancellation,
+    /// expiry and recovery under the adapter's control during review.
+    pub fn queued(&self) -> impl Iterator<Item = (u64, &Operation)> {
+        self.pending
+            .iter()
+            .filter(|(_, p)| !p.issued)
+            .map(|(&id, p)| (id, &p.operation))
+    }
+    pub fn take_one(&mut self, network_id: &NetworkId, id: u64) -> Option<CommandRequest> {
+        self.pending.get_mut(&id)?.issue(network_id, id)
+    }
     pub fn take(&mut self, network_id: &NetworkId) -> Vec<CommandRequest> {
         self.pending
             .iter_mut()
-            .filter(|(_, p)| !p.issued)
-            .map(|(&id, p)| {
-                p.issued = true;
-                CommandRequest {
-                    id,
-                    command: Command::Operate {
-                        network_id: network_id.clone(),
-                        operation: p.operation.clone(),
-                    },
-                }
-            })
+            .filter_map(|(&id, pending)| pending.issue(network_id, id))
             .collect()
     }
     pub fn context(&self, id: u64) -> Option<&T> {
@@ -215,4 +232,11 @@ pub trait CommandSource {
         }
         Ok(())
     }
+}
+
+/// Review a peer request before taking ownership. A command can expire
+/// between calls. Only the original operation can be claimed, exactly once.
+pub trait CommandReview: CommandSource {
+    fn queued_commands(&self) -> impl Iterator<Item = (u64, &Operation)>;
+    fn take_command(&mut self, id: u64) -> Option<CommandRequest>;
 }

@@ -6,7 +6,11 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+schema = ["dep:schemars"]
+
 [dependencies]
+schemars = { workspace = true, optional = true }
 kwt-server = { path = "../kwt-server" }
 openleadr-wire = { version = "0.2.9", default-features = false }
 # The wire type keeps its fields private. Read them to bound a peer's values.

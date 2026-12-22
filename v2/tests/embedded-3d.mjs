@@ -16,6 +16,10 @@ if (process.env.KWT_NATIVE_HOST) {
   test('native Rust company connects two game tabs and handles a lost response', options,
     t => exercise(t, process.env.KWT_NATIVE_HOST))
 }
+if (process.env.KWT_JAVA_HOST) {
+  test('Java Wasm company connects two game tabs and handles a lost response', options,
+    t => exercise(t, process.env.KWT_JAVA_HOST))
+}
 
 async function exercise(t, executable) {
   // Node runs after hooks in registration order. Capture and close the
@@ -55,7 +59,7 @@ async function exercise(t, executable) {
   await shown(a, 'Release control')
   await shown(b, 'Release control', false)
   if (executable) {
-    // The native host supplies its own network with nonconsecutive IDs.
+    // The pipe examples supply their own network with nonconsecutive IDs.
     assert.equal((await state(a)).viewed_site_id, 23)
     await button(b, 'Choose station')
     await click(b, 'VisitSite_41')

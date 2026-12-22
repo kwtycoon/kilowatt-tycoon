@@ -38,12 +38,13 @@ Kilowatt Tycoon is written in Rust with [Bevy](https://bevyengine.org/). The gam
 
 ### Other ways to use the simulation
 
-The [embedding API](spec/EMBEDDING.md) includes runnable Rust, Node and TypeScript examples. Use [named values](spec/EMBEDDING.md#named-values-and-message-contracts) for layouts, commands and protocol versions. The [location catalog](spec/EMBEDDING.md#campaign-locations-and-installed-layouts) shows which properties support embedded play. The [JSON Schema](spec/embedding.schema.json) ships with the host.
+The [embedding API](spec/EMBEDDING.md) includes runnable Rust, Java, Node and TypeScript examples. Use [named values](spec/EMBEDDING.md#named-values-and-message-contracts) for layouts, commands and protocol versions. The [location catalog](spec/EMBEDDING.md#campaign-locations-and-installed-layouts) shows which properties support embedded play. The [JSON Schema](spec/embedding.schema.json) ships with the host.
 
 | Goal | Try it |
 | --- | --- |
 | **Explore a site from a charging station management system (CSMS)** | Add [Play in Kilowatt Tycoon](v2/site-import/INTEGRATION.md) to a location. A snapshot opens a temporary game with that site's equipment, vehicles and limits. Changes stay in the game. After [web setup](#wasm), run `npm --prefix v2 run viewer:mock` in a second terminal and [pick a site](http://127.0.0.1:8794/). |
 | **Simulate traffic without graphics** | Run `cargo run --locked -p kwt-server -- scale 10 120 --unpaced` for two simulated minutes across ten sites. Track arrivals, power and energy in the JSON output. Use the [network interface](spec/NETWORK_INTERFACE.md) to issue commands and inspect events. |
+| **Embed in Java** | [Install the local Maven SDK](sdk/java/README.md). Implement a controller with Java 17 records, run the Wasm company in the JVM or attach the browser game. |
 | **Build a charging controller in Rust** | [Control one charging session](spec/EMBEDDING.md#first-rust-controller) in your application. Authorize a driver, cap power at 20 kW and check the meter. |
 | **Embed a station, network or company in Rust** | The [standalone examples](tools/network/README.md#embed-the-simulation-in-rust) include their maps and run headlessly. [Connect the browser game to a native Rust company](spec/CONNECTED_PLAY.md#connect-to-a-native-rust-company) or [attach it to a Node application](spec/PROTOCOL_INTEGRATION.md#attach-the-game-to-an-existing-company). |
 | **Share a live network** | Try `cargo v2-dev --network-demo` locally. In a [connected game](spec/CONNECTED_PLAY.md), one player controls the network. Other viewers can follow different vehicles, sites or meters at the same time. |

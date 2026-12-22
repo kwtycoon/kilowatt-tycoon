@@ -103,6 +103,21 @@ fn reading(report: &Outbound, index: usize) -> f64 {
 }
 
 #[test]
+fn cancellation_withdraws_an_import_request_still_under_review() {
+    use kwt_server::adapter::CommandReview;
+    let mut t = Test::new();
+    let e = event("e", json!(["express"]), "W", t.now(), 180, json!(50_000));
+    t.v.receive_events(&[e]).unwrap();
+    t.v.sync(&t.n).unwrap();
+    let (id, _) = t.v.queued_commands().next().unwrap();
+    t.v.receive_events(&[]).unwrap();
+    t.v.sync(&t.n).unwrap();
+    assert!(t.v.take_command(id).is_none());
+    assert!(t.v.take_commands().is_empty());
+    assert_eq!(t.utility(1), None);
+}
+
+#[test]
 fn a_utility_limit_reaches_the_station_and_its_cancellation_lifts_it() {
     let mut t = Test::new();
     t.busy();

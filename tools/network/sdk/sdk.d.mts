@@ -6,7 +6,7 @@ import type {
   AttemptId, OcpiCdr, OcpiChargingPreferences, OcpiChargingProfile, OcpiLocation, OcpiMethod,
   OcpiModule, OcpiQuery, OcpiSession, OcpiStartSession, OcpiTariff, OcpiToken, OcpiTokenIdentity,
   OcppMessageType, OcppVersion, Operation, PollRequest, PollResponse, RepairRefusal, ReturnVisit, Scenario, ScheduledFault,
-  SiteConfig, SiteId, VehicleSpec,
+  SiteConfig, SiteId, VehicleSpec, OpenAdrConfig,
 } from './contract.mjs'
 
 export const HostSaveState: Readonly<{ Failed: 'failed', Retrying: 'retrying', Stored: 'stored' }>
@@ -107,13 +107,7 @@ export function takeOcpp(station: OcppStation): OcppFrame[]
 
 export function createCpo(company: GameCompany, config?: OcpiConfig): OcpiCpo
 
-export interface OpenAdrConfig {
-  program_id: string
-  ven_name: string
-  /** The OpenADR resource name of each site that takes part. */
-  resources: Record<number, string>
-  report_seconds?: number
-}
+export type { OpenAdrConfig } from './contract.mjs'
 export function createVen(company: GameCompany, config: OpenAdrConfig): OpenAdrVen
 type Callback = { response_url: string }
 export type OcpiCommandBody = {

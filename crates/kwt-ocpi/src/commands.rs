@@ -362,6 +362,15 @@ impl Cpo {
     }
 }
 
+impl kwt_server::adapter::CommandReview for Cpo {
+    fn queued_commands(&self) -> impl Iterator<Item = (u64, &Operation)> {
+        self.commands.queued()
+    }
+    fn take_command(&mut self, id: u64) -> Option<CommandRequest> {
+        self.commands.take_one(&self.clock.network_id, id)
+    }
+}
+
 impl CommandSource for Cpo {
     fn take_commands(&mut self) -> Vec<CommandRequest> {
         self.commands.take(&self.clock.network_id)

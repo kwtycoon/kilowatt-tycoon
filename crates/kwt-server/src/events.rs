@@ -20,6 +20,7 @@ pub enum ChargerStatus {
     Faulted,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct EnergyRate {
     /// None denotes a contracted price independent of the site's retail mode.
@@ -27,6 +28,7 @@ pub struct EnergyRate {
     pub price_per_kwh: f32,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct MeterReading {
     pub session: SessionId,
@@ -47,6 +49,7 @@ pub struct MeterReading {
     pub soc_percent: Option<u8>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Transition {
@@ -159,6 +162,12 @@ pub enum Transition {
         id: String,
         reason: ReservationEnd,
     },
+    // Inline the output schema. Unlike a tariff input it always includes
+    // hacker_price_override, even when the value is null.
+    #[cfg_attr(
+        feature = "schema",
+        schemars(schema_with = "DynamicPricingConfig::json_schema")
+    )]
     TariffChanged(DynamicPricingConfig),
 }
 
@@ -195,6 +204,7 @@ impl Transition {
     }
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ReservationEnd {
@@ -205,6 +215,7 @@ pub enum ReservationEnd {
 
 /// Simulation time is tick / HZ seconds since network start. Local time
 /// changes and closing a utility period never rewind it.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NetworkEvent {
     pub sequence: u64,
@@ -215,6 +226,7 @@ pub struct NetworkEvent {
 
 /// Half-open on the left. Even a filtered, empty batch advances to
 /// `through`. Independent consumers can read the same batch repeatedly.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct EventBatch {
     pub network_id: NetworkId,
@@ -223,6 +235,7 @@ pub struct EventBatch {
     pub events: Vec<NetworkEvent>,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CursorError {
     pub requested: u64,

@@ -1,5 +1,6 @@
 //! One site is one OpenADR resource. Only an event that names it, in a unit
 //! we understand, can limit its import.
+use crate::{path, query};
 use chrono::{DateTime, Utc};
 use kwt_server::{
     CommandOutcome, HZ, LocationId, Network, NetworkId, Operation, PowerConstraint,
@@ -25,9 +26,12 @@ pub const PAGE: usize = 50;
 const MAX_REPORTS: usize = 64;
 const DAY: f64 = 86_400.;
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OpenAdrConfig"))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
+    #[cfg_attr(feature = "schema", schemars(with = "String"))]
     pub program_id: ProgramId,
     pub ven_name: String,
     /// The resource name of each site that takes part.
@@ -64,6 +68,8 @@ impl Config {
 }
 
 /// A request body for the VTN. `path` is relative to its base URL.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OpenAdrOutbound"))]
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Outbound {
     pub id: u64,
@@ -136,7 +142,7 @@ impl Ven {
             ven_name: ven.config.ven_name.clone(),
             attributes: None,
         });
-        ven.queue("vens", json!(request));
+        ven.queue(path::VENS, json!(request));
         Ok(ven)
     }
 
@@ -164,11 +170,11 @@ impl Ven {
     pub fn events_query(&self, skip: usize) -> Vec<(&'static str, String)> {
         let targets = self.config.resources.values();
         targets
-            .map(|name| ("targets", name.clone()))
+            .map(|name| (query::TARGETS, name.clone()))
             .chain([
-                ("programID", self.config.program_id.to_string()),
-                ("skip", skip.to_string()),
-                ("limit", PAGE.to_string()),
+                (query::PROGRAM_ID, self.config.program_id.to_string()),
+                (query::SKIP, skip.to_string()),
+                (query::LIMIT, PAGE.to_string()),
             ])
             .collect()
     }
@@ -236,6 +242,9 @@ impl Ven {
                 (active.since, active.kwh) = (now, kwh);
             }
             if !same {
+                // A withdrawn or replaced event invalidates a proposal still
+                // under host review. Already issued requests keep their IDs.
+                self.commands.cancel_queued(|&site| site == id);
                 site.active = current.map(|window| Active {
                     window: window.clone(),
                     since: now,
@@ -258,7 +267,7 @@ impl Ven {
         }
         for body in reports {
             if self.reports().count() < MAX_REPORTS {
-                self.queue("reports", json!(body));
+                self.queue(path::REPORTS, json!(body));
             } else {
                 self.missed_reports += 1;
             }
@@ -267,7 +276,9 @@ impl Ven {
     }
 
     fn reports(&self) -> impl Iterator<Item = &Delivery> {
-        self.outbox.values().filter(|d| d.message.path == "reports")
+        self.outbox
+            .values()
+            .filter(|d| d.message.path == path::REPORTS)
     }
     fn queue(&mut self, path: &str, body: Value) {
         self.next += 1;
@@ -290,7 +301,7 @@ impl Ven {
         let registered = self.reports().count() == self.outbox.len();
         self.outbox
             .values_mut()
-            .filter(|d| !d.issued && (registered || d.message.path != "reports"))
+            .filter(|d| !d.issued && (registered || d.message.path != path::REPORTS))
             .map(|d| {
                 d.issued = true;
                 d.message.clone()
@@ -301,7 +312,7 @@ impl Ven {
     /// pass the existing object instead.
     pub fn receive_response(&mut self, id: u64, object: &Value) -> Result<(), String> {
         let delivery = self.issued(id)?;
-        if delivery.message.path == "vens" {
+        if delivery.message.path == path::VENS {
             let ven_id = parse::<Created>(object)?.id;
             for name in self.config.resources.clone().into_values() {
                 let body = VenResource {
@@ -311,7 +322,7 @@ impl Ven {
                     }),
                     ven_id: &ven_id,
                 };
-                self.queue("resources", json!(body));
+                self.queue(path::RESOURCES, json!(body));
             }
             self.ven_id = Some(ven_id);
         }
@@ -366,6 +377,15 @@ impl Ven {
         let ven: Self = parse(&saved)?;
         ven.check(network)?;
         Ok(ven)
+    }
+}
+
+impl kwt_server::adapter::CommandReview for Ven {
+    fn queued_commands(&self) -> impl Iterator<Item = (u64, &Operation)> {
+        self.commands.queued()
+    }
+    fn take_command(&mut self, id: u64) -> Option<CommandRequest> {
+        self.commands.take_one(&self.clock.network_id, id)
     }
 }
 

@@ -63,7 +63,7 @@ host-protocols = ["company", "dep:kwt-ocpp", "dep:kwt-ocpi", "dep:kwt-openadr"]
 # Only contract generation and verification need schema reflection.
 host-schema = [
     "host-protocols", "dep:schemars", "kwt-company/schema",
-    "kwt-ocpp/schema", "kwt-ocpi/schema",
+    "kwt-ocpp/schema", "kwt-ocpi/schema", "kwt-openadr/schema",
 ]
 default = ["v2", "ocpp", "openadr", "ocpi"]
 headless = ["ocpp", "openadr", "ocpi"]
@@ -180,3 +180,8 @@ required-features = ["host-protocols"]
 name = "wasm_company"
 crate-type = ["cdylib"]
 required-features = ["company"]
+
+[[example]]
+name = "wasi_company"
+crate-type = ["cdylib"]
+required-features = ["host-protocols"]

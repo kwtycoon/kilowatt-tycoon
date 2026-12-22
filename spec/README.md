@@ -68,7 +68,7 @@ There is no migration. To change the Company interface, follow [changing the emb
 **Integrators** (host package and protocols)
 
 - [PROTOCOL_INTEGRATION.md](PROTOCOL_INTEGRATION.md): packages, compatibility, the Company clock, OCPP, OCPI, checkpoints and recovery. Ships in `@kwt/host` as its README.
-- [EMBEDDING.md](EMBEDDING.md): entry points, named values and layouts in Node and Rust.
+- [EMBEDDING.md](EMBEDDING.md): entry points, named values and layouts in Node, Rust and [Java](../sdk/java/README.md).
 - [PROTOCOL_SUPPORT.md](PROTOCOL_SUPPORT.md): every OCPP action and OCPI module, with test coverage.
 - [NETWORK_INTERFACE.md](NETWORK_INTERFACE.md): who decides what, IDs, commands and the event journal.
 - [CONNECTED_PLAY.md](CONNECTED_PLAY.md): the connected game and its page functions.

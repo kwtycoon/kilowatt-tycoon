@@ -839,6 +839,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 - [ ] **In progress** · Codex · feature/java-wasm-sdk · 2026-12-22
   - [ ] Generate a Java 17 contract from the Rust schema and install it as a standalone GPL-3.0-only Maven artifact.
   - [ ] Run the Rust company in a JVM with Wasm. Check real-time stepping, operations, event delivery, player sessions and checkpoint recovery.
+  - [ ] Include OCPP 1.6J and 2.0.1, OCPI and OpenADR in the default runtime. Check command authorization, recovery and real adapter traffic from Java.
   - [ ] Exercise an external Maven consumer and verify local signatures, source and Javadoc packages. Keep publishing separate.
 
 ## Deferred work

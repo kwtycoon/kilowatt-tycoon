@@ -45,6 +45,40 @@ fn first(n: &Network) -> &Outlet {
 }
 
 #[test]
+fn reviewing_one_request_preserves_the_others_and_respects_cancellation() {
+    let mut queue = adapter::Commands::default();
+    let network = NetworkId::new("fixture").unwrap();
+    let operation = Operation::MainBreaker {
+        location: LocationId(1),
+        open: true,
+    };
+    let first = queue.submit(operation.clone(), "first");
+    let second = queue.submit(operation.clone(), "second");
+    let third = queue.submit(operation.clone(), "third");
+    assert_eq!(
+        queue.queued().map(|(id, _)| id).collect::<Vec<_>>(),
+        [first, second, third]
+    );
+    let request = queue.take_one(&network, second).unwrap();
+    let Command::Operate {
+        network_id,
+        operation: original,
+    } = request.command
+    else {
+        panic!("expected operation")
+    };
+    assert_eq!(network_id, network);
+    assert_eq!(original, operation);
+    assert!(queue.take_one(&network, second).is_none());
+    queue.cancel_queued(|&context| context != "first");
+    assert!(queue.take_one(&network, third).is_none());
+    assert_eq!(queue.complete(second).unwrap(), "second");
+    assert_eq!(queue.take(&network).len(), 1);
+    assert!(queue.take_one(&network, first).is_none());
+    assert_eq!(queue.complete(first).unwrap(), "first");
+}
+
+#[test]
 fn advertised_cabinets_accept_limits_before_the_clock_starts() {
     for &layout in Layout::ALL {
         let mut n = Network::new(vec![Config::new(1, layout)]).unwrap();

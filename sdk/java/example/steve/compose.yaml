@@ -1,0 +1,34 @@
+services:
+  db:
+    image: mariadb:11.8@sha256:2b25eed044d8a905fc485627cd479a424b44561ae5f5a39b63cc3e89edbb20d8
+    environment:
+      TZ: "+00:00"
+      MARIADB_RANDOM_ROOT_PASSWORD: 1
+      MARIADB_DATABASE: stevedb
+      MARIADB_USER: steve
+      MARIADB_PASSWORD: ${STEVE_PASSWORD:?Run check.sh}
+    tmpfs:
+      - /var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      start_period: 25s
+      interval: 2s
+      retries: 8
+  steve:
+    image: ghcr.io/juherr/steve:steve-3.15.0@sha256:6ef25d9c624d6bfa6c3e867434109a41ea616d2fd2cc553e9becb1aea022d8db
+    environment:
+      DB_IP: db
+      DB_PASSWORD: ${STEVE_PASSWORD:?Run check.sh}
+      AUTH_USER: kwt
+      AUTH_PASSWORD: ${STEVE_PASSWORD:?Run check.sh}
+      AUTO_REGISTER_UNKNOWN_STATIONS: "false"
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1::8180"
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "-o", "/dev/null", "http://127.0.0.1:8180/steve/manager/signin"]
+      start_period: 60s
+      interval: 3s
+      retries: 6

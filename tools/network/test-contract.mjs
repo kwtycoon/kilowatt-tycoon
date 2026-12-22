@@ -6,7 +6,7 @@ import { createRequire } from 'node:module'
 import { test } from 'node:test'
 import * as contract from '@kwt/host/contract'
 import {
-  ActionKind, CommandStatus, ControlRequest, createCompany, createCpo, createStation, executeGame, handleOcpi,
+  ActionKind, CommandStatus, ControlRequest, createCompany, createCpo, createStation, createVen, executeGame, handleOcpi,
   CampaignLocation, Host, HostSaveState, Layout, LOCATION_INFO, OcpiMethod, OcpiModule, OcpiVersion, OcppAction, OcppVersion,
   OcpiCommand, ocpiCommand, OcpiStatus, OcppMessageType, receiveOcpp, sendOcpp, takeOcpp,
   importOcpiTokens, bindOcpiToken, authorizeOcpi, ocpiChargingPreferences, ocpiChargingProfile,
@@ -36,6 +36,21 @@ const command = {
 }
 const submit = (revision, id, intent) => ({ batch: { revision, requests: [{ id, intent }] } })
 
+test('the adapter contract describes replayable physical events', () => {
+  const company = createCompany(options)
+  try {
+    const charger = readEquipment(company)[0].id
+    setBreaker(company, charger, true)
+    const batch = JSON.parse(company.events_since(0n))
+    check('EventBatch', batch)
+    const opened = batch.events.find(entry => entry.event.breaker_changed)
+    assert.deepEqual(opened.event.breaker_changed, { charger, open: true })
+    check('Transition', { breaker_changed: { charger, opened: true } }, false)
+  } finally {
+    company.free()
+  }
+})
+
 test('contract constants are frozen and agree with the installed guest and schema', () => {
   const manifest = JSON.parse(release_manifest())
   assert.equal(contract.Layout, Layout)
@@ -47,6 +62,9 @@ test('contract constants are frozen and agree with the installed guest and schem
   assert.equal(contract.MAX_REQUESTS, schema.definitions.Batch.properties.requests.maxItems)
   assert.deepEqual(Object.values(Layout).sort(), Object.keys(manifest.layout_revisions).sort())
   assert.deepEqual(Object.values(OcppVersion), manifest.protocols.ocpp)
+  assert.equal(contract.OpenAdrVersion.V310, manifest.protocols.openadr)
+  assert.equal(contract.OpenAdrQuery.ProgramId, 'programID')
+  assert.equal(contract.OcppMeasurand.PowerActiveImport, 'Power.Active.Import')
   assert.equal(OcpiVersion.V230, manifest.protocols.ocpi)
   assert.deepEqual(Object.values(OcpiModule), schema['x-kwt'].ocpi.endpoints.map(([module]) => module))
   assert.deepEqual(Object.values(OcppAction), [...new Set(schema['x-kwt'].ocpp.flatMap(v => v.actions))].sort())
@@ -59,6 +77,20 @@ test('contract constants are frozen and agree with the installed guest and schem
   assert.equal(OcppVersion.V201, 'ocpp2.0.1')
   assert.equal(OcpiMethod.Get, 'GET')
   assert.equal(CommandStatus.Pending, 'pending')
+})
+
+test('a VEN exposes the shared OpenADR configuration, query and delivery contract', t => {
+  const config = { program_id: 'p', ven_name: 'company', resources: { 1: 'depot' } }
+  check('OpenAdrConfig', config)
+  check('OpenAdrConfig', { ...config, resources: { unknown: 'depot' } }, false)
+  const company = createCompany(options)
+  const ven = createVen(company, config)
+  t.after(() => { ven.free(); company.free() })
+  const [registration] = JSON.parse(ven.take_outbound())
+  check('OpenAdrOutbound', registration)
+  assert.equal(registration.path, contract.OpenAdrPath.Vens)
+  const query = new URLSearchParams(JSON.parse(ven.events_query(0)))
+  assert.equal(query.get(contract.OpenAdrQuery.Limit), String(contract.OPEN_ADR_PAGE_SIZE))
 })
 
 test('rack offers require the installation, work, quoted ceiling and revision', () => {

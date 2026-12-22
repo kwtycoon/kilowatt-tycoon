@@ -883,6 +883,40 @@
       ],
       "type": "string"
     },
+    "Contact": {
+      "properties": {
+        "attempt": {
+          "$ref": "#/definitions/AttemptId"
+        },
+        "connected_tick": {
+          "description": "Tick at which the connector was seated, including across restarts.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/SessionId"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "visit": {
+          "description": "Driver visit key, local to this location.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "connected_tick",
+        "visit",
+        "attempt",
+        "session"
+      ],
+      "type": "object"
+    },
     "ControlRequest": {
       "enum": [
         "request",
@@ -912,6 +946,31 @@
         "markup_pct",
         "floor",
         "ceiling"
+      ],
+      "type": "object"
+    },
+    "CursorError": {
+      "properties": {
+        "current": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "oldest_available": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "requested": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "requested",
+        "oldest_available",
+        "current"
       ],
       "type": "object"
     },
@@ -977,6 +1036,61 @@
         "cost_plus",
         "surge",
         "hacker_price_override_remaining_secs"
+      ],
+      "type": "object"
+    },
+    "EnergyRate": {
+      "properties": {
+        "mode": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/PricingMode"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "None denotes a contracted price independent of the site's retail mode."
+        },
+        "price_per_kwh": {
+          "format": "float",
+          "type": "number"
+        }
+      },
+      "required": [
+        "mode",
+        "price_per_kwh"
+      ],
+      "type": "object"
+    },
+    "EventBatch": {
+      "description": "Half-open on the left. Even a filtered, empty batch advances to\n`through`. Independent consumers can read the same batch repeatedly.",
+      "properties": {
+        "after": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "events": {
+          "items": {
+            "$ref": "#/definitions/NetworkEvent"
+          },
+          "type": "array"
+        },
+        "network_id": {
+          "$ref": "#/definitions/NetworkId"
+        },
+        "through": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "network_id",
+        "after",
+        "through",
+        "events"
       ],
       "type": "object"
     },
@@ -1355,6 +1469,13 @@
       ],
       "type": "object"
     },
+    "ImportSource": {
+      "enum": [
+        "utility",
+        "operator"
+      ],
+      "type": "string"
+    },
     "InletSpec": {
       "additionalProperties": false,
       "properties": {
@@ -1538,6 +1659,69 @@
       ],
       "type": "object"
     },
+    "MeterReading": {
+      "properties": {
+        "attempt": {
+          "$ref": "#/definitions/AttemptId"
+        },
+        "energy_wh": {
+          "description": "Delivered in this session alone.",
+          "format": "double",
+          "type": "number"
+        },
+        "meter_wh": {
+          "description": "Physical register, cumulative for this installation.",
+          "format": "double",
+          "type": "number"
+        },
+        "power_kw": {
+          "format": "float",
+          "type": "number"
+        },
+        "rate": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/EnergyRate"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Price actually applied to this interval's energy. None on a\nstandalone opening or closing sample without additional delivery."
+        },
+        "session": {
+          "$ref": "#/definitions/SessionId"
+        },
+        "since": {
+          "description": "Where this interval began. Omitted when it lasted one tick.",
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "soc_percent": {
+          "description": "The car's battery, as it last told the charger.",
+          "format": "uint8",
+          "maximum": 255,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "session",
+        "attempt",
+        "power_kw",
+        "rate",
+        "meter_wh",
+        "energy_wh"
+      ],
+      "type": "object"
+    },
     "NetworkClock": {
       "properties": {
         "elapsed_ms": {
@@ -1583,6 +1767,34 @@
         "elapsed_ms",
         "utc_day",
         "next_tick_ms"
+      ],
+      "type": "object"
+    },
+    "NetworkEvent": {
+      "description": "Simulation time is tick / HZ seconds since network start. Local time\nchanges and closing a utility period never rewind it.",
+      "properties": {
+        "event": {
+          "$ref": "#/definitions/Transition"
+        },
+        "location": {
+          "$ref": "#/definitions/SiteId"
+        },
+        "sequence": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "tick": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "sequence",
+        "tick",
+        "location",
+        "event"
       ],
       "type": "object"
     },
@@ -2940,6 +3152,14 @@
       ],
       "type": "string"
     },
+    "OcppAdmission": {
+      "description": "Choose one admission authority per supervised charger. With External,\nOCPI or the game may admit a driver. Both modes report the real session.",
+      "enum": [
+        "Central",
+        "External"
+      ],
+      "type": "string"
+    },
     "OcppVersion": {
       "enum": [
         "ocpp1.6",
@@ -2971,6 +3191,59 @@
           "type": "string"
         }
       ]
+    },
+    "OpenAdrConfig": {
+      "additionalProperties": false,
+      "properties": {
+        "program_id": {
+          "type": "string"
+        },
+        "report_seconds": {
+          "default": 30,
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "resources": {
+          "additionalProperties": false,
+          "description": "The resource name of each site that takes part.",
+          "patternProperties": {
+            "^\\d+$": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        },
+        "ven_name": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "program_id",
+        "ven_name",
+        "resources"
+      ],
+      "type": "object"
+    },
+    "OpenAdrOutbound": {
+      "description": "A request body for the VTN. `path` is relative to its base URL.",
+      "properties": {
+        "body": true,
+        "id": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "path",
+        "body"
+      ],
+      "type": "object"
     },
     "Operation": {
       "description": "Use these stable targets across steps, subscriptions and refits.\nThe old indexed Input remains available for synchronous local fixtures.",
@@ -4036,6 +4309,14 @@
       ],
       "type": "object"
     },
+    "ReservationEnd": {
+      "enum": [
+        "cancelled",
+        "expired",
+        "used"
+      ],
+      "type": "string"
+    },
     "ResetMode": {
       "enum": [
         "immediate",
@@ -4512,6 +4793,710 @@
       },
       "type": "object"
     },
+    "Transition": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "charger_installed": {
+              "$ref": "#/definitions/InstalledCharger"
+            }
+          },
+          "required": [
+            "charger_installed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "charger_removed": {
+              "properties": {
+                "charger": {
+                  "$ref": "#/definitions/ChargerId"
+                }
+              },
+              "required": [
+                "charger"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "charger_removed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "charger_status_changed": {
+              "properties": {
+                "charger": {
+                  "$ref": "#/definitions/ChargerId"
+                },
+                "status": {
+                  "$ref": "#/definitions/ChargerStatus"
+                }
+              },
+              "required": [
+                "charger",
+                "status"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "charger_status_changed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "vehicle_connected": {
+              "properties": {
+                "attempt": {
+                  "$ref": "#/definitions/AttemptId"
+                },
+                "vehicle_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "visit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "attempt",
+                "visit"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "vehicle_connected"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "vehicle_disconnected": {
+              "$ref": "#/definitions/Contact"
+            }
+          },
+          "required": [
+            "vehicle_disconnected"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "authorization_requested": {
+              "properties": {
+                "attempt": {
+                  "$ref": "#/definitions/AttemptId"
+                },
+                "visit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "attempt",
+                "visit"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "authorization_requested"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "authorization_decided": {
+              "properties": {
+                "allow": {
+                  "type": "boolean"
+                },
+                "attempt": {
+                  "$ref": "#/definitions/AttemptId"
+                }
+              },
+              "required": [
+                "attempt",
+                "allow"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "authorization_decided"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "charging_started": {
+              "properties": {
+                "attempt": {
+                  "$ref": "#/definitions/AttemptId"
+                },
+                "opening_wh": {
+                  "format": "double",
+                  "type": "number"
+                },
+                "session": {
+                  "$ref": "#/definitions/SessionId"
+                },
+                "soc_percent": {
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                },
+                "visit": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "session",
+                "attempt",
+                "visit",
+                "opening_wh"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "charging_started"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "charging_suspended": {
+              "properties": {
+                "session": {
+                  "$ref": "#/definitions/SessionId"
+                }
+              },
+              "required": [
+                "session"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "charging_suspended"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "charging_resumed": {
+              "properties": {
+                "session": {
+                  "$ref": "#/definitions/SessionId"
+                }
+              },
+              "required": [
+                "session"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "charging_resumed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "charging_stopped": {
+              "properties": {
+                "interrupted": {
+                  "type": "boolean"
+                },
+                "reading": {
+                  "$ref": "#/definitions/MeterReading"
+                },
+                "remote": {
+                  "type": "boolean"
+                },
+                "revenue": {
+                  "format": "float",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "reading",
+                "interrupted",
+                "revenue"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "charging_stopped"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "meter_updated": {
+              "$ref": "#/definitions/MeterReading"
+            }
+          },
+          "required": [
+            "meter_updated"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fault_raised": {
+              "properties": {
+                "charger": {
+                  "$ref": "#/definitions/ChargerId"
+                },
+                "fault": {
+                  "$ref": "#/definitions/FaultType"
+                }
+              },
+              "required": [
+                "charger",
+                "fault"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "fault_raised"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "Reported to the operator after the site's detection delay.",
+          "properties": {
+            "fault_detected": {
+              "properties": {
+                "charger": {
+                  "$ref": "#/definitions/ChargerId"
+                },
+                "fault": {
+                  "$ref": "#/definitions/FaultType"
+                }
+              },
+              "required": [
+                "charger",
+                "fault"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "fault_detected"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "fault_cleared": {
+              "properties": {
+                "automatic": {
+                  "type": "boolean"
+                },
+                "charger": {
+                  "$ref": "#/definitions/ChargerId"
+                },
+                "fault": {
+                  "$ref": "#/definitions/FaultType"
+                },
+                "reported": {
+                  "description": "A self-test can clear the fault before anyone is notified.",
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "charger",
+                "fault",
+                "reported",
+                "automatic"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "fault_cleared"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A queued fault fell due but did not happen.",
+          "properties": {
+            "fault_skipped": {
+              "properties": {
+                "charger": {
+                  "$ref": "#/definitions/ChargerId"
+                },
+                "fault": {
+                  "$ref": "#/definitions/FaultType"
+                },
+                "reason": {
+                  "$ref": "#/definitions/FaultSkip"
+                }
+              },
+              "required": [
+                "charger",
+                "fault",
+                "reason"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "fault_skipped"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "limit_changed": {
+              "properties": {
+                "charger": {
+                  "$ref": "#/definitions/ChargerId"
+                },
+                "kw": {
+                  "format": "float",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "until": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "charger",
+                "kw",
+                "until"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "limit_changed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "import_limit_changed": {
+              "properties": {
+                "kw": {
+                  "format": "float",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "source": {
+                  "$ref": "#/definitions/ImportSource"
+                },
+                "until": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": [
+                    "integer",
+                    "null"
+                  ]
+                }
+              },
+              "required": [
+                "source",
+                "kw",
+                "until"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "import_limit_changed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "availability_changed": {
+              "properties": {
+                "charger": {
+                  "$ref": "#/definitions/ChargerId"
+                },
+                "enabled": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "charger",
+                "enabled"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "availability_changed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "None denotes the site's main disconnect. Report handle positions\neven when another open switch already isolates the same equipment.",
+          "properties": {
+            "breaker_changed": {
+              "properties": {
+                "charger": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/definitions/ChargerId"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "open": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "charger",
+                "open"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "breaker_changed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "charger_power_changed": {
+              "properties": {
+                "charger": {
+                  "$ref": "#/definitions/ChargerId"
+                },
+                "powered": {
+                  "type": "boolean"
+                },
+                "reset": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/definitions/ResetMode"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "charger",
+                "powered",
+                "reset"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "charger_power_changed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "charger_reset": {
+              "properties": {
+                "charger": {
+                  "$ref": "#/definitions/ChargerId"
+                }
+              },
+              "required": [
+                "charger"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "charger_reset"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "description": "The charger lost or regained its link to the management system.",
+          "properties": {
+            "charger_link_changed": {
+              "properties": {
+                "charger": {
+                  "$ref": "#/definitions/ChargerId"
+                },
+                "online": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "charger",
+                "online"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "charger_link_changed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reservation_created": {
+              "properties": {
+                "charger": {
+                  "$ref": "#/definitions/ChargerId"
+                },
+                "reservation": {
+                  "$ref": "#/definitions/Reservation"
+                }
+              },
+              "required": [
+                "charger",
+                "reservation"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "reservation_created"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "reservation_ended": {
+              "properties": {
+                "charger": {
+                  "$ref": "#/definitions/ChargerId"
+                },
+                "id": {
+                  "type": "string"
+                },
+                "reason": {
+                  "$ref": "#/definitions/ReservationEnd"
+                }
+              },
+              "required": [
+                "charger",
+                "id",
+                "reason"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "reservation_ended"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "tariff_changed": {
+              "description": "All customer-facing sell-price configuration, grouped by mode.\n\nLives on `ServiceStrategy` as `.pricing`. Separated so future buy-side\nTOU dynamics (grid import/export rates, event-driven tariffs) can live\non `SiteEnergyConfig` without polluting this struct.",
+              "properties": {
+                "cost_plus": {
+                  "$ref": "#/definitions/CostPlusPricing"
+                },
+                "flat": {
+                  "$ref": "#/definitions/FlatPricing"
+                },
+                "hacker_price_override": {
+                  "description": "When set, a hacker has overridden the customer-facing price.",
+                  "format": "float",
+                  "type": [
+                    "number",
+                    "null"
+                  ]
+                },
+                "hacker_price_override_remaining_secs": {
+                  "description": "Remaining game-seconds for the price override (0 = inactive).",
+                  "format": "float",
+                  "type": "number"
+                },
+                "mode": {
+                  "$ref": "#/definitions/PricingMode"
+                },
+                "surge": {
+                  "$ref": "#/definitions/SurgePricing"
+                },
+                "tou": {
+                  "$ref": "#/definitions/TouPricing"
+                }
+              },
+              "required": [
+                "mode",
+                "flat",
+                "tou",
+                "cost_plus",
+                "surge",
+                "hacker_price_override",
+                "hacker_price_override_remaining_secs"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "tariff_changed"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "UpgradeId": {
       "description": "Upgrade identifier",
       "oneOf": [
@@ -4733,6 +5718,7 @@
         "name": "Canal Street"
       }
     ],
+    "event_history": 4096,
     "interface": 11,
     "max_requests": 32,
     "ocpi": {
@@ -4921,10 +5907,35 @@
     ],
     "ocpp_max_profiles": 64,
     "ocpp_max_stack_level": 200,
+    "ocpp_measurands": [
+      "Energy.Active.Import.Register",
+      "Power.Active.Import",
+      "SoC",
+      "Current.Import",
+      "Voltage",
+      "Current.Offered",
+      "Power.Offered"
+    ],
     "ocpp_message_type": {
       "CALL": 2,
       "CALL_ERROR": 4,
       "CALL_RESULT": 3
+    },
+    "openadr": {
+      "page": 50,
+      "paths": [
+        "vens",
+        "resources",
+        "reports",
+        "events"
+      ],
+      "query": [
+        "targets",
+        "programID",
+        "skip",
+        "limit"
+      ],
+      "version": "3.1.0"
     },
     "restart_ticks": 5400,
     "tick_hz": 30

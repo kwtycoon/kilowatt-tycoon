@@ -5,6 +5,7 @@
 use kwt_company::{Company, player};
 use kwt_ocpi::{CommandKind, status, types};
 use kwt_ocpp::{Version, message_type};
+use kwt_openadr::{path, query};
 use kwt_server::{
     ActiveFault, ArrivalRefusal, BusinessReport, CampaignLocation, ChargerStatus, Config,
     FaultRefusal, FaultSkip, HZ, InstalledCharger, NetworkClock, Operation, Scenario, VehicleSpec,
@@ -28,12 +29,14 @@ fn contract() -> Value {
     generator.subschema_for::<Scenario>();
     generator.subschema_for::<Operation>();
     generator.subschema_for::<kwt_ocpi::Config>();
+    generator.subschema_for::<kwt_openadr::Config>();
     generator.subschema_for::<kwt_ocpi::Request>();
     generator.subschema_for::<types::StartSessionCommand>();
     generator.subschema_for::<types::TokenIdentity>();
     generator.subschema_for::<types::ChargingPreferences>();
     generator.subschema_for::<types::ActiveChargingProfile>();
     generator.subschema_for::<Version>();
+    generator.subschema_for::<kwt_ocpp::Admission>();
     let mut schema = generator
         .into_root_schema_for::<player::PollRequest>()
         .to_value();
@@ -58,6 +61,9 @@ fn contract() -> Value {
     outputs.subschema_for::<kwt_ocpp::faults::FaultEntry>();
     outputs.subschema_for::<ActiveFault>();
     outputs.subschema_for::<NetworkClock>();
+    outputs.subschema_for::<kwt_server::EventBatch>();
+    outputs.subschema_for::<kwt_server::CursorError>();
+    outputs.subschema_for::<kwt_openadr::Outbound>();
     outputs.subschema_for::<InstalledCharger>();
     outputs.subschema_for::<BusinessReport>();
     outputs.subschema_for::<kwt_ocpp::OfflineReason>();
@@ -86,6 +92,13 @@ fn contract() -> Value {
     schema["x-kwt"] = json!({
         "interface": Company::INTERFACE_VERSION,
         "tick_hz": HZ,
+        "event_history": kwt_server::EVENT_HISTORY,
+        "openadr": {
+            "version": kwt_openadr::VERSION,
+            "page": kwt_openadr::PAGE,
+            "paths": [path::VENS, path::RESOURCES, path::REPORTS, path::EVENTS],
+            "query": [query::TARGETS, query::PROGRAM_ID, query::SKIP, query::LIMIT],
+        },
         "max_requests": player::MAX_REQUESTS,
         "campaign_locations": CampaignLocation::ALL.iter().map(|location| json!({
             "id": location,
@@ -93,6 +106,7 @@ fn contract() -> Value {
             "layouts": location.layouts().collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "ocpp_max_stack_level": kwt_ocpp::MAX_STACK_LEVEL,
+        "ocpp_measurands": kwt_ocpp::measurand::ALL,
         "ocpp_max_profiles": kwt_ocpp::MAX_PROFILES,
         "restart_ticks": kwt_server::RESTART_TICKS,
         "ocpp_message_type": {

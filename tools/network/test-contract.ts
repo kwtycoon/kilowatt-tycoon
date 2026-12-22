@@ -1,6 +1,6 @@
 // Installed independently with only the worker libraries in scope.
 import {
-  ActionKind, CommandStatus, configureScenario, createCompany, createCpo, createStation,
+  ActionKind, CommandStatus, configureScenario, createCompany, createCpo, createStation, createVen,
   executeGame, handleOcpi, Layout, OcpiMethod, OcpiModule, OcppVersion, operate, OperationKind,
   OcpiCommand, ocpiCommand, OcppAction, OcppMessageType, receiveOcpp, sendOcpp, takeOcpp,
   authorizeOcpi, bindOcpiToken, importOcpiTokens, ocpiChargingPreferences, ocpiChargingProfile,
@@ -10,7 +10,7 @@ import {
   HostSaveState, type HostSaveReport, type CommandOutcome, type GameCommand, type Intent, type SiteConfig,
   OfflineReason, setBreaker, setMainBreaker,
 } from '@kwt/host'
-import { CampaignLocation, ControlRequest, LOCATION_INFO, type PollRequest } from '@kwt/host/contract'
+import { CampaignLocation, ControlRequest, LOCATION_INFO, type PollRequest, type Transition } from '@kwt/host/contract'
 
 const location: CampaignLocation = CampaignLocation.QuickChargeExpress
 const presets: readonly Layout[] = LOCATION_INFO[location].layouts
@@ -22,7 +22,13 @@ const storage: HostSaveReport = { network_id: 'west', revision: 4, state: HostSa
 // @ts-expect-error raw storage errors do not belong in the game
 const unsafeReport: HostSaveReport = { ...storage, error: 'backend detail' }
 configureScenario(company, { arrivals: [], faults: [] })
+createVen(company, { program_id: 'p', ven_name: 'station', resources: { 23: 'depot' } })
+// @ts-expect-error a VEN needs a program
+createVen(company, { ven_name: 'station', resources: { 23: 'depot' } })
 const charger = readEquipment(company)[0].id
+const opened: Transition = { breaker_changed: { charger, open: true } }
+// @ts-expect-error a breaker change must include the handle position
+const incomplete: Transition = { breaker_changed: { charger } }
 const station = createStation(company, charger, OcppVersion.V201)
 const cpo = createCpo(company)
 const id: string = sendOcpp(station, OcppAction.DataTransfer, { vendorId: 'KWT' })

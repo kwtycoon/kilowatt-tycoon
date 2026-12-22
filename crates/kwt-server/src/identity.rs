@@ -98,6 +98,7 @@ pub struct SessionId {
     pub serial: u64,
 }
 
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Contact {
     /// Tick at which the connector was seated, including across restarts.

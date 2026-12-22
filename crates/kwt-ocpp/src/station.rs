@@ -13,6 +13,8 @@ pub enum Registration {
 
 /// Choose one admission authority per supervised charger. With External,
 /// OCPI or the game may admit a driver. Both modes report the real session.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[cfg_attr(feature = "schema", schemars(rename = "OcppAdmission"))]
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub enum Admission {
     #[default]
@@ -822,6 +824,15 @@ impl Station {
     }
     pub(super) fn submit(&mut self, op: Operation, effect: Effect) {
         self.commands.submit(op, effect);
+    }
+}
+
+impl kwt_server::adapter::CommandReview for Station {
+    fn queued_commands(&self) -> impl Iterator<Item = (u64, &Operation)> {
+        self.commands.queued()
+    }
+    fn take_command(&mut self, id: u64) -> Option<CommandRequest> {
+        self.commands.take_one(&self.clock.network_id, id)
     }
 }
 
