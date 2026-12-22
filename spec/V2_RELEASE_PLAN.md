@@ -832,6 +832,15 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
   - [ ] Tag the approved revision `v2.0.0`. Attach the verified artifacts, checksums, examples, notices and release notes to the GitHub release. Deploy the matching public game.
   - [ ] Download and verify published files. Run consumers against the final tag and packages. Smoke-test new game, Continue and embedded join, then record the release URL and results. If live checks fail, restore the previous compatible deployment and reopen the affected gates.
 
+## Post-release integration work
+
+### SDK-008 Embed a company in Java
+
+- [ ] **In progress** · Codex · feature/java-wasm-sdk · 2026-12-22
+  - [ ] Generate a Java 17 contract from the Rust schema and install it as a standalone GPL-3.0-only Maven artifact.
+  - [ ] Run the Rust company in a JVM with Wasm. Check real-time stepping, operations, event delivery, player sessions and checkpoint recovery.
+  - [ ] Exercise an external Maven consumer and verify local signatures, source and Javadoc packages. Keep publishing separate.
+
 ## Deferred work
 
 These are candidates for v2.1 or later. Keep their IDs when promoting them into a future milestone.
