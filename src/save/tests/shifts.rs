@@ -252,8 +252,9 @@ fn main_lock_and_empty_slot_resume_with_their_technician_and_one_invoice() {
         let game = world.resource::<GameState>();
         let invoice = game.ledger.daily_totals(game.ledger.current_date);
         assert_eq!(invoice.repair_parts, 0.);
-        assert_eq!(invoice.cable_theft_cost, 0.);
-        assert!((invoice.repair_labor - resumed.work.labour()).abs() < 0.01);
+        // A stolen cable's labour is booked with the theft, as for a callout.
+        assert_eq!(invoice.repair_labor, 0.);
+        assert!((invoice.cable_theft_cost - resumed.work.labour()).abs() < 0.01);
         assert_eq!(world.resource::<Messages<RepairCompleteEvent>>().len(), 1);
         world.resource_mut::<GameClock>().set_speed(GameSpeed::Fast);
     }

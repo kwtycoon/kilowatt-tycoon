@@ -6,8 +6,7 @@ use kwt_engine::{
     faults::Inspection,
     headless::{LabourPercent, RepairBill, StationRepairs},
     technician::{
-        Estimate, FieldQuote, LabourRate, RepairRequestId, RepairRequestStatus, ServiceCall,
-        ServiceSites, labour_bill,
+        Estimate, FieldQuote, RepairRequestId, RepairRequestStatus, ServiceCall, ServiceSites,
     },
 };
 
@@ -47,9 +46,12 @@ pub enum RepairRefusal {
     UnknownIncident,
     /// The window starts after it ends, or ends before the current tick.
     InvalidWindow,
+    /// The technician cannot arrive in the window, around the bookings that
+    /// go first, or cannot finish before the shift ends.
+    TechnicianUnavailable,
     /// The technician is already booked, travelling or on site for it.
     AlreadyScheduled,
-    /// The site's operator is already helping at this charger.
+    /// The site's operator is on the way to this incident or working on it.
     OperatorHelping,
     /// A visit failed. Approve the return visit instead.
     NeedsApproval,
@@ -65,6 +67,7 @@ impl RepairRefusal {
             Self::UnknownCharger => "unknown_charger",
             Self::UnknownIncident => "unknown_incident",
             Self::InvalidWindow => "invalid_window",
+            Self::TechnicianUnavailable => "technician_unavailable",
             Self::AlreadyScheduled => "already_scheduled",
             Self::OperatorHelping => "operator_helping",
             Self::NeedsApproval => "needs_approval",
@@ -78,6 +81,7 @@ impl RepairRefusal {
         match reason {
             "unknown site" | "unknown or retired charger" => Self::UnknownCharger,
             "invalid window" => Self::InvalidWindow,
+            "technician unavailable" => Self::TechnicianUnavailable,
             "operator already helping" => Self::OperatorHelping,
             "incident already assigned" | "conflicting order" | "stale or active order" => {
                 Self::AlreadyScheduled
@@ -112,25 +116,23 @@ impl Company {
         if request.status != RepairRequestStatus::NeedsRetry || !request.dispatch_costs_recorded {
             return None;
         }
-        let job = self.network.calendar.orders.values().find(|o| {
-            o.site == site
-                && o.incident == incident
-                && o.status == kwt_server::operations::Status::NeedsRetry
-        })?;
-        let fault = request.fault_type?;
-        let quote = request.field_quote?;
-        let work = station
-            .site()
-            .policy(SiteId(site))
-            .duration(fault.repair_duration_secs());
-        let trip = self.network.technician_travel_seconds(site)?;
+        // Cancelling an approved return visit does not approve the next one.
+        // An open order for the incident takes precedence over a cancelled one.
+        use kwt_server::operations::Status;
+        let job = self
+            .network
+            .calendar
+            .orders
+            .values()
+            .filter(|o| o.site == site && o.incident == incident)
+            .max_by_key(|o| o.status != Status::Cancelled)
+            .filter(|o| matches!(o.status, Status::NeedsRetry | Status::Cancelled))?;
         let mut estimate = RepairBill::default();
-        labour_bill(
+        request.return_visit_bill(
             &mut estimate,
-            fault.is_theft(),
-            (work + trip) / 3600. * quote.rate.hourly(),
-            quote.warranty,
-        );
+            station.site().policy(SiteId(site)),
+            self.network.technician_travel_seconds(site)?,
+        )?;
         Some(ReturnVisit {
             incident,
             revision: job.revision,
@@ -302,7 +304,7 @@ impl Company {
                 let Some(incident) = station.incident(index) else {
                     continue;
                 };
-                if self.campaign.heroes[&id].covering_jam(unit, incident) {
+                if self.operator_helping(id, index, incident) {
                     continue;
                 }
                 // Respect manual dispatch, cancellation, and host scheduling.

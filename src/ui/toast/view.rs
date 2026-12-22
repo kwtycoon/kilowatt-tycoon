@@ -65,7 +65,7 @@ impl Face<'_> {
                 NoticeKind::Badge(_) => images.icon_star_filled.clone(),
                 NoticeKind::Demand | NoticeKind::Grid => images.icon_bolt.clone(),
                 NoticeKind::Fault => images.icon_fault.clone(),
-                NoticeKind::Tip | NoticeKind::Scenario => images.icon_info.clone(),
+                NoticeKind::Tip => images.icon_info.clone(),
                 NoticeKind::Protected | NoticeKind::Confirmed => {
                     images.icon_shield_indicator.clone()
                 }
@@ -105,7 +105,7 @@ impl Face<'_> {
             }
             NoticeAction::Sell(_) => "Sell to grid".into(),
             NoticeAction::Inspect(_) => "View charger".into(),
-            NoticeAction::Retry(_, labour) => format!("Send again · ${labour:.0}"),
+            NoticeAction::Retry(_, labour) => format!("Send again · ${labour:.2}"),
             NoticeAction::MuteTips => "Turn off tips".into(),
         };
         let mut button = p.spawn((

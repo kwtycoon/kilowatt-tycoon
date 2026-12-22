@@ -30,6 +30,7 @@ impl Station {
             || outlet.offline != self.link.lost
             || !self.powered() && self.link.registration != Registration::Unregistered
             || outlet.active_fault != self.fault
+            || outlet.hardware != self.hardware
             || outlet.wh != self.meter_wh
             || outlet.contact.as_ref().map(|c| c.attempt) != self.plug.as_ref().map(|p| p.attempt)
             || outlet.reservation != self.reservation

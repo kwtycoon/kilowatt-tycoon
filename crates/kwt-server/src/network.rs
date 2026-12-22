@@ -1,7 +1,7 @@
 //! Local pilot. Each site's simulation resources are isolated. Only account
 //! deltas, commitments and observations cross the world boundary.
 use super::*;
-use crate::operations::{Accounts, Booking, Calendar, Order, Status};
+use crate::operations::{Accounts, Booking, Calendar, Order, Shift, Status};
 use chrono::{DateTime, Timelike, Utc};
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
@@ -95,6 +95,22 @@ fn technician_trip(
         }
         Some(_) => 10 * 60 * HZ,
     }
+}
+
+/// Without a scenario plan the technician answers at any hour, so a visit
+/// can wait for tomorrow or run past midnight.
+fn technician_shift(plan: Option<&TechnicianPlan>) -> Shift {
+    plan.map_or_else(Shift::default, |plan| Shift {
+        from: plan.available_from,
+        until: Some(plan.available_until),
+    })
+}
+
+fn incident_open(sites: &BTreeMap<u32, Station>, o: &Order) -> bool {
+    sites.get(&o.site).is_some_and(|s| {
+        s.incident(o.outlet) == Some(o.incident)
+            && o.charger_id == s.observations().outlets[o.outlet].charger_id
+    })
 }
 
 impl Network {
@@ -261,8 +277,23 @@ impl Network {
                 revision,
                 window,
             } => {
+                let previous = self.calendar.orders.get(id).cloned();
                 self.calendar.schedule(id, revision, window)?;
-                if window.is_none() {
+                if window.is_some() {
+                    let refusal = if !incident_open(&self.sites, &self.calendar.orders[id]) {
+                        Some("unknown incident")
+                    } else if !self.can_attend(id) {
+                        Some("technician unavailable")
+                    } else {
+                        None
+                    };
+                    if let Some(reason) = refusal {
+                        self.calendar
+                            .orders
+                            .extend(previous.map(|o| (id.clone(), o)));
+                        return Err(reason);
+                    }
+                } else {
                     let order = &self.calendar.orders[id];
                     if let Some(s) = self.sites.get_mut(&order.site) {
                         s.release_service(RepairRequestId(order.incident));
@@ -334,6 +365,15 @@ impl Network {
         .map(|()| CommandStatus::Applied)
     }
 
+    /// Whether the technician can reach this booking within its window.
+    fn can_attend(&self, id: &str) -> bool {
+        let plan = self.scenario.as_ref().and_then(|s| s.technician.as_ref());
+        self.calendar
+            .can_attend(id, self.tick, technician_shift(plan), |origin, to| {
+                technician_trip(&self.sites, plan, origin, to)
+            })
+    }
+
     fn commitments(&mut self) {
         self.contracts();
         for b in self.fleet.values_mut() {
@@ -349,25 +389,10 @@ impl Network {
         let sites = &self.sites;
         let plan = self.scenario.as_ref().and_then(|s| s.technician.as_ref());
         let travel = |origin, to| technician_trip(sites, plan, origin, to);
-        let valid = |o: &Order| {
-            sites.get(&o.site).is_some_and(|s| {
-                s.incident(o.outlet) == Some(o.incident)
-                    && o.charger_id == s.observations().outlets[o.outlet].charger_id
-            })
-        };
-        let shift_end = self.tick + (DAY - self.utc_ticks() % DAY);
-        let shift_end = if let Some(plan) = plan {
-            if self.calendar.active.is_none()
-                && !(plan.available_from..plan.available_until).contains(&self.tick)
-            {
-                return;
-            }
-            plan.available_until
-        } else {
-            shift_end
-        };
+        let valid = |o: &Order| incident_open(sites, o);
+        let shift = technician_shift(plan);
         let from = self.calendar.location;
-        if let Some(order) = self.calendar.advance(self.tick, shift_end, travel, valid) {
+        if let Some(order) = self.calendar.advance(self.tick, shift, travel, valid) {
             let transfer = travel(from, order.site);
             let station = self.sites.get_mut(&order.site).unwrap();
             if station.send_worker(order.outlet, order.incident).is_err() {

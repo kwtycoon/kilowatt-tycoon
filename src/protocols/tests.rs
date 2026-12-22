@@ -322,6 +322,28 @@ fn a_sold_charger_sends_what_it_stored() {
 }
 
 #[test]
+fn a_charger_sold_without_power_modules_never_reports_a_recovery() {
+    let mut app = game();
+    let unit = build(&mut app, HOME, "chg_01");
+    run_to(&mut app, 0.);
+    for module in &mut charger(&mut app, unit).rack.modules {
+        module.tripped = true;
+    }
+    run_to(&mut app, 60.);
+    let status = calls(&app, "chg_01", "StatusNotification").pop().unwrap();
+    assert_eq!(status["status"], "Faulted");
+    assert_eq!(status["info"], "All power modules off");
+    let sent = calls(&app, "chg_01", "StatusNotification").len();
+    app.world_mut().despawn(unit);
+    run_to(&mut app, 120.);
+    let after = calls(&app, "chg_01", "StatusNotification").split_off(sent);
+    assert!(
+        after.iter().all(|s| s["status"] != "Available"),
+        "{after:?}"
+    );
+}
+
+#[test]
 fn chargers_of_other_sites_have_their_own_names_and_rest() {
     let mut app = game();
     let home = build(&mut app, HOME, "chg_01");
@@ -407,16 +429,13 @@ fn a_charger_reports_faults_limits_attacks_and_restarts() {
 
 #[test]
 fn a_refused_hardware_restart_does_not_send_a_boot_notification() {
-    use crate::events::{ChargerFaultResolvedEvent, RemoteActionRequestEvent};
+    use crate::events::RemoteActionRequestEvent;
 
     let mut app = game();
-    app.init_resource::<crate::resources::GameState>()
-        .add_message::<RemoteActionRequestEvent>()
-        .add_message::<ChargerFaultResolvedEvent>()
-        .add_systems(
-            Update,
-            crate::systems::action_system.before(collect_outlets),
-        );
+    app.add_message::<RemoteActionRequestEvent>().add_systems(
+        Update,
+        crate::systems::action_system.before(collect_outlets),
+    );
     let unit = build(&mut app, HOME, "chg_01");
     run_to(&mut app, 0.);
     charger(&mut app, unit).inject_fault(FaultType::GroundFault, 1.);

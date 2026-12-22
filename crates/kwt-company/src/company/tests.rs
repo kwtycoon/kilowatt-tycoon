@@ -1575,6 +1575,23 @@ fn reboot_cannot_clear_a_later_fault_without_a_technician_ticket() {
     assert_eq!(host.execute_game(&first).status, CommandStatus::Applied);
     // A soft restart keeps the charger down for a game minute.
     assert!(unit(&host).is_restarting());
+    let credit = |host: &Company| host.campaign.game.reputation;
+    let before = credit(&host);
+    // The outcome was drawn with the command. This twin's restart fails.
+    let mut failed = Company::restore(&host.checkpoint().unwrap()).unwrap();
+    {
+        let s = failed.network.sites.get_mut(&1).unwrap();
+        let id = s.entity(0).unwrap();
+        let mut c = s.world_mut().get_mut::<Charger>(id).unwrap();
+        let restart = c.restart.as_mut().unwrap();
+        assert!(restart.clears);
+        restart.clears = false;
+    }
+    for _ in 0..60 * HZ {
+        failed.step();
+    }
+    assert!(!unit(&failed).is_restarting() && unit(&failed).current_fault.is_some());
+    assert_eq!(credit(&failed), before);
     let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
     assert_eq!(
         host.execute_game(&first).reason.as_deref(),
@@ -1585,6 +1602,8 @@ fn reboot_cannot_clear_a_later_fault_without_a_technician_ticket() {
     }
     assert!(!unit(&host).is_restarting());
     assert_eq!(unit(&host).current_fault, None);
+    // Credit comes with the cleared fault, once.
+    assert_eq!(credit(&host), before + 1);
     assert_eq!(
         host.execute_game(&first).reason.as_deref(),
         Some("not a remote fault")
@@ -1787,6 +1806,8 @@ fn connected_dispatch_approves_one_failed_visit_after_restore() {
     assert_eq!(host.execute_game(&command).status, CommandStatus::Rejected);
     let visit = frame(&mut host).sites[0].property.return_visits[0];
     assert_eq!(visit.incident, incident);
+    let charger = host.network().equipment().next().unwrap().id;
+    assert!(host.return_visits().eq([(charger, visit)]));
     command.action = Action::Retry {
         outlet: 0,
         visit: ReturnVisit {
@@ -3143,6 +3164,7 @@ fn a_hero_restarts_a_software_fault_for_free() {
 mod host_repairs {
     use super::*;
     use kwt_engine::{
+        headless::StationRepairs,
         lifecycle::ScriptRandom,
         technician::{TechStatus, TechnicianState},
     };
@@ -3206,6 +3228,13 @@ mod host_repairs {
                 RepairRefusal::InvalidWindow,
             );
         }
+        // The trip takes three seconds, and the shift ends after 600.
+        for late in [(now, now + HZ), (now + 598 * HZ, now + 700 * HZ)] {
+            refused(
+                host.schedule_repair(charger, incident, 1, Some(late)),
+                RepairRefusal::TechnicianUnavailable,
+            );
+        }
         // A refused window files no order.
         assert!(host.network.calendar.orders.is_empty());
         refused(
@@ -3255,9 +3284,12 @@ mod host_repairs {
     fn a_player_can_rebook_a_missed_host_window_without_losing_priority() {
         let (mut host, charger, incident) = faulted();
         let now = host.network.tick;
-        // This window closes before the three-second trip can finish.
-        let booked = host.schedule_repair(charger, incident, 200, Some((now + 1, now + HZ)));
+        let booked = host.schedule_repair(charger, incident, 200, Some((now + 1, now + 9 * HZ)));
         assert_eq!(booked.status, CommandStatus::Pending);
+        // An earlier job overran and used up the window.
+        for order in host.network.calendar.orders.values_mut() {
+            order.latest = now + HZ;
+        }
         host.step();
         assert_eq!(job(&host).0, Status::Reschedule);
         let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
@@ -3390,5 +3422,220 @@ mod host_repairs {
         let order = host.network.calendar.orders.values().next().unwrap();
         assert_eq!(order.priority, 200);
         assert_eq!(order.invoice_cents, Some(visit.estimated_cents));
+    }
+
+    fn cancel(host: &mut Company) {
+        let order = host.network.calendar.orders.values().next().unwrap();
+        let command = Command::Dispatch {
+            id: order.id.clone(),
+            revision: order.revision,
+            window: None,
+        };
+        host.apply(&command).unwrap();
+        assert_eq!(job(host).0, Status::Cancelled);
+    }
+
+    fn finish(host: &mut Company, ticks: u64, status: Status) {
+        for _ in 0..ticks {
+            host.step();
+            if job(host).0 == status {
+                return;
+            }
+        }
+        panic!("expected {status:?}, found {:?}", job(host));
+    }
+
+    #[test]
+    fn a_cancelled_booking_waits_for_a_player_or_the_host_to_book_again() {
+        let (mut host, charger, incident) = faulted();
+        for id in [UpgradeId::OemDetect, UpgradeId::OemOptimize] {
+            play(&mut host, 1, Action::Upgrade { id });
+        }
+        assert_eq!(
+            host.dispatch_repair(charger, incident, 200).status,
+            CommandStatus::Pending
+        );
+        cancel(&mut host);
+        // O&M automation leaves a cancelled job alone.
+        for _ in 0..20 * HZ {
+            host.step();
+        }
+        assert_eq!(job(&host).0, Status::Cancelled);
+        let mut player = Company::restore(&host.checkpoint().unwrap()).unwrap();
+        play(
+            &mut player,
+            1,
+            Action::Dispatch {
+                outlet: 0,
+                incident,
+            },
+        );
+        let booked = host.schedule_repair(charger, incident, 1, None);
+        assert_eq!(booked.status, CommandStatus::Pending);
+        for host in [&mut host, &mut player] {
+            finish(host, 120 * HZ, Status::Resolved);
+            let orders = &host.network.calendar.orders;
+            assert_eq!(orders.len(), 1);
+            assert_eq!(orders.values().next().unwrap().priority, 200);
+        }
+    }
+
+    #[test]
+    fn the_technician_stays_away_while_the_hero_has_the_repair() {
+        let (mut host, charger, incident) = faulted();
+        let hero = |host: &mut Company, order| play(host, 1, Action::Hero { order });
+        hero(&mut host, Order::Cart { outlet: 0 });
+        for _ in 0..60 * HZ {
+            host.step();
+        }
+        // Standing guard is not a repair.
+        hero(&mut host, Order::Guard { outlet: 0 });
+        let mut guarded = Company::restore(&host.checkpoint().unwrap()).unwrap();
+        assert_eq!(
+            guarded.dispatch_repair(charger, incident, 1).status,
+            CommandStatus::Pending
+        );
+        hero(
+            &mut host,
+            Order::Repair {
+                outlet: 0,
+                incident,
+                price: 200.,
+            },
+        );
+        assert!(host.campaign.heroes[&1].moving());
+        let mut working = Company::restore(&host.checkpoint().unwrap()).unwrap();
+        for _ in 0..60 * HZ {
+            working.step();
+            if working.campaign.heroes[&1].assignment.activity == HeroActivity::Repairing {
+                break;
+            }
+        }
+        assert_eq!(
+            working.campaign.heroes[&1].assignment.activity,
+            HeroActivity::Repairing
+        );
+        for host in [&mut host, &mut working] {
+            refused(
+                host.dispatch_repair(charger, incident, 1),
+                RepairRefusal::OperatorHelping,
+            );
+            assert!(host.network.calendar.orders.is_empty());
+        }
+        // Optimize would otherwise send the technician on the next step.
+        for id in [UpgradeId::OemDetect, UpgradeId::OemOptimize] {
+            play(&mut host, 1, Action::Upgrade { id });
+        }
+        for _ in 0..60 * HZ {
+            host.step();
+        }
+        assert_eq!(host.network.sites[&1].incident(0), None);
+        assert!(host.network.calendar.orders.is_empty());
+        // A recalled hero leaves the job to the technician.
+        hero(&mut working, Order::Recall);
+        assert_eq!(
+            working.dispatch_repair(charger, incident, 1).status,
+            CommandStatus::Pending
+        );
+    }
+
+    #[test]
+    fn a_fault_cleared_during_the_trip_frees_the_technician_without_an_invoice() {
+        let (mut host, charger, incident) = faulted();
+        host.dispatch_repair(charger, incident, 1);
+        host.step();
+        assert_eq!(job(&host).0, Status::Travelling);
+        let station = host.network.sites.get_mut(&1).unwrap();
+        let id = station.entity(0).unwrap();
+        station.world_mut().resource_scope(
+            |w, mut requests: bevy::prelude::Mut<StationRepairs>| {
+                let mut c = w.get_mut::<Charger>(id).unwrap();
+                requests.complete_fault(id, &mut c, 1., 1.);
+            },
+        );
+        host.network.refresh_charger(charger).unwrap();
+        host.step();
+        assert_eq!(job(&host).0, Status::Cancelled);
+        assert_eq!(host.network.calendar.active, None);
+        let order = host.network.calendar.orders.values().next().unwrap();
+        assert_eq!(order.invoice_cents, None);
+        assert_eq!(host.business_report().repair_cost_cents, 0);
+    }
+
+    /// A ground fault late in the UTC evening. No scenario limits the shift.
+    fn evening(start: &str) -> (Company, ChargerId, u64) {
+        let mut host = Company::with_epoch(
+            NetworkId::default(),
+            start.parse().unwrap(),
+            vec![station(1, kwt_server::Layout::Express)],
+        )
+        .unwrap();
+        let charger = host.network.equipment().next().unwrap().id;
+        host.apply(&Command::Site {
+            site: 1,
+            input: Input::Fault { outlet: 0 },
+        })
+        .unwrap();
+        host.step();
+        let incident = host.network.sites[&1].incident(0).unwrap();
+        (host, charger, incident)
+    }
+
+    fn set_failure(host: &mut Company, chance: f32) {
+        let station = host.network.sites.get_mut(&1).unwrap();
+        let mut site = station.world_mut().resource_mut::<StationSite>();
+        site.policy.repair.failure_chance = chance;
+    }
+
+    const MINUTE: u64 = 60 * HZ;
+
+    #[test]
+    fn a_late_dispatch_and_its_return_visit_run_past_midnight() {
+        // Half an hour of travel and fifteen minutes of work.
+        let (mut host, charger, incident) = evening("2027-06-01T23:20:00Z");
+        assert_eq!(
+            host.dispatch_repair(charger, incident, 1).status,
+            CommandStatus::Pending
+        );
+        set_failure(&mut host, 1.);
+        finish(&mut host, 1, Status::Travelling);
+        let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+        finish(&mut host, 32 * MINUTE, Status::OnSite);
+        finish(&mut host, 20 * MINUTE, Status::NeedsRetry);
+        assert_eq!(host.clock().utc.date_naive().to_string(), "2027-06-02");
+        let visit = frame(&mut host).sites[0].property.return_visits[0];
+
+        // Cancelling an approved return visit asks for a new approval.
+        let approved = host.approve_return_visit(charger, visit, None);
+        assert_eq!(approved.status, CommandStatus::Pending);
+        cancel(&mut host);
+        refused(
+            host.dispatch_repair(charger, incident, 1),
+            RepairRefusal::NeedsApproval,
+        );
+        let visit = frame(&mut host).sites[0].property.return_visits[0];
+        let approved = host.approve_return_visit(charger, visit, None);
+        assert_eq!(approved.status, CommandStatus::Pending);
+        set_failure(&mut host, 0.);
+        finish(&mut host, 20 * MINUTE, Status::Resolved);
+    }
+
+    #[test]
+    fn a_booking_for_tomorrow_stays_approved_overnight() {
+        let (mut host, charger, incident) = evening("2027-06-01T23:50:00Z");
+        // From 00:25 to 01:00. The technician sets out at 23:55.
+        let now = host.network.tick;
+        let window = (now + 35 * MINUTE, now + 70 * MINUTE);
+        let booked = host.schedule_repair(charger, incident, 1, Some(window));
+        assert_eq!(booked.status, CommandStatus::Pending);
+        for _ in 0..4 * MINUTE {
+            host.step();
+        }
+        assert_eq!(job(&host).0, Status::Approved);
+        let mut host = Company::restore(&host.checkpoint().unwrap()).unwrap();
+        finish(&mut host, 2 * MINUTE, Status::Travelling);
+        finish(&mut host, 30 * MINUTE, Status::OnSite);
+        assert!((window.0..=window.1).contains(&host.network.tick.saturating_sub(1)));
+        assert_eq!(host.clock().utc.date_naive().to_string(), "2027-06-02");
     }
 }

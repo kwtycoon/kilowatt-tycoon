@@ -54,6 +54,10 @@ native=${KWT_NATIVE_TARGET_DIR:-$out}
   python3 tools/network/protocol_schemas.py prepare "$KWT_OCPP_FIXTURES"
   cargo test --locked -p kwt-ocpp --test roundtrip
   python3 tools/network/protocol_schemas.py verify "$KWT_OCPP_SAMPLES"
+  # Workspace Clippy skips the WASI guest. Needs a JDK and wasm32-wasip1.
+  cargo clippy --locked --no-default-features --features host-protocols \
+    --example wasi_company --target wasm32-wasip1 -- -D warnings
+  sh sdk/java/check.sh
 )
 
 echo 'Production game with installed Wasm and native Rust hosts'

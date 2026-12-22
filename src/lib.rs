@@ -99,7 +99,6 @@ mod application {
     use api::ApiPlugin;
     use audio::AudioPlugin;
     use components::ComponentsPlugin;
-    use data::DataPlugin;
     use errors::ErrorsPlugin;
     use events::EventsPlugin;
     use helpers::HelpersPlugin;
@@ -130,7 +129,6 @@ mod application {
                     ComponentsPlugin,
                     EventsPlugin,
                     UiPlugin,
-                    DataPlugin,
                     helpers::PointerPlugin,
                     TiledPlugin::default(),
                 ));
@@ -150,7 +148,6 @@ mod application {
                 ObserversPlugin,
                 HooksPlugin,
                 HelpersPlugin,
-                DataPlugin,
                 SystemsPlugin,
                 UiPlugin,
             ));

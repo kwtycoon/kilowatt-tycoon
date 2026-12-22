@@ -289,8 +289,9 @@ fn cut_repair_resolves_one_request_and_bills_parts_once() {
     // Even a successful remote command cannot restore a severed lead.
     let mut cut = app.world_mut().get_mut::<Charger>(id).unwrap();
     for action in [RemoteAction::HardReboot, RemoteAction::ReleaseConnector] {
-        let result = super::try_execute_action(&mut cut, action, 0.).unwrap();
-        assert!(!result.fault_resolved);
+        super::try_execute_action(&mut cut, action, 0.).unwrap();
+        assert_eq!(cut.current_fault, Some(FaultType::CableDamage));
+        assert!(!cut.is_restarting());
     }
     let request = app
         .world()
@@ -693,8 +694,9 @@ fn trapped_vehicle_needs_a_local_helper_and_keeps_its_actual_connector() {
                 RemoteAction::SoftReboot,
                 RemoteAction::HardReboot,
             ] {
-                let report = super::try_execute_action(&mut unit, action, 0.).unwrap();
-                assert!(!report.fault_resolved);
+                super::try_execute_action(&mut unit, action, 0.).unwrap();
+                assert_eq!(unit.current_fault, Some(FaultType::StuckConnector));
+                assert!(!unit.is_restarting());
             }
             super::release_connector(&mut unit, 11.);
             assert_eq!(unit.connectors.engaged, Some(1));

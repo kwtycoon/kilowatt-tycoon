@@ -2,14 +2,14 @@
 
 The [engine](../crates/kwt-engine/src/faults.rs) owns the fault, meter, cooling and recovery rules. The [release tracker](V2_RELEASE_PLAN.md#eng-003-finish-charger-recovery) records verification for solo play and an installed Company host.
 
-Every per-kind fact is defined once. The [fault table](../crates/kwt-engine/src/faults/spec.rs) gives each `FaultType` its player wording, reliability penalty, self-test odds, whether it stops charging or accepts tokens, and how it is fixed: restart, hard restart, on-site release, or repair with its part, time and base parts cost. The [OCPP fault table](../crates/kwt-ocpp/src/faults.rs) gives its 1.6 and 2.0.1 codes. Engine, protocols, Company and both games read these tables. Hosts read both through `readFaultCatalog()`. The tables below describe them. Where they differ, the code is right.
+Every per-kind fact is defined once. The [fault table](../crates/kwt-engine/src/faults/spec.rs) gives each `FaultType` its player wording, reliability penalty, self-test odds, whether it stops charging or accepts tokens, and how it is fixed: restart, hard restart, on-site release, or repair with its part, time and base parts cost. The [OCPP fault table](../crates/kwt-ocpp/src/faults.rs) gives its 1.6 and 2.0.1 codes, and those of a hardware reason. Engine, protocols, Company and both games read these tables. Hosts read both through `readFaultCatalog()`. The tables below describe them. Where they differ, the code is right.
 
 ## Shared rules
 
 1. **Bill the energy already delivered, once,** however a charge ends. Faults, restarts, breaker trips, resets and the loss of every power module close the meter. So do exhausted patience and two game minutes below 0.1 kW. Each charger bills only the energy it delivered, at the retail rates in effect during delivery or the agreed fleet price. A partial sale earns no completed session credit. A driver who got no energy owes nothing.
 2. **Try local recovery first.** Random payment and firmware faults get one five-second self-test with a 50% chance of success. Ground faults get one 30% attempt after the plug comes out. Scripted faults skip the roll so tutorial and host scenarios remain reproducible.
 3. **Keep network status separate.** A charger can be online and out of service. It can also finish an existing sale while disconnected.
-4. **Keep a working path available.** A driver interrupted by a fault or restart tries one other compatible free charger. They leave unserved if there is none or the second attempt fails.
+4. **Keep a working path available.** A driver interrupted by a fault or restart tries one other compatible free charger. They leave unserved if there is none or the second attempt fails. A stop or an opened breaker during a payment fault sends them home, because the fault did not end the charge.
 
 ## Recovery matrix
 
@@ -21,9 +21,9 @@ Every per-kind fact is defined once. The [fault table](../crates/kwt-engine/src/
 | Ground fault | Ends and bills energy delivered | Blocked | Test after unplugging, then hero or technician. Base parts $200, work 15 min |
 | Cable damage | Ends and bills energy delivered | Blocked on this cabinet | Hero, Garage or technician. Parts $350 to $1,200, work 20 min |
 | Cable theft | No car attached | Blocked on this cabinet | Hero, Garage or technician. Parts $300 to $8,000, work 20 min |
-| Stuck connector | Energy settled, no idle fee while trapped | Blocked | Driver retries release, then hero or technician |
+| Stuck connector | Energy settled, no idle fee while trapped | Blocked | Driver retries release, then hero or technician. A visit for another fault frees the plug too |
 | Hot or tripped module | Continues on remaining capacity | Allowed while power remains | Cool, reset, clean the filter or service worn modules |
-| All modules off | Ends and bills energy delivered | Blocked | Restore at least one module |
+| All modules off | Ends and bills energy delivered | Blocked | Restore at least one module. Hosts read the reason as `power_modules_off` beside the fault kind |
 | Network offline | Finishes and is billed | Blocked | Link reconnects independently |
 | Breaker open | Ends and bills energy delivered | Blocked | Close the breaker |
 | Restarting | Ends and bills energy delivered | Blocked | Wait for the power cycle to finish |
@@ -45,7 +45,7 @@ The inspector compares available kW with the healthy rack capacity. Solo players
 | Ground fault, damaged or stolen cable | No | Yes, parts only, with the cart and the right spare | Yes, parts and hourly rate |
 | Thief or hacker | No | Stops them while on guard there | No |
 
-Only a soft or hard reboot starts a timed restart. A hardware fault that needs on-site service blocks the request and sends no new `BootNotification`. Enabling, disabling or releasing a connector cannot clear a software fault.
+Only a soft or hard reboot starts a timed restart. A hardware fault that needs on-site service blocks the request and sends no new `BootNotification`. Enabling, disabling or releasing a connector cannot clear a software fault. A restart earns repair reputation only when it clears the fault.
 
 A failed remote restart leaves the fault and still starts the cooldown. The player is told "Restart failed. Try again or send <hero>".
 
@@ -53,7 +53,7 @@ A restart takes time. In solo it lasts about 2 real seconds at Normal speed, on 
 
 O&M Detect waits for the link, an idle cabinet and any cooldown. It tries a soft restart and escalates a failure to a single hard restart. Firmware goes straight to hard. Automatic recovery is recorded quietly in activity.
 
-The first technician visit is billed even if the repair fails. A return visit always requires approval, including with O&M Optimize. **Send again** shows the labor estimate and submits the incident, revision and estimate together. The [Company](../crates/kwt-company/src/company/service.rs) rejects stale or repeated approvals. Parts are paid once. The same order and approval state survive restore.
+The first technician visit is billed even if the repair fails. A return visit always requires approval, including with O&M Optimize. **Send again** shows the estimated labor of the next visit, with its travel and warranty cover, in solo and connected play. In connected play it submits the incident, revision and estimate together. The [Company](../crates/kwt-company/src/company/service.rs) rejects stale or repeated approvals. Parts are paid once. In connected play the technician stays away while the hero is on the way to a fault or working on it, and turns back without an invoice if the fault clears during the trip. The same order and approval state survive restore.
 
 ## Frequency
 
@@ -146,6 +146,9 @@ OCPP 1.6 `StatusNotification` codes now sent:
 | Cable damage | `OtherError` | ChargeX `CX001` |
 | Stuck connector | `ConnectorLockFailure` | |
 | Cable theft | `OtherError` | ChargeX `CX026` |
+| All power modules off | `OtherError` with the reason as `info`, also during a payment fault | |
+
+A charge ended by a fault closes in OCPP 2.0.1 with the trigger `AbnormalCondition` and the reason `GroundFault` or `Other`. OCPP 1.6 has only `Other`.
 
 A restarting charger reports `Unavailable`. The vendorId is `https://chargex.inl.gov`. The OCPP 2.0.1 component and variable names in `NotifyEvent` pass schema validation. Their interpretation by a live CSMS still needs verification. See [PROTOCOL_SUPPORT.md](PROTOCOL_SUPPORT.md).
 

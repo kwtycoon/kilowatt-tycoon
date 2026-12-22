@@ -234,6 +234,23 @@ impl Rig {
         }
     }
 
+    /// The code, text and end of every fault event so far.
+    fn events(&self) -> impl Iterator<Item = (&str, &str, bool)> {
+        let events = self.messages.iter().filter(|(a, _)| a == "NotifyEvent");
+        events.map(|(_, p)| {
+            let data = &p["eventData"][0];
+            let text = |key: &str| data[key].as_str().unwrap();
+            let cleared = data["cleared"].as_bool().unwrap();
+            (text("techCode"), text("techInfo"), cleared)
+        })
+    }
+    /// The triggerReason and stoppedReason of the only OCPP 2.0.1 end.
+    fn ended(&self) -> (&str, &str) {
+        let reason = self.final_reading().0;
+        let mut ends = self.messages.iter();
+        let (_, end) = ends.find(|(_, p)| p["eventType"] == "Ended").unwrap();
+        (end["triggerReason"].as_str().unwrap(), reason)
+    }
     fn final_reading(&self) -> (&str, f64) {
         let mut stops = self
             .messages
@@ -1905,6 +1922,17 @@ impl Rig {
             .unwrap();
         unit.inject_fault(fault, 0.);
     }
+    fn trip_modules(&mut self, tripped: bool) {
+        let site = self.network.sites.get_mut(&1).unwrap();
+        let id = site.entity(0).unwrap();
+        let mut unit = site
+            .world_mut()
+            .get_mut::<kwt_engine::charger::Charger>(id)
+            .unwrap();
+        for module in &mut unit.rack.modules {
+            module.tripped = tripped;
+        }
+    }
     fn last(&self, action: &str) -> &Value {
         &self
             .messages
@@ -1985,6 +2013,119 @@ fn a_payment_fault_warns_while_the_car_finishes_and_a_restart_clears_it() {
         }
         rig.restore();
     }
+}
+
+#[test]
+fn a_charger_without_power_modules_reports_why() {
+    use kwt_server::{FaultType::PaymentError, HardwareReason};
+    let reason = HardwareReason::PowerModulesOff.display_name();
+    for version in BOTH {
+        let mut rig = Rig::build(version, 0);
+        rig.flush();
+        // The card reader fails first. It must not take the blame.
+        rig.inject(PaymentError);
+        rig.step();
+        rig.trip_modules(true);
+        rig.step();
+        assert_eq!(rig.outlet().status, kwt_server::ChargerStatus::Faulted);
+        if rig.modern() {
+            let events: Vec<_> = rig.events().collect();
+            assert_eq!(
+                events,
+                [
+                    ("ReaderFailure", "Payment Error", false),
+                    ("OtherError", reason, false)
+                ]
+            );
+            let data = &rig.last("NotifyEvent")["eventData"][0];
+            assert_eq!(data["component"], json!({"name":"EVSE","evse":{"id":1}}));
+        } else {
+            let status = rig.last("StatusNotification");
+            assert_eq!(
+                (&status["status"], &status["errorCode"], &status["info"]),
+                (&json!("Faulted"), &json!("OtherError"), &json!(reason))
+            );
+        }
+        rig.restore();
+        rig.trip_modules(false);
+        rig.step();
+        if rig.modern() {
+            assert_eq!(rig.events().count(), 3);
+            assert_eq!(rig.events().last(), Some(("OtherError", reason, true)));
+        } else {
+            let status = rig.last("StatusNotification");
+            assert_eq!(status["status"], "Available");
+            assert_eq!(status["errorCode"], "ReaderFailure");
+        }
+        // Without a payment fault the reason stands alone.
+        let mut rig = Rig::build(version, 0);
+        rig.flush();
+        rig.trip_modules(true);
+        rig.step();
+        if rig.modern() {
+            assert_eq!(rig.events().last(), Some(("OtherError", reason, false)));
+        } else {
+            assert_eq!(rig.last("StatusNotification")["info"], reason);
+        }
+    }
+}
+
+#[test]
+fn a_charge_ended_by_a_fault_says_so() {
+    use kwt_server::FaultType::*;
+    // The reason in 2.0.1. OCPP 1.6 has none closer than Other.
+    let cases = [
+        (Some(GroundFault), "GroundFault"),
+        (Some(CableDamage), "Other"),
+        (Some(FirmwareFault), "Other"),
+        (None, "Other"),
+    ];
+    for version in BOTH {
+        for (fault, reason) in cases {
+            let mut rig = Rig::new(version);
+            rig.until(|o| o.wh > 10.);
+            match fault {
+                Some(fault) => rig.inject(fault),
+                None => rig.trip_modules(true),
+            }
+            rig.until(|o| !o.charging);
+            if rig.modern() {
+                assert_eq!(rig.ended(), ("AbnormalCondition", reason), "{fault:?}");
+            } else {
+                assert_eq!(rig.final_reading().0, "Other", "{fault:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_payment_fault_does_not_explain_a_stop() {
+    let charging = || {
+        let mut rig = Rig::new(Version::V201);
+        rig.until(|o| o.wh > 10.);
+        rig.inject(kwt_server::FaultType::PaymentError);
+        rig.step();
+        assert!(rig.outlet().charging);
+        rig
+    };
+    let mut rig = charging();
+    let session = rig.outlet().contact.as_ref().unwrap().session.unwrap();
+    rig.operate(Operation::Stop { session });
+    rig.until(|o| !o.charging);
+    assert_eq!(rig.ended(), ("RemoteStop", "Remote"));
+    // The driver gives up without power.
+    let mut rig = charging();
+    let charger = rig.station.charger();
+    rig.operate(Operation::Limit {
+        charger,
+        kw: Some(0.),
+        until: None,
+    });
+    for _ in 0..60 * HZ {
+        rig.step();
+    }
+    rig.until(|o| !o.charging);
+    assert_eq!(rig.ended(), ("ChargingStateChanged", "Other"));
 }
 
 #[test]

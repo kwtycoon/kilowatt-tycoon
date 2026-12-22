@@ -120,6 +120,11 @@ pub enum Transition {
         fault: FaultType,
         reason: FaultSkip,
     },
+    /// What else keeps the charger faulted, or null once it works again.
+    HardwareChanged {
+        charger: ChargerId,
+        hardware: Option<HardwareReason>,
+    },
     LimitChanged {
         charger: ChargerId,
         kw: Option<f32>,
@@ -183,6 +188,7 @@ impl Transition {
             | FaultDetected { charger, .. }
             | FaultCleared { charger, .. }
             | FaultSkipped { charger, .. }
+            | HardwareChanged { charger, .. }
             | LimitChanged { charger, .. }
             | AvailabilityChanged { charger, .. }
             | ChargerPowerChanged { charger, .. }

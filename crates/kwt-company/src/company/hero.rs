@@ -148,6 +148,16 @@ impl Hero {
                 || matches!(self.goal, Some(Goal::Repair { incident: id, .. }) if id == incident))
     }
 
+    /// On the way to this incident or working on it. The technician stays
+    /// away until the hero finishes, runs out of funds or is recalled.
+    /// Standing guard is not a repair.
+    pub fn helping(&self, outlet: &Outlet, incident: u64) -> bool {
+        self.covering_jam(outlet, incident)
+            || self.charger_id == Some(outlet.charger_id)
+                && (self.assignment.requested
+                    || matches!(self.goal, Some(Goal::Repair { incident: id, .. }) if id == incident))
+    }
+
     pub fn restocking(&self) -> bool {
         matches!(self.goal, Some(Goal::Locker))
             || matches!(self.after_collection, Some(Goal::Locker))

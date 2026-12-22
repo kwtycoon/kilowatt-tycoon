@@ -215,7 +215,7 @@ pub struct Company {
 impl Company {
     pub const CHECKPOINT_VERSION: u32 = 4;
     /// The browser and host must use compatible snapshots and game commands.
-    pub const INTERFACE_VERSION: u32 = 11;
+    pub const INTERFACE_VERSION: u32 = 12;
 
     /// The shared command and snapshot contract. Layout revisions identify the
     /// bundled plans, independently of the campaign and protocol save formats.
@@ -357,6 +357,16 @@ impl Company {
     }
 
     fn apply_checked(&mut self, command: &Command) -> Result<CommandStatus, &'static str> {
+        if let Command::Dispatch {
+            id,
+            window: Some(_),
+            ..
+        } = command
+            && let Some(job) = self.network.calendar.orders.get(id)
+            && self.operator_helping(job.site, job.outlet, job.incident)
+        {
+            return Err("operator already helping");
+        }
         let result = self.network.apply_checked(command)?;
         if let Command::Dispatch {
             id,
@@ -557,7 +567,6 @@ impl Company {
                         charger: command.charger_id.ok_or("missing charger")?,
                     },
                 })?;
-                state.game.record_reputation(ReputationSource::Repair);
             }
             Action::Retry { visit, .. } => {
                 if self.return_visit(id, visit.incident) != Some(*visit) {
@@ -656,6 +665,27 @@ impl Company {
         self.repair_outcome(result)
     }
 
+    /// Every failed visit that waits for approval, with its charger. The
+    /// same entries as each site's `property.return_visits`.
+    pub fn return_visits(&self) -> impl Iterator<Item = (ChargerId, ReturnVisit)> + '_ {
+        self.network
+            .sites
+            .iter()
+            .flat_map(|(&id, station)| self.site_return_visits(id, station))
+    }
+
+    fn site_return_visits<'a>(
+        &'a self,
+        site: u32,
+        station: &'a Station,
+    ) -> impl Iterator<Item = (ChargerId, ReturnVisit)> + 'a {
+        let outlets = station.observations().outlets.iter().enumerate();
+        outlets.filter_map(move |(i, outlet)| {
+            let visit = self.return_visit(site, station.incident(i)?)?;
+            Some((outlet.charger_id, visit))
+        })
+    }
+
     fn open_incident(&self, charger: ChargerId, incident: u64) -> Result<(), RepairRefusal> {
         let station = self
             .network
@@ -688,9 +718,7 @@ impl Company {
         let site = charger.location.0;
         if let Some(station) = self.network.sites.get(&site)
             && let Ok(index) = station.outlet_index(charger)
-            && station.incident(index) == Some(incident)
-            && self.campaign.heroes[&site]
-                .covering_jam(&station.observations().outlets[index], incident)
+            && self.operator_helping(site, index, incident)
         {
             return Err("operator already helping");
         }
@@ -705,6 +733,14 @@ impl Company {
         self.account();
         self.unlock();
         Ok(status)
+    }
+
+    /// The operator is on the way to this incident or working on it.
+    fn operator_helping(&self, site: u32, outlet: usize, incident: u64) -> bool {
+        let station = &self.network.sites[&site];
+        station.incident(outlet) == Some(incident)
+            && self.campaign.heroes[&site]
+                .helping(&station.observations().outlets[outlet], incident)
     }
 
     pub fn step(&mut self) {
@@ -789,9 +825,9 @@ impl Company {
                 rack_offers: (0..station.observations().outlets.len())
                     .map(|outlet| self.rack_offer(id, outlet).map(|(offer, _)| offer))
                     .collect(),
-                return_visits: (0..physical.pads.len())
-                    .filter_map(|i| station.incident(i))
-                    .filter_map(|incident| self.return_visit(id, incident))
+                return_visits: self
+                    .site_return_visits(id, station)
+                    .map(|(_, v)| v)
                     .collect(),
                 prepaid_parts: (0..physical.pads.len())
                     .filter_map(|i| station.incident(i))

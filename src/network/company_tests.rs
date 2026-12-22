@@ -517,17 +517,20 @@ fn service_feedback_resolves_a_window_missed_before_departure() {
     use crate::ui::feedback::Phase;
     use kwt_server::{FaultType, Scenario, ScheduledFault, TechnicianPlan, operations::Status};
     let mut game = Company::new(vec![station(1, kwt_server::Layout::Express)]).unwrap();
-    let charger = game.network().equipment().next().unwrap().id;
+    let mut units = game.network().equipment().map(|unit| unit.id);
+    let (charger, urgent) = (units.next().unwrap(), units.next().unwrap());
+    drop(units);
     game.configure_scenario(Scenario {
-        faults: [ScheduledFault {
-            tick: 1,
-            charger,
-            fault: FaultType::GroundFault,
-        }]
-        .into(),
+        faults: [charger, urgent]
+            .map(|charger| ScheduledFault {
+                tick: 1,
+                charger,
+                fault: FaultType::GroundFault,
+            })
+            .into(),
         technician: Some(TechnicianPlan {
             available_from: 1,
-            available_until: 2 * HZ,
+            available_until: 8 * HZ,
             travel_ticks: 3 * HZ,
             repair_ticks: 3 * HZ as u32,
         }),
@@ -565,8 +568,13 @@ fn service_feedback_resolves_a_window_missed_before_departure() {
     assert_eq!(outcome.status, CommandStatus::Pending);
     assert!(session.outcome(id, outcome));
     assert_eq!(session.feedback.pop().unwrap().phase, Phase::Pending);
+    // A more urgent host booking takes the rest of the shift.
+    let ahead = game.network().sites[&1].incident(1).unwrap();
+    let outcome = game.dispatch_repair(urgent, ahead, 200);
+    assert_eq!(outcome.status, CommandStatus::Pending);
     game.step();
-    let job = game.network().calendar.orders.values().next().unwrap();
+    let orders = &game.network().calendar.orders;
+    let job = orders.values().find(|o| o.incident == incident).unwrap();
     assert_eq!((job.status, job.attempt), (Status::Reschedule, 0));
     let frame = join(&mut game).latest().unwrap().clone();
     session.push(frame).unwrap();

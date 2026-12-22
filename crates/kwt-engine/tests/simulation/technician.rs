@@ -185,6 +185,22 @@ fn retry_charges_labour_twice_and_parts_once() {
     assert!(travel(&mut w, 0.).is_none());
     let requests = w.resource::<RepairRequestRegistry>();
     assert_eq!(requests.awaiting_approval().count(), 1);
+    // The player approves what the visit below is billed. The first visit's
+    // travel is not part of it.
+    let request = requests.get(a.id).unwrap();
+    let quote = |request: &RepairRequest, travel| {
+        request.return_visit_bill(&mut Ledger::default(), RepairPolicy::default(), travel)
+    };
+    assert_eq!(quote(request, 0.), Some(37.5));
+    assert_eq!(quote(request, 1800.), Some(112.5));
+    let covered = RepairRequest {
+        field_quote: Some(FieldQuote {
+            rate: (),
+            warranty: WarrantyTier::Premium,
+        }),
+        ..request.clone()
+    };
+    assert_eq!(quote(&covered, 0.), Some(7.5));
     let event = requests.approve_retry(a.id).unwrap();
     w.run_system_once(move |mut service: FieldService<()>| {
         service.admit(&event, 6001., |_, _| panic!("the first quote still holds"));

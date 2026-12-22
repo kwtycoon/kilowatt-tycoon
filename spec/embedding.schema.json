@@ -292,13 +292,31 @@
       ]
     },
     "ActiveFault": {
-      "description": "A fault showing on a charger now.",
+      "description": "A charger with a fault now: a fault kind, a hardware reason or both.",
       "properties": {
         "charger": {
           "$ref": "#/definitions/ChargerId"
         },
         "fault": {
-          "$ref": "#/definitions/FaultType"
+          "anyOf": [
+            {
+              "$ref": "#/definitions/FaultType"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "Null when only a hardware reason keeps the charger faulted."
+        },
+        "hardware": {
+          "anyOf": [
+            {
+              "$ref": "#/definitions/HardwareReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "incident": {
           "description": "The open repair request to dispatch a technician to, if any.",
@@ -318,7 +336,7 @@
           "type": "boolean"
         },
         "revision": {
-          "description": "Advances with each new fault on this charger.",
+          "description": "Advances with each new fault kind on this charger.",
           "format": "uint64",
           "minimum": 0,
           "type": "integer"
@@ -327,6 +345,7 @@
       "required": [
         "charger",
         "fault",
+        "hardware",
         "revision",
         "reported",
         "incident",
@@ -1330,7 +1349,7 @@
       "oneOf": [
         {
           "const": "already_faulted",
-          "description": "The charger already had a fault.",
+          "description": "The charger already had a fault or a jammed plug.",
           "type": "string"
         },
         {
@@ -1468,6 +1487,16 @@
         "waiting"
       ],
       "type": "object"
+    },
+    "HardwareReason": {
+      "description": "Hardware that takes a charger out of service without being a fault kind.\nWork on the part itself restores it, not a restart or a fault repair.",
+      "oneOf": [
+        {
+          "const": "power_modules_off",
+          "description": "Every power module is off, so there is nothing to charge with.",
+          "type": "string"
+        }
+      ]
     },
     "ImportSource": {
       "enum": [
@@ -4242,13 +4271,18 @@
           "type": "string"
         },
         {
+          "const": "technician_unavailable",
+          "description": "The technician cannot arrive in the window, around the bookings that\ngo first, or cannot finish before the shift ends.",
+          "type": "string"
+        },
+        {
           "const": "already_scheduled",
           "description": "The technician is already booked, travelling or on site for it.",
           "type": "string"
         },
         {
           "const": "operator_helping",
-          "description": "The site's operator is already helping at this charger.",
+          "description": "The site's operator is on the way to this incident or working on it.",
           "type": "string"
         },
         {
@@ -5183,6 +5217,38 @@
         },
         {
           "additionalProperties": false,
+          "description": "What else keeps the charger faulted, or null once it works again.",
+          "properties": {
+            "hardware_changed": {
+              "properties": {
+                "charger": {
+                  "$ref": "#/definitions/ChargerId"
+                },
+                "hardware": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/definitions/HardwareReason"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "charger",
+                "hardware"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "hardware_changed"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
           "properties": {
             "limit_changed": {
               "properties": {
@@ -5719,7 +5785,7 @@
       }
     ],
     "event_history": 4096,
-    "interface": 11,
+    "interface": 12,
     "max_requests": 32,
     "ocpi": {
       "commands": [

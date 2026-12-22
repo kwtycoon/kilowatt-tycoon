@@ -1,7 +1,7 @@
 //! Version numbers written in the integrator docs must match the code.
 //!
 //! A doc states a version with one of the fixed phrases below followed by
-//! the number, for example "Company interface 11" or "network checkpoint 9".
+//! the number, for example "Company interface 12" or "network checkpoint 9".
 //! Optional `format`, `version` or `revision` and Markdown emphasis may sit
 //! between the phrase and the number. Every such statement is checked.
 

@@ -174,8 +174,8 @@ mod tests {
     use crate::components::{BelongsToSite, Charger, ChargerTier};
     use crate::events::{ChargerFaultEvent, ChargingCompleteEvent, DriverLeftEvent};
     use crate::resources::{
-        EnvironmentState, GameSpeed, ImageAssets, PlayerProfile, SiteArchetype, SiteConfig, SiteId,
-        SiteState, TECHNICIAN_HOURLY_RATE, TechnicianState,
+        EnvironmentState, GameSpeed, ImageAssets, PlayerProfile, SiteArchetype, SiteId, SiteState,
+        TECHNICIAN_HOURLY_RATE, TechnicianState,
     };
     use crate::systems::{
         charger_state_system, charging_system, power_dispatch_system, utility_billing_system,
@@ -203,7 +203,6 @@ mod tests {
         app.insert_resource(time)
             .insert_resource(sites)
             .init_resource::<NextState<AppState>>()
-            .init_resource::<SiteConfig>()
             .init_resource::<GameState>()
             .init_resource::<GameClock>()
             .init_resource::<EnvironmentState>()

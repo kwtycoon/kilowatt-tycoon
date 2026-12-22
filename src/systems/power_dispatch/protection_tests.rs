@@ -45,7 +45,6 @@ fn setup(site: SiteState, pads: &[ChargerPadType]) -> (App, Vec<Entity>) {
     app.insert_resource(sites)
         .insert_resource(time)
         .insert_resource(clock)
-        .init_resource::<SiteConfig>()
         .init_resource::<GameState>()
         .init_resource::<EnvironmentState>()
         .add_message::<TransformerWarningEvent>()

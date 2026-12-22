@@ -20,7 +20,22 @@ public final class Company implements Simulator, AutoCloseable {
     private OcpiCpo cpo;
     private OpenAdrVen ven;
 
+    /** Read once from the guest. The catalogs belong to the build, not to a company. */
+    private static final class Catalogs {
+        private static final List<FaultEntry> FAULTS;
+        private static final List<VehicleSpec> VEHICLES;
+
+        static {
+            try (var guest = new Reactor()) {
+                FAULTS = List.of(Json.CODEC.fromJson(guest.read("fault_catalog"), FaultEntry[].class));
+                VEHICLES = List.of(Json.CODEC.fromJson(guest.read("vehicle_catalog"), VehicleSpec[].class));
+            }
+        }
+    }
+
     private record StationConfig(ChargerId charger, OcppVersion version) {}
+
+    private record UtcOffset(long site, int offsetSeconds) {}
 
     private Company(String method, Supplier<Object> input) {
         reactor = new Reactor();
@@ -49,6 +64,16 @@ public final class Company implements Simulator, AutoCloseable {
 
     public static Builder builder() {
         return new Builder();
+    }
+
+    /** Every fault kind: what it stops, how it clears and how OCPP reports it. Needs no company. */
+    public static List<FaultEntry> faultCatalog() {
+        return Catalogs.FAULTS;
+    }
+
+    /** Every vehicle model, with the connectors it takes and the stops its drivers make. Needs no company. */
+    public static List<VehicleSpec> vehicleCatalog() {
+        return Catalogs.VEHICLES;
     }
 
     /** Restore the company, player grants, adapter queues and deduplication history together. */
@@ -146,14 +171,58 @@ public final class Company implements Simulator, AutoCloseable {
         return Json.CODEC.fromJson(reactor.call("operate", Json.operation(operation)), CommandOutcome.class);
     }
 
-    /** Queue an arrival on a future simulation tick. */
+    /**
+     * Replace fixture traffic and schedule deterministic inputs. Call once, before the first step
+     * and before queueing any input.
+     */
+    public void configureScenario(Scenario scenario) {
+        reactor.call("configure_scenario", scenario);
+    }
+
+    /**
+     * Apply a timezone change on a whole second, as the new offset east of UTC.
+     * Repeating the current offset is harmless.
+     */
+    public void setUtcOffset(long site, int offsetSeconds) {
+        reactor.call("set_utc_offset", new UtcOffset(site, offsetSeconds));
+    }
+
+    /** Queue an arrival on a future simulation tick. A refusal is an {@link ArrivalRefusal}. */
     public CommandOutcome dispatchDriver(Arrival arrival) {
         return Json.CODEC.fromJson(reactor.call("arrive", arrival), CommandOutcome.class);
     }
 
-    /** Queue a physical incident on a future simulation tick. */
+    /** Queue a physical incident on a future simulation tick. A refusal is a {@link FaultRefusal}. */
     public CommandOutcome injectFault(ScheduledFault fault) {
         return Json.CODEC.fromJson(reactor.call("fault", fault), CommandOutcome.class);
+    }
+
+    /** The player's restart: soft, or hard where the fault needs it. */
+    public CommandOutcome restartCharger(ChargerId charger) {
+        return operate(new Operation.Reset(charger));
+    }
+
+    /** Power cycle the controller in this mode. */
+    public CommandOutcome restartCharger(ChargerId charger, ResetMode mode) {
+        return operate(new Operation.PowerCycle(charger, mode));
+    }
+
+    /**
+     * Book the technician for an open incident. A refusal is a {@link RepairRefusal}. After a failed
+     * visit that is NEEDS_APPROVAL: use {@link #returnVisits} and {@link #approveReturnVisit}.
+     */
+    public CommandOutcome dispatchTechnician(TechnicianDispatch dispatch) {
+        return Json.CODEC.fromJson(reactor.call("schedule_repair", dispatch), CommandOutcome.class);
+    }
+
+    /** Failed visits that wait for approval, each with its current estimate. Show one, then approve it. */
+    public List<ReturnVisitApproval> returnVisits() {
+        return List.of(Json.CODEC.fromJson(reactor.read("return_visits"), ReturnVisitApproval[].class));
+    }
+
+    /** Send the technician again at the listed estimate. A refusal is a {@link RepairRefusal}. */
+    public CommandOutcome approveReturnVisit(ReturnVisitApproval approval) {
+        return Json.CODEC.fromJson(reactor.call("approve_return_visit", approval), CommandOutcome.class);
     }
 
     public BusinessReport businessReport() {

@@ -177,6 +177,26 @@ impl Orders<'_> {
     }
 }
 
+impl Orders<'_> {
+    /// The connected station's hero has this fault in hand.
+    pub(in crate::live) fn operator_helping(&self, charger: &Charger) -> bool {
+        self.session
+            .as_ref()
+            .is_some_and(|session| session.operator_helping(charger.grid_position))
+    }
+
+    /// The solo price of sending the technician again after a failed visit.
+    pub(in crate::live) fn return_price(
+        &self,
+        entity: Entity,
+        sites: &MultiSiteManager,
+        profile: &PlayerProfile,
+    ) -> Option<f32> {
+        let request = self.requests.active_for_charger(entity)?;
+        kilowatt_tycoon::systems::return_visit_price(request, &self.tech, sites, profile)
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(in crate::live) enum UnitOrder {
     Recall(&'static str),

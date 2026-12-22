@@ -109,13 +109,101 @@ jobs:
         with:
           shared-key: native
           cache-targets: true
-          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Check formatting
         run: cargo fmt --all -- --check
 
       - name: Run clippy
         run: cargo clippy --locked --workspace --all-targets --all-features --no-deps -- -D warnings
+
+  # The unit, simulation, protocol, save, gameplay, host contract and control
+  # inventory tests. They need no display, GPU or audio device. A branch without
+  # a cache from main compiles every dependency first, so allow a cold build.
+  rust-tests:
+    if: github.event_name != 'workflow_dispatch'
+    name: Rust Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@v7
+
+      # Every test binary links Bevy. Make room by dropping unused SDKs.
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+          df -h /
+
+      - name: Install Linux dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libudev-dev \
+            libasound2-dev \
+            libxkbcommon-dev \
+            libx11-dev \
+            libxcursor-dev \
+            libxrandr-dev \
+            libxi-dev \
+            libwayland-dev
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: native-tests
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Build the tests
+        run: cargo test --locked --workspace --all-features --no-run
+
+      - name: Run the tests
+        run: cargo test --locked --workspace --all-features --no-fail-fast
+
+      - name: Report disk use
+        if: ${{ !cancelled() }}
+        run: df -h /
+
+  java-sdk:
+    if: github.event_name != 'workflow_dispatch'
+    name: Java SDK
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+          cache-dependency-path: sdk/java/**/pom.xml
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-wasip1
+          components: clippy
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: java-sdk
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      # Workspace Clippy sees an empty file here, because the guest is WASI only.
+      - name: Run clippy on the WASI guest
+        run: >-
+          cargo clippy --locked --no-default-features --features host-protocols
+          --example wasi_company --target wasm32-wasip1 -- -D warnings
+
+      - name: Build the guest, test the SDK and run its examples
+        run: sh sdk/java/check.sh
 
   wasm-check:
     if: github.event_name != 'workflow_dispatch'
@@ -134,7 +222,7 @@ jobs:
         with:
           shared-key: wasm
           cache-targets: true
-          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Check the shared simulation
         run: |
@@ -177,7 +265,7 @@ jobs:
         with:
           shared-key: wasm
           cache-targets: true
-          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Install the test runner matching Cargo.lock
         run: |
@@ -230,7 +318,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: production-game
-          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
 
       - name: Cache Trunk tools
         uses: actions/cache@v6
@@ -292,7 +380,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: production-host
-          save-if: ${{ github.event_name == 'push' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/v2') }}
+          save-if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
       - uses: actions/cache/restore@v6
         with:
           path: ~/.cache/trunk
@@ -510,7 +598,7 @@ jobs:
   # cancels this run, so only the last of a quick series goes live.
   deploy-cloudflare:
     name: Deploy production to Cloudflare
-    needs: [validate-manifest, check-kwwhat, check-asset-build, rust-checks, wasm-check, wasm-browser-tests, production-game, e2e-mobile]
+    needs: [validate-manifest, check-kwwhat, check-asset-build, rust-checks, rust-tests, java-sdk, wasm-check, wasm-browser-tests, production-game, e2e-mobile]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 30

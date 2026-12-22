@@ -25,7 +25,7 @@ use kwt_engine::{
     technician::{BASE_TRAVEL_TIME, RepairRequestId, RepairRequestStatus, TechnicianState},
 };
 pub use kwt_engine::{
-    charger::{ChargerType, ConnectorStandard, FaultType},
+    charger::{ChargerType, ConnectorStandard, FaultType, HardwareReason},
     control::{ImportLimit, ImportSource, PowerConstraint},
     driver::{
         Architecture, ChargeTarget, InletSpec, PatienceLevel, VehicleSpec, VehicleType,
@@ -159,6 +159,7 @@ pub struct Station {
     engine: EngineStation,
     pub config: Config,
     next_charger: u64,
+    restarts_cleared: u32,
 }
 
 fn maps() -> kwt_engine::headless::Maps {
@@ -226,7 +227,14 @@ impl Station {
             engine,
             config,
             next_charger,
+            restarts_cleared: 0,
         }
+    }
+
+    /// Faults a remote or automatic restart has cleared since the last call.
+    /// A failed restart does not count.
+    pub fn take_cleared_restarts(&mut self) -> u32 {
+        std::mem::take(&mut self.restarts_cleared)
     }
 
     pub fn tick(&self) -> u64 {

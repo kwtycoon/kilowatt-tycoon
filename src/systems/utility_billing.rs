@@ -166,7 +166,7 @@ pub(super) mod dirtworks_day;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::resources::{GameSpeed, GameState, SiteArchetype, SiteConfig, SiteId, SiteState};
+    use crate::resources::{GameSpeed, GameState, SiteArchetype, SiteId, SiteState};
     use crate::systems::{power_dispatch_system, tick_demand_boosts};
     use std::time::Duration;
 
@@ -206,7 +206,6 @@ mod tests {
             .insert_resource(time)
             .insert_resource(clock)
             .init_resource::<EnvironmentState>()
-            .init_resource::<SiteConfig>()
             .init_resource::<GameState>()
             .init_resource::<PlayerProfile>()
             .add_systems(

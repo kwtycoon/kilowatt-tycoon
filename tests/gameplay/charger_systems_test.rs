@@ -24,7 +24,7 @@ use kilowatt_tycoon::systems::{
     cleanup_sold_charger_references, dispatch_technician_system, driver_arrival_system,
     fault_detection_system, om_auto_dispatch_system, reconcile_repair_requests_system,
     recover_dispatchable_requests_system, recover_orphaned_leaving_technician_system,
-    scripted_fault_system, technician_repair_system, technician_travel_system, try_execute_action,
+    technician_repair_system, technician_travel_system, try_execute_action,
 };
 
 use crate::test_utils::*;
@@ -118,118 +118,15 @@ fn test_game_clock_pause_behavior() {
 }
 
 #[test]
-fn test_scripted_fault_triggers() {
-    let mut app = create_test_app();
-
-    // Add the scripted fault system
-    app.add_systems(Update, scripted_fault_system);
-
-    // Create a charger with a scripted fault
-    let mut charger = create_test_charger("CHG-001", ChargerType::DcFast);
-    charger.scripted_fault_time = Some(5.0); // Trigger at 5 seconds
-    charger.scripted_fault_type = Some(FaultType::CommunicationError);
-    let entity = spawn_charger(&mut app, charger);
-
-    // Advance game time past the trigger point
-    {
-        let mut game_clock = app
-            .world_mut()
-            .resource_mut::<kilowatt_tycoon::resources::GameClock>();
-        game_clock.game_time = 6.0;
+fn a_faulted_charger_shows_whether_it_needs_service() {
+    for (fault, state) in [
+        (FaultType::CommunicationError, ChargerState::Warning),
+        (FaultType::GroundFault, ChargerState::Offline),
+        (FaultType::CableDamage, ChargerState::Offline),
+    ] {
+        let charger = create_faulted_charger("CHG-001", fault);
+        assert_eq!(charger.state(), state, "{fault:?}");
     }
-
-    // Run the system
-    app.update();
-
-    // Check that the fault was triggered
-    let charger = app.world().get::<Charger>(entity).unwrap();
-    assert_eq!(charger.current_fault, Some(FaultType::CommunicationError));
-    assert_eq!(charger.state(), ChargerState::Warning);
-
-    // Scripted fault time should be cleared
-    assert!(charger.scripted_fault_time.is_none());
-}
-
-#[test]
-fn test_scripted_fault_not_triggered_before_time() {
-    let mut app = create_test_app();
-
-    // Add the scripted fault system
-    app.add_systems(Update, scripted_fault_system);
-
-    // Create a charger with a scripted fault
-    let mut charger = create_test_charger("CHG-001", ChargerType::DcFast);
-    charger.scripted_fault_time = Some(10.0); // Trigger at 10 seconds
-    charger.scripted_fault_type = Some(FaultType::GroundFault);
-    let entity = spawn_charger(&mut app, charger);
-
-    // Set game time before the trigger point
-    {
-        let mut game_clock = app
-            .world_mut()
-            .resource_mut::<kilowatt_tycoon::resources::GameClock>();
-        game_clock.game_time = 5.0;
-    }
-
-    // Run the system
-    app.update();
-
-    // Check that the fault was NOT triggered
-    let charger = app.world().get::<Charger>(entity).unwrap();
-    assert!(charger.current_fault.is_none());
-    assert_eq!(charger.state(), ChargerState::Available);
-}
-
-#[test]
-fn test_ground_fault_sets_offline_state() {
-    let mut app = create_test_app();
-
-    // Add the scripted fault system
-    app.add_systems(Update, scripted_fault_system);
-
-    // Create a charger with a ground fault scheduled
-    let mut charger = create_test_charger("CHG-001", ChargerType::DcFast);
-    charger.scripted_fault_time = Some(1.0);
-    charger.scripted_fault_type = Some(FaultType::GroundFault);
-    let entity = spawn_charger(&mut app, charger);
-
-    // Advance past trigger
-    {
-        let mut game_clock = app
-            .world_mut()
-            .resource_mut::<kilowatt_tycoon::resources::GameClock>();
-        game_clock.game_time = 2.0;
-    }
-
-    app.update();
-
-    // Ground fault should set Offline state
-    let charger = app.world().get::<Charger>(entity).unwrap();
-    assert_eq!(charger.state(), ChargerState::Offline);
-}
-
-#[test]
-fn test_connector_jam_sets_cable_stuck_state() {
-    let mut app = create_test_app();
-
-    app.add_systems(Update, scripted_fault_system);
-
-    let mut charger = create_test_charger("CHG-001", ChargerType::DcFast);
-    charger.scripted_fault_time = Some(1.0);
-    charger.scripted_fault_type = Some(FaultType::CableDamage);
-    let entity = spawn_charger(&mut app, charger);
-
-    {
-        let mut game_clock = app
-            .world_mut()
-            .resource_mut::<kilowatt_tycoon::resources::GameClock>();
-        game_clock.game_time = 2.0;
-    }
-
-    app.update();
-
-    let charger = app.world().get::<Charger>(entity).unwrap();
-    assert_eq!(charger.state(), ChargerState::Offline);
 }
 
 #[test]
@@ -402,11 +299,10 @@ fn test_auto_dispatch_with_om_software() {
         multi_site.viewed_site_id = Some(site_id);
     }
 
-    // Add the fault system, detection system, auto-dispatch system, and dispatch system
+    // Add the detection, auto-dispatch and dispatch systems
     app.add_systems(
         Update,
         (
-            scripted_fault_system,
             fault_detection_system,
             om_auto_dispatch_system,
             dispatch_technician_system,
@@ -414,10 +310,9 @@ fn test_auto_dispatch_with_om_software() {
             .chain(),
     );
 
-    // Create a charger with a scripted ground fault (requires technician)
+    // Create a charger with a ground fault (requires technician)
     let mut charger = create_test_charger("CHG-001", ChargerType::DcFast);
-    charger.scripted_fault_time = Some(5.0); // Trigger at 5 seconds
-    charger.scripted_fault_type = Some(FaultType::GroundFault);
+    charger.inject_fault(FaultType::GroundFault, 6.0);
 
     // Spawn the charger with the BelongsToSite component
     let charger_entity = app
@@ -440,7 +335,7 @@ fn test_auto_dispatch_with_om_software() {
         assert_eq!(tech_state.queue_len(), 0);
     }
 
-    // Advance game time past the fault trigger point
+    // The fault has just happened
     {
         let mut game_clock = app
             .world_mut()
@@ -449,10 +344,10 @@ fn test_auto_dispatch_with_om_software() {
         game_clock.total_game_time = 6.0;
     }
 
-    // Run the first update cycle (fault system triggers the fault)
+    // First update: still inside the detection delay
     app.update();
 
-    // Verify the fault was triggered (but not yet detected — detection has a delay)
+    // Verify the fault is there (but not yet detected — detection has a delay)
     {
         let charger = app.world().get::<Charger>(charger_entity).unwrap();
         assert_eq!(charger.current_fault, Some(FaultType::GroundFault));
@@ -861,13 +756,11 @@ fn test_no_auto_dispatch_without_om_software() {
         multi_site.viewed_site_id = Some(site_id);
     }
 
-    // Add both systems
-    app.add_systems(Update, (scripted_fault_system, om_auto_dispatch_system));
+    app.add_systems(Update, om_auto_dispatch_system);
 
-    // Create a charger with a scripted ground fault
+    // Create a charger with a ground fault
     let mut charger = create_test_charger("CHG-001", ChargerType::DcFast);
-    charger.scripted_fault_time = Some(5.0);
-    charger.scripted_fault_type = Some(FaultType::GroundFault);
+    charger.inject_fault(FaultType::GroundFault, 6.0);
 
     let charger_entity = app
         .world_mut()
@@ -879,7 +772,7 @@ fn test_no_auto_dispatch_without_om_software() {
         ))
         .id();
 
-    // Advance game time past the fault trigger
+    // The fault has just happened
     {
         let mut game_clock = app
             .world_mut()
@@ -956,18 +849,12 @@ fn test_auto_dispatch_only_for_technician_faults() {
 
     app.add_systems(
         Update,
-        (
-            scripted_fault_system,
-            fault_detection_system,
-            om_auto_dispatch_system,
-        )
-            .chain(),
+        (fault_detection_system, om_auto_dispatch_system).chain(),
     );
 
     // Create a charger with a CommunicationError (does NOT require technician)
     let mut charger = create_test_charger("CHG-001", ChargerType::DcFast);
-    charger.scripted_fault_time = Some(5.0);
-    charger.scripted_fault_type = Some(FaultType::CommunicationError);
+    charger.inject_fault(FaultType::CommunicationError, 6.0);
 
     let charger_entity = app
         .world_mut()
@@ -979,7 +866,7 @@ fn test_auto_dispatch_only_for_technician_faults() {
         ))
         .id();
 
-    // Advance time and trigger fault
+    // The fault has just happened
     {
         let mut game_clock = app
             .world_mut()
@@ -988,7 +875,7 @@ fn test_auto_dispatch_only_for_technician_faults() {
         game_clock.total_game_time = 6.0;
     }
 
-    // First update: fault triggers
+    // First update: still inside the detection delay
     app.update();
 
     // Advance time past detection delay (10s)
@@ -1060,16 +947,12 @@ fn test_fault_detection_with_om_software() {
         multi_site.viewed_site_id = Some(site_id);
     }
 
-    // Add the fault system and detection system
-    app.add_systems(
-        Update,
-        (scripted_fault_system, fault_detection_system).chain(),
-    );
+    // Add the detection system
+    app.add_systems(Update, fault_detection_system);
 
-    // Create a charger with a scripted ground fault
+    // Create a charger with a ground fault
     let mut charger = create_test_charger("CHG-001", ChargerType::DcFast);
-    charger.scripted_fault_time = Some(5.0);
-    charger.scripted_fault_type = Some(FaultType::GroundFault);
+    charger.inject_fault(FaultType::GroundFault, 6.0);
 
     let charger_entity = app
         .world_mut()
@@ -1081,24 +964,14 @@ fn test_fault_detection_with_om_software() {
         ))
         .id();
 
-    // Verify fault is not yet present
-    {
-        let charger = app.world().get::<Charger>(charger_entity).unwrap();
-        assert!(
-            charger.current_fault.is_none(),
-            "Charger should start without fault"
-        );
-        assert!(!charger.fault_discovered, "No fault to discover yet");
-    }
-
-    // Advance time to trigger the fault (but no driver has arrived yet)
+    // The fault has just happened, and no driver has arrived yet
     {
         let mut game_clock = app.world_mut().resource_mut::<GameClock>();
         game_clock.game_time = 6.0;
         game_clock.total_game_time = 6.0;
     }
 
-    // First update: fault system triggers the fault
+    // First update: still inside the detection delay
     app.update();
 
     // Verify fault is set but not yet detected (detection has a delay)
@@ -1164,14 +1037,10 @@ fn test_detect_tier_auto_remediates_software_fault_after_delay() {
         multi_site.viewed_site_id = Some(site_id);
     }
 
-    app.add_systems(
-        Update,
-        (scripted_fault_system, fault_detection_system).chain(),
-    );
+    app.add_systems(Update, fault_detection_system);
 
     let mut charger = create_test_charger("CHG-001", ChargerType::DcFast);
-    charger.scripted_fault_time = Some(5.0);
-    charger.scripted_fault_type = Some(FaultType::CommunicationError);
+    charger.inject_fault(FaultType::CommunicationError, 6.0);
 
     let charger_entity = app
         .world_mut()
@@ -1246,17 +1115,11 @@ fn test_detect_tier_driver_discovered_software_fault_still_auto_remediates() {
 
     app.add_systems(
         Update,
-        (
-            scripted_fault_system,
-            driver_arrival_system,
-            fault_detection_system,
-        )
-            .chain(),
+        (driver_arrival_system, fault_detection_system).chain(),
     );
 
     let mut charger = create_test_charger("CHG-001", ChargerType::DcFast);
-    charger.scripted_fault_time = Some(5.0);
-    charger.scripted_fault_type = Some(FaultType::CommunicationError);
+    charger.inject_fault(FaultType::CommunicationError, 6.0);
 
     let charger_entity = app
         .world_mut()
@@ -1361,7 +1224,6 @@ fn test_detect_tier_does_not_auto_dispatch_hardware_faults() {
     app.add_systems(
         Update,
         (
-            scripted_fault_system,
             fault_detection_system,
             om_auto_dispatch_system,
             dispatch_technician_system,
@@ -1370,8 +1232,7 @@ fn test_detect_tier_does_not_auto_dispatch_hardware_faults() {
     );
 
     let mut charger = create_test_charger("CHG-001", ChargerType::DcFast);
-    charger.scripted_fault_time = Some(5.0);
-    charger.scripted_fault_type = Some(FaultType::GroundFault);
+    charger.inject_fault(FaultType::GroundFault, 6.0);
 
     let charger_entity = app
         .world_mut()
@@ -1451,13 +1312,11 @@ fn test_fault_detection_without_om_software_driver_discovery() {
         multi_site.viewed_site_id = Some(site_id);
     }
 
-    // Add both systems: fault injection and driver arrival
-    app.add_systems(Update, (scripted_fault_system, driver_arrival_system));
+    app.add_systems(Update, driver_arrival_system);
 
-    // Create a charger with a scripted ground fault
+    // Create a charger with a ground fault
     let mut charger = create_test_charger("CHG-001", ChargerType::DcFast);
-    charger.scripted_fault_time = Some(5.0);
-    charger.scripted_fault_type = Some(FaultType::GroundFault);
+    charger.inject_fault(FaultType::GroundFault, 6.0);
 
     let charger_entity = app
         .world_mut()
@@ -1469,13 +1328,12 @@ fn test_fault_detection_without_om_software_driver_discovery() {
         ))
         .id();
 
-    // Advance time to trigger the fault
+    // The fault has just happened
     {
         let mut game_clock = app.world_mut().resource_mut::<GameClock>();
         game_clock.game_time = 6.0;
     }
 
-    // Run update - fault system triggers
     app.update();
 
     // Verify fault is set but NOT discovered (no driver has arrived yet)
@@ -1796,6 +1654,16 @@ fn test_om_optimize_waits_for_approval_after_a_failed_repair() {
 
         if repair_failed {
             repair_failed_at_least_once = true;
+
+            // Send again quotes the return visit: 11.25 minutes of work with
+            // Optimize and no travel. The failed visit itself cost $37.50.
+            let failed = app
+                .world_mut()
+                .resource_mut::<Messages<RepairFailedEvent>>()
+                .drain()
+                .last()
+                .unwrap();
+            assert_eq!(failed.return_cost, 28.125);
 
             // Check if a dispatch was queued (check dispatch_queue directly, not target_charger)
             let queue_has_charger = {
@@ -2645,7 +2513,6 @@ fn test_a_bad_roll_fails_the_reboot_once_it_ends() {
     // The restart starts, and the charger takes no car while it runs.
     let result = try_execute_action(&mut charger, RemoteAction::SoftReboot, 0.99).unwrap();
     assert!(result.success);
-    assert!(!result.fault_resolved);
     assert!(charger.is_restarting() && !charger.can_accept_driver());
     assert_eq!(
         charger.advance_restart(VISIBLE_RESTART_SECS),
@@ -2677,7 +2544,7 @@ fn test_reboot_is_refused_when_hardware_needs_service() {
     charger.current_fault = Some(FaultType::GroundFault);
 
     let result = try_execute_action(&mut charger, RemoteAction::SoftReboot, 0.5).unwrap();
-    assert!(!result.success && !result.fault_resolved);
+    assert!(!result.success);
     assert!(result.message.contains("on-site service"));
     assert!(!charger.is_restarting());
     assert_eq!(charger.current_fault, Some(FaultType::GroundFault));

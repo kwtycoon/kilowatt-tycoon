@@ -54,7 +54,6 @@ fn setup(export: Option<SolarExportPolicy>, event: bool) -> App {
     app.insert_resource(sites)
         .insert_resource(time)
         .insert_resource(clock)
-        .init_resource::<SiteConfig>()
         .init_resource::<GameState>()
         .init_resource::<EnvironmentState>()
         .init_resource::<PlayerProfile>()

@@ -304,17 +304,8 @@ fn test_patience_depletion_rates_ordered() {
 
 #[test]
 fn test_procedural_spawning_with_bevy_app() {
-    use kilowatt_tycoon::resources::DriverSchedule;
-
     let mut app = create_test_app();
     app.init_resource::<DemandState>();
-    app.init_resource::<DriverSchedule>();
-
-    // Exhaust the schedule
-    {
-        let mut schedule = app.world_mut().resource_mut::<DriverSchedule>();
-        schedule.next_driver_index = schedule.drivers.len();
-    }
 
     // Set demand state to spawn immediately
     {

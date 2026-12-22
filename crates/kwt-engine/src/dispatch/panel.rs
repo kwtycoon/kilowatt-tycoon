@@ -293,9 +293,9 @@ impl Service<'_> {
         (self.grid.total_transformer_capacity() + ac as f32 * ac_kva).min(self.grid_capacity_kva)
     }
 
-    /// Event and scenario penalties apply to utility supply. Local generation
+    /// A grid event's penalty applies to utility supply. Local generation
     /// can offset them without exceeding the main breaker rating.
-    pub fn dispatch_limit_kva(&self, event: f32, scenario: f32) -> f32 {
-        self.grid_capacity_kva * (1. - (event + scenario).min(0.9))
+    pub fn dispatch_limit_kva(&self, event: f32) -> f32 {
+        self.grid_capacity_kva * (1. - event.min(0.9))
     }
 }

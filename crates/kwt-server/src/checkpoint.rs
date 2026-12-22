@@ -293,6 +293,8 @@ fn validate_identities(s: &mut Station) -> Result<(), String> {
             || o.charging != c.is_charging
             || o.remote_stop && (!o.charging || !c.connectors.interrupted)
             || o.jammed != c.connectors.jammed
+            || o.hardware
+                .is_some_and(|reason| c.hardware_reason() != Some(reason))
             || o.paused_session.is_some_and(|session| {
                 !o.charging || o.contact.as_ref().and_then(|c| c.session) != Some(session)
             })

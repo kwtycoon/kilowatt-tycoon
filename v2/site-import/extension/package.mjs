@@ -28,7 +28,7 @@ function guide(markdown) {
     } else if (ref.startsWith('../../assets/js/site/') || ref.startsWith('../../assets/maps/')) {
       url = ref.replace('../../assets/', '../extension/game/assets/')
     } else {
-      url = 'https://github.com/kwtycoon/kilowatt-tycoon/tree/v2/' + posix.join('v2/site-import', ref)
+      url = 'https://github.com/kwtycoon/kilowatt-tycoon/tree/main/' + posix.join('v2/site-import', ref)
     }
     return '](' + url + ')'
   })

@@ -1,11 +1,40 @@
-//! How OCPP reports each fault kind. One row per kind; the game facts
-//! live in `kwt_engine::faults::FaultSpec`.
+//! How OCPP reports each fault kind and hardware reason. One row each; the
+//! game facts live in `kwt_engine::faults::FaultSpec`.
 use crate::v16::ChargePointErrorCode;
-use kwt_server::{FaultCover, FaultFix, FaultPart, FaultType};
+use kwt_server::{FaultCover, FaultFix, FaultPart, FaultType, HardwareReason};
 use serde::Serialize;
 
 /// ChargeX's shared error codes are sent with this vendor id.
 pub const CHARGEX: &str = "https://chargex.inl.gov";
+
+/// What puts a charger out of order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    Fault(FaultType),
+    Hardware(HardwareReason),
+}
+
+impl Cause {
+    /// Sent as the 1.6 info text and the 2.0.1 techInfo.
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::Fault(fault) => fault.display_name(),
+            Self::Hardware(reason) => reason.display_name(),
+        }
+    }
+}
+
+impl From<FaultType> for Cause {
+    fn from(fault: FaultType) -> Self {
+        Self::Fault(fault)
+    }
+}
+
+impl From<HardwareReason> for Cause {
+    fn from(reason: HardwareReason) -> Self {
+        Self::Hardware(reason)
+    }
+}
 
 /// How OCPP reports a fault.
 #[derive(Debug, Clone, PartialEq)]
@@ -21,11 +50,27 @@ pub struct FaultCodes {
     /// False for a station-level component: the station has one card
     /// reader and one controller.
     pub evse: bool,
+    /// OCPP 2.0.1 stoppedReason of a charge it ends. None if it never does.
+    pub stopped_reason: Option<&'static str>,
 }
 
-/// The OCPP codes for a fault.
-pub fn codes(fault: FaultType) -> FaultCodes {
+/// The OCPP codes for a fault kind or a hardware reason.
+pub fn codes(cause: impl Into<Cause>) -> FaultCodes {
     use ChargePointErrorCode::*;
+    let fault = match cause.into() {
+        Cause::Fault(fault) => fault,
+        // Neither 1.6 nor ChargeX has a code for a failed power stage.
+        Cause::Hardware(HardwareReason::PowerModulesOff) => {
+            return FaultCodes {
+                error_code: OtherError,
+                chargex: None,
+                component: "EVSE",
+                variable: "Problem",
+                evse: true,
+                stopped_reason: Some("Other"),
+            };
+        }
+    };
     let (error_code, chargex, component, variable, evse) = match fault {
         FaultType::CommunicationError => (EVCommunicationError, None, "Connector", "Problem", true),
         FaultType::StuckConnector => (
@@ -47,13 +92,22 @@ pub fn codes(fault: FaultType) -> FaultCodes {
         component,
         variable,
         evse,
+        stopped_reason: match fault {
+            FaultType::GroundFault => Some("GroundFault"),
+            // The car finishes, or the plug jams after the charge.
+            FaultType::PaymentError | FaultType::StuckConnector => None,
+            FaultType::CommunicationError
+            | FaultType::CableDamage
+            | FaultType::FirmwareFault
+            | FaultType::CableTheft => Some("Other"),
+        },
     }
 }
 
 /// The OCPP 2.0.1 techCode: the 1.6 error code, or the ChargeX code
 /// where 1.6 only has `OtherError`.
-pub fn tech_code(fault: FaultType) -> &'static str {
-    let codes = codes(fault);
+pub fn tech_code(cause: impl Into<Cause>) -> &'static str {
+    let codes = codes(cause);
     match codes.chargex {
         Some(code) if codes.error_code == ChargePointErrorCode::OtherError => code,
         _ => error_code_name(&codes.error_code),

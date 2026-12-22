@@ -62,7 +62,6 @@ fn game_on(mut site: SiteState, snapshot: Seed) -> App {
         .init_resource::<systems::ChargerSyncRevision>()
         .init_resource::<GameState>()
         .init_resource::<GameClock>()
-        .init_resource::<SiteConfig>()
         .init_resource::<PlayerProfile>()
         .init_resource::<EnvironmentState>()
         .init_resource::<TechnicianState>()

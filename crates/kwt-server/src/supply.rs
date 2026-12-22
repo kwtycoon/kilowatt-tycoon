@@ -339,6 +339,7 @@ impl Station {
         };
         if let Some(RestartOutcome::Cleared(_)) = unit.advance_restart(seconds) {
             unit.finish_reboot(now, recovery);
+            self.restarts_cleared += 1;
         }
     }
 }

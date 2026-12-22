@@ -1563,3 +1563,90 @@ fn a_bad_card_reader_allows_a_new_token_but_still_requires_approval() {
     assert_eq!(first(&n).receipts, 1);
     assert_eq!(first(&n).status, ChargerStatus::Available);
 }
+
+fn outlet_unit(n: &mut Network) -> Mut<'_, Charger> {
+    let station = n.sites.get_mut(&1).unwrap();
+    let id = station.entity(0).unwrap();
+    station.world_mut().get_mut::<Charger>(id).unwrap()
+}
+
+#[test]
+fn a_technician_frees_a_car_jammed_behind_a_hardware_fault() {
+    let mut n = network(false);
+    step_until(&mut n, |n| first(n).kw > 20.);
+    let mut unit = outlet_unit(&mut n);
+    unit.connectors.jammed = true;
+    unit.inject_fault(FaultType::GroundFault, 0.);
+    step_until(&mut n, |n| {
+        let visit = &first(n).contact.as_ref().unwrap().visit;
+        n.sites[&1].observations().active[visit].stage == "stuck"
+    });
+    let charger = first(&n).charger_id;
+    let incident = n.sites[&1].incident(0).unwrap();
+    assert_eq!(n.dispatch_repair(charger, incident, 1).unwrap(), Pending);
+    let end = n.tick + 4 * 3600 * HZ;
+    while first(&n).contact.is_some() && n.tick < end {
+        n.step();
+    }
+    let o = first(&n);
+    assert!(o.contact.is_none() && !o.jammed && o.active_fault.is_none());
+    assert_eq!(o.receipts, 1);
+}
+
+#[test]
+fn stopping_a_charge_during_a_payment_fault_sends_the_driver_home() {
+    for breaker in [false, true] {
+        let mut n = network(false);
+        step_until(&mut n, |n| first(n).kw > 20.);
+        outlet_unit(&mut n).inject_fault(FaultType::PaymentError, 0.);
+        let charger = first(&n).charger_id;
+        let session = first(&n).contact.as_ref().unwrap().session.unwrap();
+        let visit = first(&n).contact.as_ref().unwrap().visit.clone();
+        let operation = if breaker {
+            Operation::Breaker {
+                charger,
+                open: true,
+            }
+        } else {
+            Operation::Stop { session }
+        };
+        assert_ne!(issue(&mut n, operation).status, Rejected);
+        step_until(&mut n, |n| {
+            !n.sites[&1].observations().active.contains_key(&visit)
+        });
+        let receipts: u64 = n.sites[&1]
+            .observations()
+            .outlets
+            .iter()
+            .map(|o| o.receipts)
+            .sum();
+        assert_eq!(receipts, 1, "breaker {breaker}");
+    }
+}
+
+#[test]
+fn a_charger_without_power_modules_says_why_it_is_faulted() {
+    let mut n = network(false);
+    for module in &mut outlet_unit(&mut n).rack.modules {
+        module.tripped = true;
+    }
+    n.step();
+    assert_eq!(first(&n).status, ChargerStatus::Faulted);
+    assert_eq!(first(&n).active_fault, None);
+    let only = |n: &Network| {
+        let faults: Vec<_> = n.faults().collect();
+        assert_eq!(faults.len(), 1);
+        (faults[0].fault, faults[0].hardware)
+    };
+    let reason = Some(HardwareReason::PowerModulesOff);
+    assert_eq!(only(&n), (None, reason));
+    let mut n = Network::restore(&n.checkpoint().unwrap()).unwrap();
+    assert_eq!(only(&n), (None, reason));
+    // A fault kind shows beside the reason. Neither hides the other.
+    outlet_unit(&mut n).inject_fault(FaultType::PaymentError, 0.);
+    n.step();
+    assert_eq!(only(&n), (Some(FaultType::PaymentError), reason));
+    outlet_unit(&mut n).rack.modules = default();
+    n.step();
+    assert_eq!(only(&n), (Some(FaultType::PaymentError), None));
+}

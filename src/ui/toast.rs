@@ -74,7 +74,6 @@ pub enum NoticeKind {
     Protected,
     Grid,
     Tip,
-    Scenario,
     Contract,
     Save,
     Confirmed,
@@ -95,7 +94,6 @@ impl NoticeKind {
             Self::Attack | Self::Protected => "Security",
             Self::Grid => "Grid event",
             Self::Tip => "Station tip",
-            Self::Scenario => "Local news",
             Self::Contract => "Fleet",
             Self::Save => "Company save",
             Self::Confirmed => "Power settings",
@@ -116,7 +114,6 @@ impl NoticeKind {
             Self::Protected => "protected",
             Self::Grid => "zap",
             Self::Tip => "help",
-            Self::Scenario => "pin",
             Self::Contract => "bus",
             Self::Confirmed => "check",
             Self::Activity => "gauge",
@@ -133,9 +130,7 @@ impl NoticeKind {
                 Color::srgb_u8(255, 191, 95)
             }
             Self::Badge(_) => Color::srgb_u8(255, 210, 100),
-            Self::Grid | Self::Scenario | Self::Tip | Self::Activity => {
-                Color::srgb_u8(134, 209, 255)
-            }
+            Self::Grid | Self::Tip | Self::Activity => Color::srgb_u8(134, 209, 255),
         }
     }
 
@@ -145,7 +140,7 @@ impl NoticeKind {
             Self::Attack | Self::Save | Self::Fault | Self::Command | Self::Network => 1,
             Self::Demand | Self::Confirmed | Self::Contract | Self::Grid => 2,
             Self::Badge(_) => 3,
-            Self::Scenario | Self::Protected => 4,
+            Self::Protected => 4,
             Self::Tip | Self::Activity => 5,
         }
     }
@@ -358,9 +353,9 @@ pub fn spawn_repair_failed_toasts(
                 "Charger {} · Technician could not finish",
                 number(&event.charger_id)
             ),
-            fault_text::retry_prompt(event.repair_cost),
+            fault_text::retry_prompt(event.return_cost),
         )
-        .with(NoticeAction::Retry(event.charger_entity, event.repair_cost));
+        .with(NoticeAction::Retry(event.charger_entity, event.return_cost));
         msg.site = stations.get(event.charger_entity).ok().map(|s| s.site_id);
         msg.post(&mut commands, *container);
     }

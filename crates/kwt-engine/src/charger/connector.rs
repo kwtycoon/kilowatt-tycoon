@@ -78,16 +78,14 @@ impl<O> Charger<O> {
     /// Called only when the vehicle itself has been removed during cleanup.
     /// Never carry a customer assistance request into an empty bay.
     pub fn cancel_stuck_connector(&mut self) {
-        if self.connectors.retry.take().is_some() {
-            self.connectors.jammed = false;
-        }
+        self.connectors.retry = None;
+        self.connectors.jammed = false;
         if self.current_fault.is_some_and(FaultType::is_rescue) {
             self.current_fault = None;
             self.fault_occurred_at = None;
             self.fault_detected_at = None;
             self.fault_is_detected = false;
             self.fault_discovered = false;
-            self.connectors.jammed = false;
         }
     }
 
@@ -239,11 +237,10 @@ impl<O> Charger<O> {
     }
 
     pub fn repair_connector(&mut self, fault: FaultType) {
-        if fault.is_rescue() {
-            // The customer still has to withdraw and stow this same head.
-            self.connectors.retry = None;
-            self.connectors.jammed = false;
-        }
+        // Any visit frees a jammed latch, whatever fault it came for. The
+        // customer still has to withdraw and stow this same head.
+        self.connectors.retry = None;
+        self.connectors.jammed = false;
         if fault.replaces_lead() {
             // A manual repair has already installed and invoiced the actual
             // part. Shared completion still clears the fault exactly once.

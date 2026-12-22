@@ -57,7 +57,7 @@ The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtri
 | 2.0.1 | NotifyDisplayMessages | Station | Host | Request ID and message list | Host sends valid data or the call is rejected | Wire |
 | 2.0.1 | NotifyEVChargingNeeds | Station | Host | EVSE ID and vehicle requirements | Host sends valid data or the call is rejected | Wire |
 | 2.0.1 | NotifyEVChargingSchedule | Station | Host | EVSE, timestamp and schedule | Host sends valid data or the call is rejected | Wire |
-| 2.0.1 | NotifyEvent | Station | Simulated | An `Alerting` event when a fault is raised and a `cleared` one when it ends: component, variable, `techCode` and `techInfo`. The host may also send valid data | Only the fault as it stands when connected. One that came and went offline is never sent | Visit |
+| 2.0.1 | NotifyEvent | Station | Simulated | An `Alerting` event when a fault or a hardware reason begins and a `cleared` one when it ends: component, variable, `techCode` and `techInfo`. The host may also send valid data | Only the fault as it stands when connected. One that came and went offline is never sent | Visit |
 | 2.0.1 | NotifyMonitoringReport | Station | Host | Request ID, timestamp, sequence and monitoring data | Host sends valid data or the call is rejected | Wire |
 | 2.0.1 | NotifyReport | Station | Simulated | Request ID, timestamp and Actual values | Generated for nonempty reports, no general device model | Config |
 | 2.0.1 | PublishFirmware | Central | Host | Location, checksum, request ID and retry policy | Host reply or NotSupported | Wire |
@@ -81,9 +81,9 @@ The test column names checks in [roundtrip.rs](../crates/kwt-ocpp/tests/roundtri
 | 2.0.1 | SetVariables | Central | Simulated | Component, variable and Actual value, change exposed settings | Per-item errors for unsupported attribute, name or value | Config |
 | 2.0.1 | SignCertificate | Station | Host | Certificate signing request and optional type | Host sends valid data or the call is rejected | Wire |
 | 1.6J | StartTransaction | Station | Simulated | Lead, tag, opening Wh and time, record returned transaction number | Negative reply cannot create a second visit. Stored while offline | Start |
-| Both | StatusNotification | Station | Simulated | Status of installed leads, fault code or connector state. `Unavailable` while restarting. A payment fault during a charge stays `Charging` with `ReaderFailure` in 1.6, and turns `Faulted` once idle | Reports observed state only. After an outage only the current one | Visit |
+| Both | StatusNotification | Station | Simulated | Status of installed leads, fault code or connector state. `Unavailable` while restarting. A payment fault leaves the status as it is, such as `Charging` and then `Available`, and adds `ReaderFailure` in 1.6 | Reports observed state only. After an outage only the current one | Visit |
 | 1.6J | StopTransaction | Station | Simulated | Original number, closing Wh, time and reason | Close only the associated transaction. Stored while offline | Visit |
-| 2.0.1 | TransactionEvent | Station | Simulated | Station ID for the transaction, sequence, reason, meter, timestamps and `offline` | Started, Updated and Ended belong to one physical session. Stored while offline, with fewer Updated events after a long outage | Visit |
+| 2.0.1 | TransactionEvent | Station | Simulated | Station ID for the transaction, sequence, reason, meter, timestamps and `offline`. A charge ended by a fault has the trigger `AbnormalCondition` and the reason `GroundFault` for a ground fault, otherwise `Other` | Started, Updated and Ended belong to one physical session. Stored while offline, with fewer Updated events after a long outage | Visit |
 | Both | TriggerMessage | Central | Simulated | Boot, status, heartbeat, meter, supported device status or active transaction event | Reject invalid scope or absent transaction, delegate other triggers | Config |
 | Both | UnlockConnector | Central | Simulated | Known lead, unlock an idle or fitted connector | Active transaction refuses unlock, unknown lead fails | Control |
 | 2.0.1 | UnpublishFirmware | Central | Host | Firmware checksum | Host reply or NotSupported | Wire |
@@ -102,6 +102,9 @@ Faults use these codes. OCPP 2.0.1 sends the same `techCode` in its NotifyEvent,
 | Cable damage | `OtherError` | `CX001` | `Connector.Problem` |
 | Stuck connector | `ConnectorLockFailure` | | `ConnectorPlugRetentionLock.Problem` |
 | Cable theft | `OtherError` | `CX026` | `Connector.Problem` |
+| All power modules off | `OtherError` | | `EVSE.Problem` |
+
+The last row is a [hardware reason](PROTOCOL_INTEGRATION.md#read-the-fault-catalog-and-live-faults), not a fault kind. Neither 1.6 nor ChargeX has a code for it, so the 1.6 `info` and 2.0.1 `techInfo` carry the text. OCPP 1.6 names one reason per status: a fault that stops charging, then the hardware reason, then a payment fault. OCPP 2.0.1 sends an event for each.
 
 The adapter maps the [exposed settings](../crates/kwt-ocpp/src/configuration.rs) to heartbeat, meter sampling, remote authorization, cache, local list and preauthorization controls. Reports describe this subset. The adapter remembers host-reported firmware, log and diagnostic status for a trigger. It cannot perform an upload, a certificate exchange, an ISO 15118 negotiation or a firmware update on its own.
 

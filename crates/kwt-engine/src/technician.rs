@@ -72,8 +72,8 @@ pub fn placeholder() -> Entity {
 }
 
 /// Only a trapped driver *asking* for help admits an on-site worker during
-/// handling. Even a second fault on the very same head has to wait until it
-/// is back on the rack. Never start the clock during the driver's own tries.
+/// handling. Any other work on the same head has to wait until it is back on
+/// the rack. Never start the clock during the driver's own tries.
 pub fn customer_blocks_phase(
     charging: bool,
     release: bool,
@@ -302,6 +302,16 @@ impl TechnicianState {
 
     pub fn active_site_id(&self) -> Option<SiteId> {
         self.destination_site_id().or(self.leaving_site_id())
+    }
+
+    /// Where a newly booked trip would start: the last queued job, the
+    /// current one, or wherever the technician finished.
+    pub fn next_trip_origin(&self) -> Option<SiteId> {
+        self.dispatch_queue
+            .back()
+            .map(|q| q.site_id)
+            .or_else(|| self.active_site_id())
+            .or(self.current_site_id)
     }
 
     pub fn travel_remaining(&self) -> Option<f32> {

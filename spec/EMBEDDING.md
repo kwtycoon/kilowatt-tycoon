@@ -12,7 +12,7 @@
 | Playable company in Node | `Host.live` and `serve` from `@kwt/host/node` | [Attach an existing company](PROTOCOL_INTEGRATION.md#attach-the-game-to-an-existing-company) |
 | An existing backend with its own runtime | `serve` and `PlayerHost` from `@kwt/host/serve` | [Async transport](PROTOCOL_INTEGRATION.md#serve-the-page-with-a-different-backend) |
 | Worker or another Wasm runtime | `initSync` and `createCompany` from `@kwt/host` | [Initialize the guest](PROTOCOL_INTEGRATION.md#start-a-company) |
-| Trusted driver and fault scenarios | `dispatchDriver`, `injectFault`, `readFaults`, `restartCharger` and `dispatchTechnician` | [Vehicle and fault catalogs](PROTOCOL_INTEGRATION.md#add-drivers-faults-and-the-technician) · [Run both OCPP versions](../examples/connected/dispatch.mjs) |
+| Trusted driver and fault scenarios | `dispatchDriver`, `injectFault`, `readFaults`, `restartCharger` and `dispatchTechnician` | [Vehicle and fault catalogs](PROTOCOL_INTEGRATION.md#add-drivers-faults-and-the-technician) · [Run both OCPP versions](../examples/connected/dispatch.mjs) · [Java](../sdk/java/README.md#inject-faults-and-send-the-technician) |
 | Charging management and roaming | `kwt_ocpp::Station` and `kwt_ocpi::Cpo` in Rust, `createStation` and `createCpo` in Wasm | [Rust](../examples/protocol_host.rs) · [Node](../examples/connected/protocol-host.mjs) · [Supported operations](PROTOCOL_SUPPORT.md) |
 
 ## Named values and message contracts

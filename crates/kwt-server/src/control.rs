@@ -424,7 +424,7 @@ impl Station {
                 w.get_mut::<Charger>(id).unwrap().connectors.jammed = true;
             }
             Fault { .. } => {
-                if c.current_fault.is_some() || c.is_charging {
+                if c.current_fault.is_some() || c.connectors.jammed || c.is_charging {
                     return Err("requires healthy idle station");
                 }
                 w.get_mut::<Charger>(id)

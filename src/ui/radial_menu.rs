@@ -974,7 +974,7 @@ pub fn handle_radial_menu_buttons(
                         },
                         RadialMenuAction::Dispatch => {
                             let Some(incident) = incident else { continue };
-                            if s.property.hero.covering_jam(&s.outlets[outlet], incident) {
+                            if s.property.hero.helping(&s.outlets[outlet], incident) {
                                 continue;
                             }
                             match s

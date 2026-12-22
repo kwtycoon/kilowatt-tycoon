@@ -81,8 +81,6 @@ pub fn create_test_charger(id: &str, charger_type: ChargerType) -> Charger {
         is_disabled: false,
         current_fault: None,
         cooldowns: Default::default(),
-        scripted_fault_time: None,
-        scripted_fault_type: None,
         connector_jam_chance: 0.0,
         grid_position: None,
         ..Default::default()

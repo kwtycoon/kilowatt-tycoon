@@ -117,7 +117,6 @@ pub(super) fn reset(world: &mut World, mut started: Local<bool>) {
         GameClock,
         MultiSiteManager,
         BuildState,
-        DriverSchedule,
         TicketCounter,
         SelectedChargerEntity,
         TechnicianState,

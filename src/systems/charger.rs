@@ -11,11 +11,10 @@ use kwt_engine::{
 use rand::Rng;
 
 use crate::components::charger::{Charger, FaultType};
-use crate::data::LoadedChargers;
 use crate::events::{ChargerFaultEvent, DriverLeftEvent};
 use crate::resources::game_clock::DAY_LENGTH_SECONDS;
 use crate::resources::{
-    CharacterKind, EnvironmentState, GameClock, GameState, MultiSiteManager, OemTier, SiteConfig,
+    CharacterKind, EnvironmentState, GameClock, GameState, MultiSiteManager, OemTier,
     TutorialState, TutorialStep,
 };
 
@@ -39,60 +38,6 @@ pub fn rf_environment_system(
             seed,
         };
         site.driver_count = sources.scan(site.id, &site.grid, &mut site.rf_environment, conditions);
-    }
-}
-
-/// Spawn charger entities from loaded data
-pub fn spawn_chargers_system(
-    mut commands: Commands,
-    loaded_chargers: Option<Res<LoadedChargers>>,
-    site_config: Res<SiteConfig>,
-    multi_site: Res<crate::resources::MultiSiteManager>,
-) {
-    let Some(loaded) = loaded_chargers else {
-        return;
-    };
-
-    info!(
-        "Spawning {} chargers for site {}",
-        loaded.0.len(),
-        site_config.name
-    );
-
-    for charger_data in &loaded.0 {
-        let scripted_fault = charger_data.scripted_fault.as_ref();
-
-        let charger = Charger {
-            id: charger_data.id.clone(),
-            charger_type: charger_data.charger_type,
-            rated_power_kw: charger_data.rated_power_kw,
-            phase: charger_data.phase,
-            health: charger_data.health,
-            connector_jam_chance: charger_data.connector_jam_chance,
-            scripted_fault_time: scripted_fault.map(|f| f.trigger_time),
-            scripted_fault_type: scripted_fault.map(|f| f.fault_type),
-            ..default()
-        };
-
-        // Spawn charger entity with sprite
-        let pos = Vec3::new(charger_data.position.x, charger_data.position.y, 0.0);
-
-        // Get active site ID for tagging
-        let site_id = multi_site
-            .viewed_site_id
-            .unwrap_or(crate::resources::SiteId(0));
-
-        commands.spawn((
-            charger,
-            Transform::from_translation(pos),
-            Visibility::default(),
-            crate::components::BelongsToSite::new(site_id),
-        ));
-
-        info!(
-            "  Spawned charger {} at ({}, {}) for site {:?}",
-            charger_data.id, charger_data.position.x, charger_data.position.y, site_id
-        );
     }
 }
 
@@ -156,51 +101,6 @@ pub fn replace_connector(
     charger.total_repair_opex += cost as f32;
     charger.fit_new_lead(head);
     Ok(cost)
-}
-
-/// Check for scripted fault triggers
-pub fn scripted_fault_system(
-    mut chargers: Query<(Entity, &mut Charger, &crate::components::BelongsToSite)>,
-    game_clock: Res<GameClock>,
-    mut game_state: ResMut<GameState>,
-    _multi_site: Res<crate::resources::MultiSiteManager>,
-    tutorial_state: Option<Res<TutorialState>>,
-) {
-    // Suppress non-tutorial faults during the FixCharger tutorial step
-    if tutorial_state
-        .as_ref()
-        .is_some_and(|ts| ts.current_step == Some(TutorialStep::FixCharger))
-    {
-        return;
-    }
-
-    for (_entity, mut charger, _belongs_to_site) in &mut chargers {
-        // Check scripted fault
-        if let (Some(trigger_time), Some(fault_type)) =
-            (charger.scripted_fault_time, charger.scripted_fault_type)
-            && game_clock.game_time >= trigger_time
-            && charger.current_fault.is_none()
-        {
-            // Trigger the fault and clear all session state immediately
-            charger.inject_fault(fault_type, game_clock.total_game_time);
-
-            // Clear the trigger so it doesn't fire again
-            charger.scripted_fault_time = None;
-
-            info!(
-                "Scripted fault triggered on {}: {:?} (detection pending)",
-                charger.id, fault_type
-            );
-
-            // NOTE: ChargerFaultEvent is now emitted by fault_detection_system
-            // after the detection delay, NOT immediately here.
-
-            // First fault tutorial
-            if !game_state.first_fault_seen {
-                game_state.first_fault_seen = true;
-            }
-        }
-    }
 }
 
 pub fn check_connector_jam(charger: &mut Charger, game_time: f32, tutorial_active: bool) -> bool {

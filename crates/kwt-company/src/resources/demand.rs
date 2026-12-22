@@ -7,7 +7,7 @@ use bevy::prelude::*;
 use rand::Rng;
 
 use crate::components::driver::{PatienceLevel, VehicleType};
-use crate::resources::site_config::DriverData;
+use crate::resources::DriverData;
 use kwt_engine::driver::{Model, Need};
 
 /// Base demand configuration (customers per game hour before multipliers)

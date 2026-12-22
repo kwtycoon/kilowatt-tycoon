@@ -35,14 +35,54 @@ pub enum Attempt {
 }
 
 impl<O> Charger<O> {
+    /// The visit starts at the car, by freeing a trapped plug. This holds for
+    /// any fault, because a jam can sit behind a hardware fault. The driver's
+    /// own retry comes first.
+    pub fn needs_release(&self) -> bool {
+        self.current_fault.is_some_and(|fault| {
+            fault.is_rescue() || (self.connectors.jammed && self.connectors.retry.is_none())
+        })
+    }
+
     pub fn customer_blocks_work(&self, phase: Option<PlugPhase>) -> bool {
         customer_blocks_phase(
             self.is_charging,
-            self.current_fault.is_some_and(FaultType::is_rescue),
+            self.needs_release(),
             self.connectors.jammed,
             self.connectors.engaged.is_some(),
             phase,
         )
+    }
+}
+
+impl<R: LabourRate> RepairRequest<R> {
+    /// Post the estimated labour of a return visit to `ledger`, on the terms
+    /// [`FieldService::finish`] bills it, and return the price after warranty.
+    /// The first visit paid for the parts. None unless a visit has failed.
+    pub fn return_visit_bill(
+        &self,
+        ledger: &mut impl RepairLedger,
+        policy: RepairPolicy,
+        travel: f32,
+    ) -> Option<f32> {
+        let fault = self
+            .fault_type
+            .filter(|_| self.status == RepairRequestStatus::NeedsRetry)?;
+        let quote = self.agreed_quote(policy);
+        let hours = (policy.duration(fault.repair_duration_secs()) + travel) / 3600.;
+        Some(labour_bill(
+            ledger,
+            fault.is_theft(),
+            hours * quote.rate.hourly(),
+            quote.warranty,
+        ))
+    }
+
+    fn agreed_quote(&self, policy: RepairPolicy) -> FieldQuote<R> {
+        self.field_quote.unwrap_or(FieldQuote {
+            rate: R::default(),
+            warranty: policy.warranty,
+        })
     }
 }
 
@@ -158,10 +198,7 @@ impl<O: Send + Sync + 'static, R: LabourRate> FieldService<'_, '_, O, R> {
         let request = self.registry.get_mut(a.id).expect("validated request");
         let base = self.tech.calculate_job_cost();
 
-        let quote = request.field_quote.unwrap_or(FieldQuote {
-            rate: R::default(),
-            warranty: policy.warranty,
-        });
+        let quote = request.agreed_quote(policy);
         let labour = base * quote.rate.multiplier();
         let releasing = c.current_fault.is_some_and(FaultType::is_rescue);
         let cost = if let Some(service) = &mut request.service {
@@ -210,7 +247,7 @@ pub(super) fn accessible<O>(
     if c.connectors.service || c.customer_blocks_work(op.map(|(_, op)| op.phase)) {
         return false;
     }
-    if c.current_fault.is_some_and(FaultType::is_rescue)
+    if c.needs_release()
         && let (Some((driver, _)), Some(contact)) = (op, contact)
     {
         return contact.permits(a.site, a.entity, driver, true);

@@ -10,11 +10,7 @@ use bevy_ecs_tiled::prelude::TiledMapAsset;
 use std::collections::HashMap;
 
 use super::AppState;
-use crate::data::LoadedChargers;
-use crate::data::json_assets::{ChargersAsset, DriverScheduleAsset};
-use crate::resources::{
-    DriverSchedule, GameDataAssets, MultiSiteManager, SiteArchetype, SiteTemplateCache,
-};
+use crate::resources::{GameDataAssets, MultiSiteManager, SiteArchetype, SiteTemplateCache};
 
 /// A tracked asset with its path for error reporting
 #[derive(Debug, Clone)]
@@ -345,29 +341,7 @@ pub fn start_asset_loading(
 
     let image_count = loading.tracked_assets.len();
 
-    // Chargers configuration
-    let chargers_path = "data/chargers/mvp_chargers.chargers.json";
-    let chargers_handle: Handle<ChargersAsset> = asset_server.load(chargers_path);
-    loading.tracked_assets.push(TrackedAsset {
-        path: chargers_path.to_string(),
-        handle: chargers_handle.clone().untyped(),
-    });
-    game_data.chargers = chargers_handle;
-
-    // Driver schedule (switchable via KWT_SCENARIO for quick content testing)
-    let scenario_path = match std::env::var("KWT_SCENARIO").ok().as_deref() {
-        Some("hcmc_scooters") => "data/scenarios/hcmc_scooters.scenario.json",
-        _ => "data/scenarios/mvp_drivers.scenario.json",
-    };
-    let scenario_handle: Handle<DriverScheduleAsset> = asset_server.load(scenario_path);
-    loading.tracked_assets.push(TrackedAsset {
-        path: scenario_path.to_string(),
-        handle: scenario_handle.clone().untyped(),
-    });
-    game_data.driver_schedule = scenario_handle;
-
     // Tiled maps - load TMX files (single source of truth for level data)
-    let json_count = loading.tracked_assets.len() - image_count;
     let mut tiled_handles = HashMap::new();
     for &archetype in SiteArchetype::all_variants() {
         let path = archetype.map_path();
@@ -381,10 +355,9 @@ pub fn start_asset_loading(
     game_data.tiled_maps = tiled_handles;
 
     info!(
-        "Starting to load {} assets ({} images, {} JSON, {} TMX)",
+        "Starting to load {} assets ({} images, {} TMX)",
         loading.tracked_assets.len(),
         image_count,
-        json_count,
         game_data.tiled_maps.len()
     );
     commands.insert_resource(loading);
@@ -450,44 +423,4 @@ pub fn populate_available_sites(
     }
 
     multi_site.populate_from_cache(&template_cache);
-}
-
-/// System to populate game resources from loaded JSON assets
-pub fn populate_game_data_from_assets(
-    asset_server: Res<AssetServer>,
-    game_data: Res<GameDataAssets>,
-    chargers_assets: Res<Assets<ChargersAsset>>,
-    scenario_assets: Res<Assets<DriverScheduleAsset>>,
-    mut commands: Commands,
-    mut driver_schedule: ResMut<DriverSchedule>,
-    loaded_chargers: Option<Res<LoadedChargers>>,
-) {
-    // Skip if already populated
-    if loaded_chargers.is_some() {
-        return;
-    }
-
-    // Check if chargers and scenario are loaded
-    let chargers_loaded = asset_server.is_loaded_with_dependencies(game_data.chargers.id());
-    let scenario_loaded = asset_server.is_loaded_with_dependencies(game_data.driver_schedule.id());
-
-    if !chargers_loaded || !scenario_loaded {
-        return;
-    }
-
-    // Populate chargers
-    if let Some(chargers_asset) = chargers_assets.get(&game_data.chargers) {
-        info!("Loaded {} chargers from asset", chargers_asset.0.len());
-        commands.insert_resource(LoadedChargers(chargers_asset.0.clone()));
-    }
-
-    // Populate driver schedule
-    if let Some(scenario_asset) = scenario_assets.get(&game_data.driver_schedule) {
-        info!(
-            "Loaded driver schedule '{}' with {} drivers",
-            scenario_asset.0.name,
-            scenario_asset.0.drivers.len()
-        );
-        *driver_schedule = scenario_asset.0.clone();
-    }
 }

@@ -119,13 +119,15 @@ pub struct InstalledCharger {
     pub connectors: Vec<(ConnectorId, ConnectorStandard)>,
 }
 
-/// A fault showing on a charger now.
+/// A charger with a fault now: a fault kind, a hardware reason or both.
 #[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ActiveFault {
     pub charger: ChargerId,
-    pub fault: FaultType,
-    /// Advances with each new fault on this charger.
+    /// Null when only a hardware reason keeps the charger faulted.
+    pub fault: Option<FaultType>,
+    pub hardware: Option<HardwareReason>,
+    /// Advances with each new fault kind on this charger.
     pub revision: u64,
     /// The operator has been alerted. Before that it may clear by itself.
     pub reported: bool,
@@ -279,16 +281,20 @@ impl Network {
     pub fn faults(&self) -> impl Iterator<Item = ActiveFault> + '_ {
         self.sites.values().flat_map(|station| {
             let outlets = &station.observations().outlets;
-            outlets.iter().enumerate().filter_map(|(i, o)| {
-                Some(ActiveFault {
+            let faulted = |o: &Outlet| o.active_fault.is_some() || o.hardware.is_some();
+            outlets
+                .iter()
+                .enumerate()
+                .filter(move |(_, o)| faulted(o))
+                .map(|(i, o)| ActiveFault {
                     charger: o.charger_id,
-                    fault: o.active_fault?,
+                    fault: o.active_fault,
+                    hardware: o.hardware,
                     revision: o.fault_revision,
                     reported: o.fault_reported,
                     incident: station.incident(i),
                     restarting: o.restart.is_some(),
                 })
-            })
         })
     }
 }

@@ -121,7 +121,7 @@ pub fn condition(c: &Charger) -> Option<String> {
 
 /// "Technician could not finish. Send again for $X?"
 pub fn retry_prompt(labour: f32) -> String {
-    format!("Send again for ${labour:.0}? Nothing is charged until you approve.")
+    format!("Send again for ${labour:.2}? Nothing is charged until you approve.")
 }
 
 #[cfg(test)]
@@ -225,6 +225,6 @@ mod tests {
             restart_failed("Doc"),
             "Restart failed. Try again or send Doc"
         );
-        assert!(retry_prompt(180.).starts_with("Send again for $180?"));
+        assert!(retry_prompt(180.).starts_with("Send again for $180.00?"));
     }
 }

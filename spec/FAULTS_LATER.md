@@ -4,8 +4,6 @@ Work we agreed to leave for later. [CHARGER_FAULTS.md](CHARGER_FAULTS.md) descri
 
 ## Simplify fault handling
 
-A fault kind is handled in about 10 to 15 files: engine rules, OCPP 1.6 and 2.0.1 codes, OCPI status, notices, inspector, menus, Garage, O&M, checkpoints and tests. `FaultType` appears about 530 times in about 105 files.
-
 - **One table per fault kind.** Done. The [engine fault table](../crates/kwt-engine/src/faults/spec.rs) holds the game facts and wording, and the [OCPP fault table](../crates/kwt-ocpp/src/faults.rs) the 1.6 and 2.0.1 codes. OCPI follows `stops_charging`. The SDK has `readFaultCatalog()`, `readFaults()`, `restartCharger()`, `dispatchTechnician()` with an optional visit window, and `approveReturnVisit()`. Still open:
   - Game-only wording (ticket types, "Plug stuck in the vehicle", restore guidance) stays in the games' text modules.
   - Let the other connector serve new visits after cable damage or theft. Consider allowing new cars after a communication fault until two different vehicles fail. Both conditions currently block the cabinet.

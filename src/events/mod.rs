@@ -179,7 +179,8 @@ pub struct RepairCompleteEvent {
 pub struct RepairFailedEvent {
     pub charger_entity: Entity,
     pub charger_id: String,
-    pub repair_cost: f32,
+    /// Estimated labour if the player sends the technician again.
+    pub return_cost: f32,
     pub failure_reason: String,
 }
 

@@ -230,52 +230,6 @@ impl SiteArchetype {
     }
 }
 
-/// Temporary effects triggered by scenario scripted events (monsoon floods,
-/// battery-swap competitor, residential-ban demand surges).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-pub struct ScenarioEffects {
-    /// Remaining seconds of monsoon-flood capacity penalty.
-    pub monsoon_flood_remaining_secs: f32,
-    /// Grid capacity reduction while flood is active (0.0–1.0; 0 = no penalty).
-    pub monsoon_flood_capacity_penalty: f32,
-
-    /// Remaining seconds of battery-swap competitor demand penalty.
-    pub battery_swap_remaining_secs: f32,
-    /// Demand multiplier while swap competitor is active (1.0 = normal).
-    pub battery_swap_demand_multiplier: f32,
-
-    /// Remaining seconds of residential-ban demand surge.
-    pub demand_surge_remaining_secs: f32,
-    /// Demand multiplier while surge is active (1.0 = normal).
-    pub demand_surge_multiplier: f32,
-}
-
-impl ScenarioEffects {
-    /// Combined demand multiplier from all active scenario effects.
-    pub fn demand_multiplier(&self) -> f32 {
-        let swap = if self.battery_swap_remaining_secs > 0.0 {
-            self.battery_swap_demand_multiplier
-        } else {
-            1.0
-        };
-        let surge = if self.demand_surge_remaining_secs > 0.0 {
-            self.demand_surge_multiplier
-        } else {
-            1.0
-        };
-        swap * surge
-    }
-
-    /// Capacity penalty from monsoon flooding (0.0 = none, 0.3 = 30% reduction).
-    pub fn capacity_penalty(&self) -> f32 {
-        if self.monsoon_flood_remaining_secs > 0.0 {
-            self.monsoon_flood_capacity_penalty
-        } else {
-            0.0
-        }
-    }
-}
-
 pub use kwt_engine::dispatch::{SiteSupply, SupplyLimit};
 
 /// Complete state for a single site
@@ -375,9 +329,6 @@ pub struct SiteState {
     /// While active, load shedding is bypassed and chargers draw max power.
     pub hacker_overload_remaining_secs: f32,
 
-    /// Active scenario-driven effects (monsoon flood, battery-swap competitor, demand surge).
-    pub scenario_effects: ScenarioEffects,
-
     /// Radio sources and per-bay readings, rebuilt after the grid syncs.
     #[serde(skip)]
     pub rf_environment: RfEnvironment,
@@ -464,7 +415,6 @@ impl SiteState {
             supply_limit: SupplyLimit::None,
             supply: SiteSupply::default(),
             hacker_overload_remaining_secs: 0.0,
-            scenario_effects: ScenarioEffects::default(),
             rf_environment: RfEnvironment::default(),
         }
     }
@@ -500,8 +450,7 @@ impl SiteState {
             .grid_events
             .active_event
             .map_or(0., |e| e.capacity_reduction());
-        kwt_engine::dispatch::Service::from(self)
-            .dispatch_limit_kva(event, self.scenario_effects.capacity_penalty())
+        kwt_engine::dispatch::Service::from(self).dispatch_limit_kva(event)
     }
 
     /// Get the world offset for this site (for positioning entities)

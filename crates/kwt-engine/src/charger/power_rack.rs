@@ -14,6 +14,24 @@ pub enum RackWork {
     ReplaceFilter,
 }
 
+/// Hardware that takes a charger out of service without being a fault kind.
+/// Work on the part itself restores it, not a restart or a fault repair.
+#[cfg_attr(feature = "schema", derive(schemars::JsonSchema))]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HardwareReason {
+    /// Every power module is off, so there is nothing to charge with.
+    PowerModulesOff,
+}
+
+impl HardwareReason {
+    pub fn display_name(self) -> &'static str {
+        match self {
+            Self::PowerModulesOff => "All power modules off",
+        }
+    }
+}
+
 impl<O> Charger<O> {
     pub fn rack_spec(&self) -> RackSpec {
         let count = match self.charger_type {
@@ -46,6 +64,11 @@ impl<O> Charger<O> {
     pub fn rack_offline(&self) -> bool {
         let count = self.rack_spec().count;
         count > 0 && self.rack.online(count) == 0
+    }
+
+    pub fn hardware_reason(&self) -> Option<HardwareReason> {
+        self.rack_offline()
+            .then_some(HardwareReason::PowerModulesOff)
     }
 
     pub fn rack_work(&self) -> Option<RackWork> {

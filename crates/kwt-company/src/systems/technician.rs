@@ -100,7 +100,14 @@ pub fn work<O, R: kwt_engine::technician::LabourRate>(
         return None;
     }
     let busy = c.customer_blocks_work(operation.map(|(_, phase)| phase));
-    let panel_ready = contact.is_none_or(|a| a.at_panel(site_id, id));
+    // A trapped driver is freed at the car. Other work happens at the panel.
+    let releasing = c.needs_release();
+    let panel_ready = releasing || contact.is_none_or(|a| a.at_panel(site_id, id));
+    let reaching = releasing
+        && operation.is_some_and(|(driver, _)| {
+            contact.is_some_and(|a| !a.permits(site_id, id, driver, false))
+        });
+    let busy = busy || reaching;
     if let Some(fault) = c.current_fault.filter(|f| !f.requires_technician()) {
         return restart(hero, c, fault, busy, panel_ready, seconds);
     }
@@ -180,13 +187,7 @@ pub fn work<O, R: kwt_engine::technician::LabourRate>(
     hero.fault = Some((fault, c.fault_occurred_at));
     hero.cost = price;
     hero.duration = duration(fault, site, profile);
-    let reaching = fault.is_rescue()
-        && operation.is_some_and(|(driver, _)| {
-            contact
-                .as_ref()
-                .is_some_and(|a| !a.permits(site_id, id, driver, false))
-        });
-    if busy || reaching {
+    if busy {
         hero.activity = HeroActivity::Waiting;
         return None;
     }
@@ -195,7 +196,7 @@ pub fn work<O, R: kwt_engine::technician::LabourRate>(
         hero.requested = false;
         return None;
     }
-    if !fault.is_rescue() && !panel_ready {
+    if !panel_ready {
         hero.activity = HeroActivity::Preparing;
         return None;
     }
@@ -245,4 +246,49 @@ fn restart<O>(
     hero.activity = HeroActivity::Repairing;
     hero.elapsed += seconds;
     (hero.elapsed >= hero.duration).then_some((fault, None))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::resources::{ServiceContact, SiteArchetype, SiteId};
+    use kwt_engine::{charger::Charger, technician::RepairRequestRegistry};
+
+    #[test]
+    fn a_restart_behind_a_jammed_plug_waits_for_the_operator_to_arrive() {
+        const SITE: SiteId = SiteId(1);
+        let mut world = World::new();
+        let [unit, driver] = [(); 2].map(|()| world.spawn_empty().id());
+        let archetype = SiteArchetype::ParkingLot;
+        let site = SiteState::new(SITE, archetype, String::new(), 500., 50., 1, (16, 12));
+        let mut c = Charger::<()>::default();
+        c.mate_connector(0, 0.);
+        c.connectors.jammed = true;
+        c.inject_fault(FaultType::PaymentError, 0.);
+        let mut hero = HeroAssignment::default();
+        hero.assign_repair(SITE, unit);
+        let mut contact = ServiceContact {
+            viewed: Some(SITE),
+            ..default()
+        };
+        let mut work = |contact: &ServiceContact| {
+            let done = super::work(
+                &mut hero,
+                &site,
+                &mut GameState::default(),
+                &PlayerProfile::default(),
+                &mut c,
+                &TechnicianState::default(),
+                &mut RepairRequestRegistry::<()>::default(),
+                Some((driver, PlugPhase::Stuck)),
+                Some(contact),
+                1.,
+                VISIBLE_RESTART_SECS,
+            );
+            (done.is_some(), hero.activity)
+        };
+        assert_eq!(work(&contact), (false, HeroActivity::Waiting));
+        contact.operator = Some((unit, driver));
+        assert_eq!(work(&contact), (true, HeroActivity::Repairing));
+    }
 }

@@ -1,27 +1,4 @@
-//! JSON data types and layout application
-//!
-//! This module contains data structures for game data loaded from JSON
-//! and utilities for applying template layouts to grids.
-//!
-//! Note: JSON loading is now handled via Bevy's AssetServer (see json_assets.rs).
-//! The types here are used by the asset loaders and for runtime data manipulation.
-
-use bevy::prelude::*;
-
-use crate::resources::ChargerData;
-
-/// Loaded charger data (temporary storage before spawning)
-#[derive(Resource, Debug, Clone, Default)]
-pub struct LoadedChargers(pub Vec<ChargerData>);
-
-/// Result of loading scenario data
-#[derive(Resource, Debug, Clone, Default)]
-pub struct ScenarioLoadResult {
-    pub site_loaded: bool,
-    pub chargers_loaded: usize,
-    pub drivers_loaded: usize,
-    pub errors: Vec<String>,
-}
+//! Site templates and lookups over loaded game data.
 
 pub use kwt_engine::grid::layout::{
     InitialLayout, LockedTile, SiteTemplateData, SuggestedZone, apply_initial_layout,
@@ -41,17 +18,6 @@ pub fn get_charger_by_id<'a>(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
-    #[test]
-    fn test_scenario_load_result_default() {
-        let result = ScenarioLoadResult::default();
-        assert!(!result.site_loaded);
-        assert_eq!(result.chargers_loaded, 0);
-        assert_eq!(result.drivers_loaded, 0);
-        assert!(result.errors.is_empty());
-    }
-
     #[test]
     fn test_parse_tile_content() {
         use kwt_engine::grid::{TileContent, map::parse_tile_content};

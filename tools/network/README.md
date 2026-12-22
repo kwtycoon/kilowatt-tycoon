@@ -147,7 +147,7 @@ For mixed layouts, send `{"sites":[...],"watch":[...]}` with the usual [site con
 
 Add `"checkpoint": true` to a step to get an opaque checkpoint string with the reply. It covers sites outside the watch list. Start a fresh process with `{"restore":"<checkpoint>"}` to get the usual metadata plus the full `restored` state. The next step must start at that tick.
 
-Run the [subscription test](test_scale.py) at scale after building the example. It checks a command, expiration, delivery at every charger and the final meter, postings and exits. CI uses three sites by default.
+Run the [subscription test](test_scale.py) at scale after building the example. It checks a command, expiration, delivery at every charger and the final meter, postings and exits. It uses three sites by default and runs in [release verification](verify-release.sh), not in CI.
 
 ```sh
 KWT_BINARY=target/release/kwt-server KWT_SCALE_SITES=250 python3 -m unittest tools/network/test_scale.py

@@ -27,7 +27,6 @@ pub mod northstar_movement;
 pub mod power;
 pub mod power_dispatch;
 pub mod robber;
-pub mod scenario_events;
 pub mod scene;
 mod schedule;
 #[cfg(feature = "v2")]
@@ -72,7 +71,6 @@ pub use northstar_movement::*;
 pub use power::*;
 pub use power_dispatch::*;
 pub use robber::*;
-pub use scenario_events::*;
 pub use scene::*;
 pub use screenshot::*;
 pub use site_roots::*;

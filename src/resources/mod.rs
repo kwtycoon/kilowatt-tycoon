@@ -2,8 +2,8 @@
 
 pub use kwt_company::resources::{
     achievements, build_state, charger_queue, demand, game_state, hero, ledger, multi_site,
-    parts_cart, player_profile, repair_requests, rf, site_config, site_energy, site_grid,
-    site_upgrades, strategy, technician,
+    parts_cart, player_profile, repair_requests, rf, site_energy, site_grid, site_upgrades,
+    strategy, technician,
 };
 
 pub mod asset_handles;
@@ -31,6 +31,7 @@ pub use game_clock::*;
 pub use game_data::*;
 pub use game_state::*;
 pub use hero::*;
+pub use kwt_company::resources::{DriverData, DriverSchedule};
 pub use leaderboard::*;
 pub use ledger::*;
 pub use lot_templates::*;
@@ -40,7 +41,6 @@ pub use parts_cart::*;
 pub use player_profile::*;
 pub use repair_requests::*;
 pub use rf::RfReading;
-pub use site_config::*;
 pub use site_energy::*;
 pub use site_grid::*;
 pub use site_upgrades::*;
@@ -59,8 +59,6 @@ impl Plugin for ResourcesPlugin {
         app.init_resource::<GameClock>()
             .init_resource::<GameState>()
             .init_resource::<MultiSiteManager>()
-            .init_resource::<SiteConfig>()
-            .init_resource::<DriverSchedule>()
             .init_resource::<SelectedChargerEntity>()
             .init_resource::<TicketCounter>()
             .init_resource::<BuildState>()
@@ -77,7 +75,7 @@ impl Plugin for ResourcesPlugin {
             // Note: ServiceStrategy is per-site, stored in SiteState.service_strategy
             // Carbon credit market (global - fluctuates daily)
             .init_resource::<CarbonCreditMarket>()
-            // Game data assets (handles to loaded JSON)
+            // Game data assets (handles to loaded maps)
             .init_resource::<GameDataAssets>()
             // Site template cache (parsed template data)
             .init_resource::<SiteTemplateCache>()

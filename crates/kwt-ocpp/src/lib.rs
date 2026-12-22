@@ -17,6 +17,7 @@ mod station;
 mod transaction;
 
 use configuration::Configuration;
+use faults::Cause;
 pub use metering::measurand;
 use metering::{register, sample};
 use profiles::Profiles;
@@ -28,8 +29,8 @@ use transaction::{Plug, Transaction};
 use chrono::{DateTime, SecondsFormat, Utc};
 use kwt_server::{
     AttemptId, ChargerId, ChargerStatus, ChargerType, CommandOutcome, CommandStatus, EventBatch,
-    FaultType, HZ, InstalledCharger, Network, Operation, Outlet, PowerConstraint, RESTART_TICKS,
-    Reservation, ReservationEnd, ResetMode, SessionId, Transition,
+    FaultType, HZ, HardwareReason, InstalledCharger, Network, NetworkEvent, Operation, Outlet,
+    PowerConstraint, RESTART_TICKS, Reservation, ReservationEnd, ResetMode, SessionId, Transition,
     adapter::{Commands, Timeline},
 };
 use serde::{Deserialize, Serialize};

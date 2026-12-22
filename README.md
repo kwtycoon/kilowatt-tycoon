@@ -1,6 +1,6 @@
 # Kilowatt Tycoon
 
-[**Play in your browser**](https://kwtycoon.com/) · [3D preview](https://kwtycoon.github.io/v2/) · [Run locally](#quick-start) · [Architecture](#architecture) · [Integration guide](spec/PROTOCOL_INTEGRATION.md)
+[**Play in your browser**](https://kwtycoon.com/) · [Run locally](#quick-start) · [Architecture](#architecture) · [Integration guide](spec/PROTOCOL_INTEGRATION.md)
 
 [![Kilowatt Tycoon. Electricity is your business now. Cars charging at QuickCharge Express at dusk.](assets/ui/landing/social.jpg)](https://kwtycoon.com/)
 

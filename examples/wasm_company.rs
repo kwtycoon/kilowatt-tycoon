@@ -10,32 +10,12 @@ use wasm_bindgen::prelude::*;
 #[path = "wasm_company/protocols.rs"]
 mod protocols;
 
+#[path = "wasm_company/repairs.rs"]
+mod repairs;
+use repairs::{RepairRequest, ReturnVisitApproval};
+
 #[wasm_bindgen]
 pub struct GameCompany(Company, PlayerSessions);
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RepairRequest {
-    charger: kwt_server::ChargerId,
-    incident: u64,
-    #[serde(default = "first_priority")]
-    priority: u8,
-    #[serde(default)]
-    window: Option<(u64, u64)>,
-}
-
-const fn first_priority() -> u8 {
-    1
-}
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct ReturnVisitApproval {
-    charger: kwt_server::ChargerId,
-    visit: kwt_company::ReturnVisit,
-    #[serde(default)]
-    window: Option<(u64, u64)>,
-}
 
 impl GameCompany {
     fn from_company(company: Company) -> Self {
@@ -170,14 +150,8 @@ impl GameCompany {
     /// window the visit is booked within the next day. A refusal reason is a
     /// `RepairRefusal` name.
     pub fn schedule_repair(&mut self, request: &str) -> Result<String, String> {
-        let RepairRequest {
-            charger,
-            incident,
-            priority,
-            window,
-        } = serde_json::from_str(request).map_err(|e| e.to_string())?;
-        let outcome = self.0.schedule_repair(charger, incident, priority, window);
-        serde_json::to_string(&outcome).map_err(|e| e.to_string())
+        let request: RepairRequest = serde_json::from_str(request).map_err(|e| e.to_string())?;
+        serde_json::to_string(&request.schedule(&mut self.0)).map_err(|e| e.to_string())
     }
 
     /// Trusted host operation. The player's "send again" for a failed visit
@@ -185,13 +159,9 @@ impl GameCompany {
     /// `{ charger, visit, window? }`. A refusal reason is a
     /// `RepairRefusal` name.
     pub fn approve_return_visit(&mut self, request: &str) -> Result<String, String> {
-        let ReturnVisitApproval {
-            charger,
-            visit,
-            window,
-        } = serde_json::from_str(request).map_err(|e| e.to_string())?;
-        let outcome = self.0.approve_return_visit(charger, visit, window);
-        serde_json::to_string(&outcome).map_err(|e| e.to_string())
+        let approval: ReturnVisitApproval =
+            serde_json::from_str(request).map_err(|e| e.to_string())?;
+        serde_json::to_string(&approval.approve(&mut self.0)).map_err(|e| e.to_string())
     }
 
     /// Trusted host operation. The driver drives in during the step that

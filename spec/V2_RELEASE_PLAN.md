@@ -135,7 +135,7 @@ For each result, record the revision, host archive digest, peer implementation a
 
 ### DOC-001 Verify the clean checkout
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-20 · Needs REPO-001, REPO-002, REPO-003
+- [ ] **Open** · Unassigned · Needs REPO-001, REPO-002, REPO-003
   - [x] Give players, contributors and embedders clear entry points in the [README](../README.md). Link the campaign, headless simulation, connected play and public and private build outputs.
   - [x] Correct setup issues found in the walkthrough and label production and development tools consistently across the guides.
   - [x] Use a fresh clone to install the web dependencies, build the pair with `make web`, launch the game and test the offline host package. Check that `git status --porcelain` stays empty.
@@ -557,7 +557,7 @@ Use the [architecture test guide](ARCHITECTURE.md#small-verification-loops), [na
 
 ### 3D-002 Verify rendering and interaction
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-21
+- [ ] **Open** · Unassigned
   - [x] Check the distant ground and road ends from high station views on all eight maps.
   - Evidence — Chromium 149, release WebAssembly. Compared four 1440 × 810 views per site and two 1600 × 900 night views on a saved First Street lot. First Street loads its parks and four sides of apartments after the shops. [Ground coverage](../v2/live/terrain/streets/outskirts.rs) and [Frostpeak approach](../v2/live/terrain/frostpeak/plaza.rs) tests check clearance around roads, water and the playable lot. The Dirtworks quarry already enclosed its lot. `cargo test --locked --features v2 --bin kilowatt_tycoon` passed 459 tests with one ignored. The separate native `sites` tour stopped at Scooter Alley on both unchanged `1ca4d85` and the scenery build. Visit-4-0 started charging at 0.9 kW and then entered `DepartingAngry`.
   - [x] Give Focus, Meter and Cable a dedicated row. Limit connector inspection to Plug & pinout and Fit test. Verify desktop and landscape touch controls, live readings and local-only changes.
@@ -730,6 +730,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
   - 2026-12-20 — The [branch matrix](MOBILE.md) selects Chromium hosts, Firefox charging and four mobile jobs. Seven runner tests and actionlint passed locally. The current Playwright list assigns all 325 project-qualified cases once across the four jobs. The default branch retains full desktop coverage.
 
   - Evidence — The [Pixel 7 test on `3ae2d40`](https://github.com/kwtycoon/kilowatt-tycoon/actions/runs/50655882096/job/156311965500) flagged 92.67475891113281 kWh against a 92,674 Wh register change. The [rounding fix](https://github.com/kwtycoon/kilowatt-tycoon/commit/d2529d1) passed six [phone tests](../tests/e2e/specs/protocol-feed.spec.ts) with the state-of-charge changes. Both exact 1 Wh differences and a 150 Wh discrepancy still raised warnings.
+  - 2026-12-22 · `feature/java-wasm-sdk` · Pushes to `main` now deploy, so CI runs native tests again. The new Rust Tests job runs `cargo test --locked --workspace --all-features`. The new Java SDK job runs WASI Clippy and the [Java check](../sdk/java/check.sh). Deployment needs both. This replaces the earlier choice to stop after Clippy. The first Actions run is still to be recorded. The four tasks still claimed on the retired `v2` branch are open and unassigned again.
 
 ### CI-002 Run production regression tests on merge
 
@@ -755,7 +756,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 ### CI-003 Schedule long regression checks
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-21
+- [ ] **Open** · Unassigned
   - [ ] Run extended traffic, cable and weekly scenarios, seeded simulation replay, checkpoint recovery and visual comparisons nightly. Include the [desktop and compact HUD baselines](#3d-002-verify-rendering-and-interaction) for all three modes. Record seeds, layouts, build and capture settings.
   - [x] Track SDK-005 runtime and checkpoint growth under a fixed workload. Retain timing, memory and recovery results alongside the tested host digest.
   - Evidence — 2026-12-21 · Linux x86-64, workerd 2026-12-17, V8 16.0.141.12 · The [four-site probe](PROTOCOL_INTEGRATION.md#verify-the-installed-host-in-workerd) measured installed hosts `51780ca` (`03e719a32e430bdb…`) and `dea344c` (`f8ba9c37278f7620…`) under the same load. Both restored exactly under both OCPP versions. Across two runs of `dea344c`, the checkpoint grew from 77 KB to 326 KB, peak RSS stayed under 190 MiB and restore took under 611 ms. A deliberately lowered 0.18 MiB limit rejected the final checkpoint and preserved a failed report.
@@ -777,7 +778,7 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 ### DOC-002 Maintain contributor and release guides
 
-- [ ] **In progress** · Codex · `v2` · 2026-12-21 · Needs DOC-001, SDK-003, CI-004
+- [ ] **Open** · Unassigned · Needs DOC-001, SDK-003, CI-004
   - [x] Link setup, [architecture](ARCHITECTURE.md), embedding, verification and release instructions from the [README](../README.md) and [contributor guide](../CONTRIBUTING.md). Update moved source links and document module owners and supported interfaces.
   - [x] Document version bumps, compatibility, artifact checks, deployment and rollback. Require behavior changes to update relevant tests and guides.
   - [ ] Have another contributor follow the instructions and record any corrections.

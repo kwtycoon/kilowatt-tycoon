@@ -16,9 +16,19 @@ PENDING = {
     "SiteConfig", "CampaignLocation", "BusinessReport", "PollResponse", "ScheduledFault", "ControlRequest",
     "CursorError", "OfflineReason", "OcppAdmission", "OcppVersion", "OcpiConfig", "OcpiRequest",
     "OcpiResponse", "OcpiOutbound", "OcpiTokenIdentity", "OpenAdrConfig", "OpenAdrOutbound",
-    "OcpiCommandResponse", "OcpiCommandResult", "OcpiSession", "OcpiCdr", "OcpiTariff",
+    "OcpiCommandResponse", "OcpiCommandResult", "OcpiChargingPreferencesResponse", "OcpiSession", "OcpiCdr", "OcpiTariff",
     "OcpiLocation", "OcpiStartSession", "OcpiActiveChargingProfile", "OcpiChargingPreferences",
+    "Scenario", "ArrivalRefusal", "FaultRefusal", "RepairRefusal", "FaultEntry", "VehicleSpec", "ReturnVisit",
 }
+# Plain values in Java.
+INLINED = {"NetworkId", "SiteId"}
+# The game page's own requests. Players.poll passes them through as JSON.
+SKIPPED = {
+    "Batch", "Submission", "Intent", "GameCommand", "Action", "Order", "PlayerInput",
+    "BuildTool", "Kit", "RackOffer", "RackWork", "StrategyControl", "UpgradeId", "Wiring",
+}
+# Bodies of tagged variants, emitted as records inside the union.
+NESTED = set()
 BOXED = {"boolean": "Boolean", "long": "Long", "int": "Integer", "double": "Double"}
 HEADER = "// Generated from spec/embedding.schema.json. Do not edit."
 
@@ -110,7 +120,7 @@ def enumeration(name, schema, interfaces="WireValue"):
 def java_type(schema):
     if "$ref" in schema:
         name = schema["$ref"].split("/")[-1]
-        if name in ("NetworkId", "SiteId"):
+        if name in INLINED:
             return java_type(DEFINITIONS[name])
         PENDING.add(name)
         return name
@@ -151,7 +161,7 @@ def record(name, schema, union=None):
     properties = schema["properties"]
     required = schema.get("required", [])
     # Keep constructor parameters in Rust order, then append omissible fields.
-    keys = [k for k in [*required, *sorted(properties.keys() - set(required))] if k != "kind"]
+    keys = [k for k in [*required, *sorted(properties.keys() - set(required))] if not (union and k == "kind")]
     fields = {}
     descriptions = {}
     checks = []
@@ -190,7 +200,7 @@ def record(name, schema, union=None):
         body.append(f"public {name} {{\n" + indent("\n".join(checks), "    ") + "\n}")
     if union:
         body.append(f"public Kind kind() {{ return Kind.{constant(name)}; }}")
-    if name in ("SiteConfig", "Arrival", "TrafficSettings", "OcpiConfig", "OcpiRequest",
+    if name in ("SiteConfig", "Arrival", "TrafficSettings", "Scenario", "OcpiConfig", "OcpiRequest",
                 "OcpiTokenIdentity", "OcpiQuery", "OpenAdrConfig"):
         mandatory = [camel(k) for k in required]
         defaults = ", ".join(n if n in mandatory else "null" for n in fields)
@@ -200,6 +210,14 @@ def record(name, schema, union=None):
             method = field[0].upper() + field[1:]
             kind = next((k for k, v in BOXED.items() if v == fields[field]), fields[field])
             body.append(f"public {name} with{method}({kind} value) {{\n    return new {name}({args});\n}}")
+    if name == "CommandOutcome":
+        body.append("""/**
+ * The reason as a named refusal, or empty without one. Pass the type named by the call.
+ * @throws IllegalArgumentException if the reason is not in that type
+ */
+public <E extends Enum<E> & Refusal> java.util.Optional<E> refusal(Class<E> type) {
+    return java.util.Optional.ofNullable(reason).map(value -> WireValue.parse(type, value));
+}""")
     if name == "OcpiRequest":
         body.append("""public static OcpiRequest get(OcpiModule module) {
     return new OcpiRequest(OcpiMethod.GET, module.wireName());
@@ -220,7 +238,9 @@ def union(name, schema):
         else:  # Transition uses Serde's external tag.
             [(tag, shape)] = item["properties"].items()
             if "$ref" in shape:
-                shape = DEFINITIONS[shape["$ref"].split("/")[-1]]
+                definition = shape["$ref"].split("/")[-1]
+                NESTED.add(definition)
+                shape = DEFINITIONS[definition]
         variant = pascal(tag)
         variants.append(f'{constant(tag)}("{tag}", {variant}.class)')
         records.append(record(variant, shape, name))
@@ -310,9 +330,17 @@ while PENDING:
         source = traffic_profile(schema)
     elif "properties" in schema:
         source = record(name, schema)
+    elif name.endswith("Refusal"):
+        source = enumeration(name, schema, "Refusal")
     else:
         source = enumeration(name, schema)
     emit(name, source)
+unlisted = SKIPPED | INLINED
+missing = DEFINITIONS.keys() - generated - NESTED - unlisted
+stale = unlisted & (generated | NESTED) | unlisted - DEFINITIONS.keys()
+if missing or stale:
+    sys.exit(f"embedding.schema.json changed. No Java type or SKIPPED entry for {sorted(missing)}. "
+             f"No longer skipped: {sorted(stale)}.")
 for path in OUTPUT.glob("*.java"):
     if path.stem not in generated and path.read_text(encoding="utf-8").startswith(HEADER):
         path.unlink()

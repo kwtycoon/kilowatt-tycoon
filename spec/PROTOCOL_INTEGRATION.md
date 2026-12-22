@@ -31,7 +31,7 @@ The public integration API covers the [standalone Rust entry points](../tools/ne
 | --- | --- |
 | `format` | Release manifest schema, set in [`release_manifest()`](../examples/wasm_company/protocols.rs). Reject unknown formats before interpreting the fields. |
 | `game`, `company` | Software versions. The installed example pairs them exactly before issuing a grant. Equal versions don't imply equal interfaces, so check the remaining fields too. |
-| `interface` | Game commands, outcomes and snapshots change together under one number, [`Company::INTERFACE_VERSION`](../crates/kwt-company/src/company.rs). This build is Company interface 11. Raise it on any incompatible change, including changed units or command semantics. Use a standalone Network for station simulations and a Company for the game. |
+| `interface` | Game commands, outcomes and snapshots change together under one number, [`Company::INTERFACE_VERSION`](../crates/kwt-company/src/company.rs). This build is Company interface 12. Raise it on any incompatible change, including changed units or command semantics. Use a standalone Network for station simulations and a Company for the game. |
 | `tick_hz`, `layout_revisions` | Compare the client's clock rate and embedded map bytes to the host. A revision names one layout. The installation counter identifies purchases and sales inside a running site. |
 | `protocols` | Negotiate the [wire version](PROTOCOL_SUPPORT.md) with each peer independently. A wire version does not identify the adapter's saved state. |
 | `checkpoints` | This build writes Company checkpoint 4, player sessions checkpoint 1, network checkpoint 9 and station checkpoint 6. The adapters' formats are each crate's `CHECKPOINT_VERSION` ([OCPP](../crates/kwt-ocpp/src/checkpoint.rs), [OCPI](../crates/kwt-ocpi/src/lib.rs), [OpenADR](../crates/kwt-openadr/src/ven.rs)). [`release_manifest()`](../examples/wasm_company/protocols.rs) reports all seven from the loaded Wasm. Read each format only through its matching restore API. |
@@ -218,7 +218,7 @@ The program replays from tick 150 and checks that every event, decision and [bus
 
 ## Add drivers, faults and the technician
 
-A trusted host can add a driver, inject a fault or send a technician while the company is running. Keep these operations private. The [runnable example](../examples/connected/dispatch.mjs) uses the SDK to dispatch a car and fail its payment reader. It starts the charge and resets the charger over OCPP, checking for one receipt and a return to service in both 1.6 and 2.0.1. Run `node node_modules/@kwt/host/examples/dispatch.mjs` after installation.
+A trusted host can add a driver, inject a fault or send a technician while the company is running. Keep these operations private. The [runnable example](../examples/connected/dispatch.mjs) uses the SDK to dispatch a car and fail its payment reader. It starts the charge and resets the charger over OCPP, checking for one receipt and a return to service in both 1.6 and 2.0.1. Run `node node_modules/@kwt/host/examples/dispatch.mjs` after installation. The Java `Company` has the [same calls](../sdk/java/README.md#inject-faults-and-send-the-technician) and the same rules.
 
 ### The vehicle catalog
 
@@ -275,14 +275,14 @@ A soft or hard restart can clear a communication or payment fault. Firmware requ
 
 `readFaultCatalog()` gives one `FaultEntry` per `FaultType`, read from KWT's fault table. It needs no company. Each entry says whether the fault `stops_charging`, whether it `accepts_tokens`, its `recovery` (`FaultRecovery`: `restart`, `hard_restart`, `release` or `repair`), the on-site `repair_seconds`, the `part` and `warranty` clause, and the OCPP 1.6 and 2.0.1 codes the station sends. The OCPI EVSE is `OUTOFORDER` while a fault that `stops_charging` is active.
 
-`readFaults(company)` lists each charger with a fault now as an `ActiveFault`: `charger`, `fault`, `revision`, `reported`, the open `incident` for `dispatchTechnician`, and `restarting`. It does not advance the company.
+`readFaults(company)` lists each charger with a fault now as an `ActiveFault`: `charger`, `fault`, `hardware`, `revision`, `reported`, the open `incident` for `dispatchTechnician`, and `restarting`. A charger with every power module off has the `HardwareReason` `power_modules_off`. Its `fault` is null unless it also has a fault kind. A `hardware_changed` transition gives the reason when it begins, and null when it ends. It does not advance the company.
 
 ```js
 import { dispatchTechnician, FaultRecovery, readFaultCatalog, readFaults, restartCharger } from '@kwt/host'
 
 const catalog = readFaultCatalog()
 for (const { charger, fault, incident, restarting } of readFaults(company)) {
-  if (restarting) continue
+  if (restarting || fault === null) continue
   const { recovery } = catalog.find(entry => entry.kind === fault)
   if ([FaultRecovery.Restart, FaultRecovery.HardRestart].includes(recovery)) {
     console.log(restartCharger(company, charger))
@@ -294,7 +294,7 @@ for (const { charger, fault, incident, restarting } of readFaults(company)) {
 
 `restartCharger(company, charger)` is the player's restart: soft, or hard for a firmware fault. Pass a `ResetMode` to power cycle the controller in that mode instead.
 
-When a queued fault cannot happen at its tick, a `fault_skipped` transition gives a `FaultSkip`: `already_faulted`, `charger_removed` (a replacement at the same pad is never hit) or `not_charging` (a stuck connector needs a charge in progress).
+When a queued fault cannot happen at its tick, a `fault_skipped` transition gives a `FaultSkip`: `already_faulted` (or the plug is already jammed), `charger_removed` (a replacement at the same pad is never hit) or `not_charging` (a stuck connector needs a charge in progress).
 
 ### Send the technician
 
@@ -311,7 +311,7 @@ const outcome = dispatchTechnician(company, {
 if (outcome.status === CommandStatus.Rejected) console.log(outcome.reason)
 ```
 
-Omit `window` to book within the next day. The pair `[from, to]` gives the earliest and latest arrival ticks. Travel can start before the window opens. A booking returns `CommandStatus.Pending`. Follow the order in the snapshot's `calendar`. An active booking rejects a duplicate. If the technician misses the window, book the same incident again with a new window. Rebooking preserves the original priority.
+Omit `window` to book within the next day. The pair `[from, to]` gives the earliest and latest arrival ticks. Travel can start before the window opens. The technician works at any hour, so a window can open tomorrow and a job can run past midnight. Only a scenario's `technician` plan sets a shift. A window the technician cannot reach around more urgent bookings is refused with `RepairRefusal.TechnicianUnavailable`. A booking returns `CommandStatus.Pending`. Follow the order in the snapshot's `calendar`. An active booking rejects a duplicate. If the technician misses the window or the booking is cancelled, book the same incident again. Rebooking preserves the original priority. O&M Optimize leaves a cancelled booking alone. If the fault clears during the trip, the order is cancelled at once without an invoice.
 
 ### Approve a return visit
 
@@ -325,15 +325,17 @@ function sendAgain(company, charger, visit) {
 }
 ```
 
-Select `visit` from `site.property.return_visits` where `site.id === charger.location` and `visit.incident` matches the charger's open incident. On `RepairRefusal.VisitChanged`, refresh the estimate and ask again. Each further failure requires a new approval. The return visit accepts the same optional `window`. In Rust, use `Company::schedule_repair` and `Company::approve_return_visit`.
+Select `visit` from `site.property.return_visits` where `site.id === charger.location` and `visit.incident` matches the charger's open incident. Cancelling an approved return visit puts it back here for a new approval. On `RepairRefusal.VisitChanged`, refresh the estimate and ask again. Each further failure requires a new approval. The return visit accepts the same optional `window`. In Rust, use `Company::schedule_repair`, `Company::return_visits` and `Company::approve_return_visit`. In Java, `company.returnVisits()` lists these entries with their chargers.
 
 ### Refusals, repeats and checkpoints
+
+In Java, read these as named values with `outcome.refusal(RepairRefusal.class)`.
 
 | Call | Refusal reasons |
 | --- | --- |
 | `dispatchDriver` | `ArrivalRefusal`: `draining`, `past_tick`, `unknown_location`, `invalid_visit` (empty, over 64 bytes, control characters or a `fleet-` prefix), `duplicate_visit`, `invalid_energy`, `unknown_model`, `above_battery`, `incompatible_connector` (the named model cannot take the connector), `unsupported_connector` (no model of the class can) |
 | `injectFault` | `FaultRefusal`: `draining`, `past_tick`, `unknown_charger` (not installed now), `duplicate` (another fault for that charger at that tick) |
-| `dispatchTechnician`, `approveReturnVisit` | `RepairRefusal`: `unknown_charger`, `unknown_incident` (not the charger's open incident, or already repaired), `invalid_window` (starts after it ends, or ends before now), `already_scheduled` (booked, travelling or on site), `operator_helping` (the site's operator is already at the charger), `needs_approval` (`dispatchTechnician` after a failed visit), `not_awaiting_approval` (`approveReturnVisit` with no failed visit), `visit_changed` (the revision or estimate has changed) |
+| `dispatchTechnician`, `approveReturnVisit` | `RepairRefusal`: `unknown_charger`, `unknown_incident` (not the charger's open incident, or already repaired), `invalid_window` (starts after it ends, or ends before now), `technician_unavailable` (cannot arrive in the window or finish before the scenario's shift ends), `already_scheduled` (booked, travelling or on site), `operator_helping` (the site's operator is on the way to this fault or working on it), `needs_approval` (`dispatchTechnician` after a failed visit), `not_awaiting_approval` (`approveReturnVisit` with no failed visit), `visit_changed` (the revision or estimate has changed) |
 
 Sending the same arrival or fault again is applied once. A retry may leave out fields KWT chose. A different arrival for a visit that is queued or on site is refused. Queued arrivals and faults are part of the run's scenario. They are deterministic and survive a checkpoint. If you also use `configure_scenario`, call it first, because it only works before any input is queued. In Rust, use `Command::Arrive`, `Command::Fault`, `Company::schedule_repair`, `Company::approve_return_visit`, `kwt_server::vehicle_catalog()`, `kwt_ocpp::faults::catalog()` and `Network::faults()`.
 

@@ -1038,6 +1038,10 @@ fn software_faults_offer_a_restart_and_never_call_the_fault_offline() {
     assert_eq!(color, SKY);
 }
 
+fn return_visit_prompt(dollars: f64) -> String {
+    format!("Send again? About ${dollars:.2} for labor. Parts already paid.")
+}
+
 #[allow(clippy::too_many_arguments)]
 fn refresh(
     displayed: Option<Res<kilowatt_tycoon::network::Displayed>>,
@@ -1378,20 +1382,15 @@ fn refresh(
                             .find(|v| v.incident == incident) =>
             {
                 (
-                    format!(
-                        "Send again? About ${:.2} for labor. Parts already paid.",
-                        visit.estimated_cents as f64 / 100.
-                    ),
+                    return_visit_prompt(visit.estimated_cents as f64 / 100.),
                     WARNING,
                 )
             }
-            Field::Guidance if retry && let Some(fault) = c.current_fault => (
-                format!(
-                    "{}. Technician could not finish. Send again? Nothing is charged until you approve.",
-                    fault.display_name()
-                ),
-                WARNING,
-            ),
+            Field::Guidance
+                if retry && let Some(price) = orders.return_price(entity, &sites, &profile) =>
+            {
+                (return_visit_prompt(price.into()), WARNING)
+            }
             Field::Guidance
                 if c.current_fault.is_none()
                     && (c.rack_degraded()
@@ -1577,12 +1576,7 @@ fn style_buttons(
     let rack = session
         .as_deref()
         .and_then(|s| s.rack_offer(c.grid_position));
-    let helping = mode.connected
-        && c.connectors.jammed
-        && (patrol.walking_to(entity)
-            || sites
-                .active_site()
-                .is_some_and(|site| orders.hero.guards(site.id, entity)));
+    let helping = orders.operator_helping(c);
     let offer = sites
         .active_site()
         .zip(profile.character)

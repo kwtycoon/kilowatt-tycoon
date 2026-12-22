@@ -180,6 +180,11 @@ impl Outlet {
             }
             self.active_fault = c.current_fault;
         }
+        let hardware = c.hardware_reason();
+        if self.hardware != hardware {
+            self.hardware = hardware;
+            events.push(Transition::HardwareChanged { charger, hardware });
+        }
         if let Some(fault) = c.current_fault
             && c.fault_is_detected
             && !self.fault_reported
@@ -228,7 +233,9 @@ impl Outlet {
     pub fn hardware_status<O>(&self, c: &Charger<O>) -> ChargerStatus {
         if c.isolated || c.is_restarting() {
             ChargerStatus::Unavailable
-        } else if c.rack_offline() || c.current_fault.is_some_and(|fault| fault.stops_charging()) {
+        } else if c.hardware_reason().is_some()
+            || c.current_fault.is_some_and(|fault| fault.stops_charging())
+        {
             ChargerStatus::Faulted
         } else if self.disabled {
             ChargerStatus::Unavailable

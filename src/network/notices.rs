@@ -260,6 +260,7 @@ fn station_notice(event: &Transition, site: &Site) -> Option<(ToastNotification,
         | ChargerLinkChanged { .. }
         | FaultRaised { .. }
         | FaultSkipped { .. }
+        | HardwareChanged { .. }
         | FaultCleared {
             reported: false, ..
         }

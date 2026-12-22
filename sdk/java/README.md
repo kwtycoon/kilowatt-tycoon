@@ -18,10 +18,11 @@ rustup target add wasm32-wasip1
 sdk/java/check.sh
 ```
 
-This builds and installs both artifacts, tests the guest, compiles [Controller.java](example/src/main/java/example/Controller.java) against the contract alone and packages [a separate Maven application](example/pom.xml). The application authorizes one driver, caps the charger at 20 kW, checks the meter and stops the session. Rerun it without rebuilding.
+This builds and installs both artifacts, tests the guest, compiles [Controller.java](example/src/main/java/example/Controller.java) against the contract alone and packages [a separate Maven application](example/pom.xml). The application authorizes one driver, caps the charger at 20 kW, checks the meter and stops the session. [Repair.java](example/src/main/java/example/Repair.java) then breaks a charger and gets it back in service. Rerun either without rebuilding.
 
 ```sh
 java -jar sdk/java/example/target/station.jar
+java -cp sdk/java/example/target/station.jar example.Repair
 ```
 
 Keep the adjacent `lib/` directory with `station.jar`. To build only the contract, run `(cd sdk/java && ./mvnw -pl contract -am clean install)`. This reads the checked-in schema and skips Rust and Wasm compilation.
@@ -63,7 +64,37 @@ class Depot {
 - **Keep one cursor per subscriber.** Read `eventsSince(cursor)` and commit `batch.through()` after processing the whole batch. Start at zero or subscribe from `eventCursor()`. After a gap, `CursorException.range()` gives the retained bounds. Reconcile with current state before advancing past missed events. The journal retains `Contract.EVENT_HISTORY` events.
 - **Save privately.** After at least one tick, store `company.checkpoint()` atomically. It includes player tokens, retry history, adapter queues and transaction state. Drain device requests and disconnect sockets before saving a shutdown checkpoint. `Company.restore(saved)` restores the company and its adapters. Reconnect transports and recover your own peer credentials and consumer cursors separately.
 
-The first company compiles the module. Later companies reuse compiled code and keep separate mutable state. Each operation on a company is serialized. Use try-with-resources to release it. Unsigned IDs and counters use nonnegative Java values up to `Long.MAX_VALUE`. Rust checks the narrower ranges and physical constraints.
+The first company compiles the module. Later companies reuse compiled code and keep separate mutable state. Each operation on a company is serialized. Interrupting a calling thread does not cut a call short: the call finishes and the thread keeps its interrupt. If the guest itself traps, the company closes. Restore it from your last checkpoint. Use try-with-resources to release it. Unsigned IDs and counters use nonnegative Java values up to `Long.MAX_VALUE`. Rust checks the narrower ranges and physical constraints.
+
+## Inject faults and send the technician
+
+These calls are for the trusted host. They follow the same [rules as the JavaScript SDK](../../spec/PROTOCOL_INTEGRATION.md#add-drivers-faults-and-the-technician).
+
+```java
+for (var active : company.activeFaults()) {
+    if (active.fault() == null || active.restarting()) continue;
+    var entry = Company.faultCatalog().stream().filter(f -> f.kind() == active.fault()).findFirst().orElseThrow();
+    if (!entry.needsTechnician()) {
+        company.restartCharger(active.charger());
+    } else if (active.incident() != null) {
+        var outcome = company.dispatchTechnician(new TechnicianDispatch(active.charger(), active.incident()));
+        outcome.refusal(RepairRefusal.class).ifPresent(System.out::println);
+    }
+}
+```
+
+| Call | What it does |
+| --- | --- |
+| `Company.faultCatalog()`, `Company.vehicleCatalog()` | Every fault kind with its recovery and OCPP codes, and every vehicle model with its connectors. Neither needs a company. |
+| `dispatchDriver(arrival)`, `injectFault(fault)` | Queue a driver or a fault on a later tick. Refusals are `ArrivalRefusal` and `FaultRefusal`. |
+| `activeFaults()` | Every charger out of order now. `fault()` is null when only `hardware()`, such as `POWER_MODULES_OFF`, keeps it faulted. |
+| `restartCharger(charger)` | The player's restart: soft, or hard for a firmware fault. Pass a `ResetMode` to choose. |
+| `dispatchTechnician(dispatch)` | Book the open incident within the next day. Add `withWindow(new VisitWindow(from, to))` in ticks or `withPriority(0..255)`. Refusals are `RepairRefusal`. |
+| `returnVisits()`, `approveReturnVisit(offer)` | After a failed repair, show the operator `offer.visit().estimatedCents()` and pass the same offer back to approve it. A changed estimate is refused with `VISIT_CHANGED`. |
+| `configureScenario(scenario)` | Replace fixture traffic with fixed arrivals, faults and a technician shift. Call it once, before the first step. |
+| `setUtcOffset(site, seconds)` | Apply a timezone change on a whole second. |
+
+`CommandOutcome.reason()` is the raw text. `outcome.refusal(RepairRefusal.class)` gives the named value, or empty when the request was not refused. Pass the refusal type listed for the call. `operate` has free-text reasons only.
 
 ## Attach protocols independently
 
@@ -109,6 +140,6 @@ Override `KWT_GAME_DIST` and `KWT_HOST_ARCHIVE` for alternate package paths. Set
 
 ## Develop and sign locally
 
-- Run `(cd sdk/java && ./mvnw test)` during iteration. The [generator](contract/generate.py) writes under `contract/target`. Edit the Rust types and follow the [shared schema workflow](../../tools/network/README.md#changing-the-embedding-contract) to change the contract. The [WASI guest](../../examples/wasi_company.rs) shares the normal Cargo cache.
+- Run `(cd sdk/java && ./mvnw test)` during iteration. The [generator](contract/generate.py) writes under `contract/target`. It stops the build on a schema definition with no Java type unless `SKIPPED` lists it. Edit the Rust types and follow the [shared schema workflow](../../tools/network/README.md#changing-the-embedding-contract) to change the contract. The [WASI guest](../../examples/wasi_company.rs) shares the normal Cargo cache.
 - Run `sdk/java/check.sh -Psign -Dgpg.keyname="$FINGERPRINT"` for detached signatures. To also package and verify a committed snapshot on Linux, use `sdk/java/bundle.sh "$FINGERPRINT"` with GnuPG, `gpgv` and `sha256sum`. It prints a new directory under `target/`. Confirm the signer fingerprint independently before trusting a bundle. Neither command publishes anything.
 - The SDK is [GPL-3.0-only](../../LICENSE). The [project notice](../../NOTICE.md) and license are included in each binary JAR. Keep the matching source archive with the signed files. It includes the Rust guest, maps, workspace manifests, lockfile, Java generator and build scripts needed to rebuild the Wasm runtime. The Apache Maven wrapper has its own [license](.mvn/wrapper/LICENSE) and [notice](.mvn/wrapper/NOTICE).

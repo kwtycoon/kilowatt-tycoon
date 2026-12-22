@@ -382,6 +382,8 @@ pub struct Tile {
     pub charger_type: Option<ChargerPadType>,
     /// Surface under a charger or RF booster. Selling the equipment
     /// restores the original ground and preserves the tile's lock.
+    // Saves keep the original name. Some recent ones used the new one.
+    #[serde(rename = "charger_surface", alias = "covered_surface")]
     pub covered_surface: Option<TileContent>,
     /// Whether this tile is locked (cannot be sold)
     pub is_locked: bool,
@@ -1858,6 +1860,23 @@ mod tests {
             assert_eq!(grid.is_tile_locked(2, 3), locked);
             assert_eq!(grid.get_tile(2, 3).unwrap().covered_surface, None);
             assert_eq!(grid.revision, revision + 2);
+        }
+    }
+
+    #[test]
+    fn a_covered_surface_loads_under_both_saved_names() {
+        let mut saved = serde_json::to_value(Tile {
+            covered_surface: Some(TileContent::Grass),
+            ..Tile::default()
+        })
+        .unwrap();
+        let surface = saved["charger_surface"].take();
+        saved.as_object_mut().unwrap().remove("charger_surface");
+        for name in ["charger_surface", "covered_surface"] {
+            let mut tile = saved.clone();
+            tile[name] = surface.clone();
+            let tile: Tile = serde_json::from_value(tile).unwrap();
+            assert_eq!(tile.covered_surface, Some(TileContent::Grass), "{name}");
         }
     }
 

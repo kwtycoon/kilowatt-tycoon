@@ -14,8 +14,8 @@ pub use connector::{
     ServiceTask,
 };
 pub use power_rack::{
-    AirFilter, Conversion, LoadPulse, MODULES, PowerFlow, PowerModule, PowerRack, RackSpec,
-    RackWork,
+    AirFilter, Conversion, HardwareReason, LoadPulse, MODULES, PowerFlow, PowerModule, PowerRack,
+    RackSpec, RackWork,
 };
 pub use standard::{ConnectorStandard, LeadSet};
 
@@ -229,9 +229,6 @@ pub struct Charger<O = ()> {
     pub fault_discovered: bool,
     /// Cooldowns: action -> remaining game seconds
     pub cooldowns: HashMap<RemoteAction, f32>,
-    /// Scripted fault trigger time (game seconds), if any
-    pub scripted_fault_time: Option<f32>,
-    pub scripted_fault_type: Option<FaultType>,
     /// Connector jam chance (0.0 - 1.0)
     pub connector_jam_chance: f32,
     pub connectors: Connectors,
@@ -346,8 +343,6 @@ impl<O> Default for Charger<O> {
             current_fault: None,
             fault_discovered: false,
             cooldowns: HashMap::new(),
-            scripted_fault_time: None,
-            scripted_fault_type: None,
             connector_jam_chance: 0.0,
             connectors: Connectors::default(),
             rack: Default::default(),

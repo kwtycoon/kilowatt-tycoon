@@ -51,7 +51,7 @@ The [support matrix](../../../spec/PROTOCOL_SUPPORT.md#ocpi-230) lists supported
 
 ## Verify a release pair
 
-Use a clean checkout of the same revision that built the archives. Follow the [web setup](../../../README.md#wasm), [browser prerequisites](../README.md#verify-connected-play) and [Linux workerd setup](../../../spec/PROTOCOL_INTEGRATION.md#verify-the-installed-host-in-workerd). Install the native build dependencies, rustfmt and Clippy. With an active Python 3.12 virtual environment, run the following from the repository root.
+Use a clean checkout of the same revision that built the archives. Follow the [web setup](../../../README.md#wasm), [browser prerequisites](../README.md#verify-connected-play) and [Linux workerd setup](../../../spec/PROTOCOL_INTEGRATION.md#verify-the-installed-host-in-workerd). Install the native build dependencies, rustfmt, Clippy and the [Java SDK prerequisites](../../../sdk/java/README.md). With an active Python 3.12 virtual environment, run the following from the repository root.
 
 ```sh
 python3 -m pip install -r tools/network/requirements.txt
@@ -63,7 +63,7 @@ make verify-release
 
 For an existing pair and report, skip the build and peer run. Set `CARGO_TARGET_DIR` to their directory. Optionally set `KWT_NATIVE_TARGET_DIR` to a separate Cargo cache for native tests. On Linux use the native `WORKERD` executable. On other platforms the command prints the outstanding Linux check.
 
-[The local check](../verify-release.sh) verifies the report before running any suites. It runs the installed TypeScript and JavaScript examples, workerd recovery on Linux, asset and site checks, formatting, Clippy, workspace tests, multi-site replay, external Rust consumers, network tests and OCPP schema checks. It runs the production game in Chromium and Firefox against both installed Wasm and native Rust hosts. It then runs the [phone and tablet suite](../../../tests/e2e/README.md#ci-integration) and verifies that the release pair is unchanged. Failure stops the check. Browser artifacts stay under `browser-tests/` in the build directory.
+[The local check](../verify-release.sh) verifies the report before running any suites. It runs the installed TypeScript and JavaScript examples, workerd recovery on Linux, asset and site checks, formatting, Clippy, workspace tests, multi-site replay, external Rust consumers, network tests, OCPP schema checks and the [Java SDK check](../../../sdk/java/check.sh). It runs the production game in Chromium and Firefox against both installed Wasm and native Rust hosts. It then runs the [phone and tablet suite](../../../tests/e2e/README.md#ci-integration) and verifies that the release pair is unchanged. Failure stops the check. Browser artifacts stay under `browser-tests/` in the build directory.
 
 Keep the [full CI jobs](../../../.github/workflows/ci.yml), [platform and hardware checks](../../../spec/V2_RELEASE_PLAN.md#platform-matrix), manual comparisons, extended trial and candidate decision separate. A successful local check covers this pair only.
 

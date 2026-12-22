@@ -888,6 +888,18 @@ mod runtime_fault {
     }
 
     #[test]
+    fn a_jammed_plug_refuses_a_second_fault() {
+        let jam = at(DUE, StuckConnector);
+        for second in [GroundFault, CableDamage, StuckConnector] {
+            let mut n = charging_guest(vec![jam, at(DUE + 1, second)]);
+            advance(&mut n, DUE + 1);
+            let o = n.outlet(id(1)).unwrap();
+            assert!(o.jammed && o.charging && o.active_fault.is_none());
+            assert_eq!(skipped(&n), [(DUE + 1, second, FaultSkip::AlreadyFaulted)]);
+        }
+    }
+
+    #[test]
     fn a_replacement_at_the_same_pad_is_never_faulted() {
         let mut n = quiet(Config::accelerated(1, Layout::Express));
         let first = n.equipment().next().unwrap();

@@ -287,18 +287,19 @@ impl Station {
             let payload = if modern {
                 json!({"timestamp":self.time(),"connectorStatus":status,"evseId":1,"connectorId":number})
             } else {
-                let codes = self.fault.map(crate::faults::codes);
+                let cause = self.status_cause();
+                let codes = cause.map(faults::codes);
                 let error = match &codes {
                     Some(codes) => codes.error_code.clone(),
                     None if self.status == Faulted => v16::ChargePointErrorCode::OtherError,
                     None => v16::ChargePointErrorCode::NoError,
                 };
                 let mut payload = json!({"connectorId":number,"errorCode":error,"status":status,"timestamp":self.time()});
-                if let Some(fault) = self.fault {
-                    payload["info"] = json!(fault.display_name());
+                if let Some(cause) = cause {
+                    payload["info"] = json!(cause.display_name());
                 }
                 if let Some(code) = codes.and_then(|codes| codes.chargex) {
-                    payload["vendorId"] = json!(crate::faults::CHARGEX);
+                    payload["vendorId"] = json!(faults::CHARGEX);
                     payload["vendorErrorCode"] = json!(code);
                 }
                 payload
@@ -309,32 +310,52 @@ impl Station {
             self.alert();
         }
     }
+    /// OCPP 1.6 names one reason per status. What stops the charger goes
+    /// before a payment fault, which does not.
+    fn status_cause(&self) -> Option<Cause> {
+        let fault = self.fault.map(Cause::from);
+        let hardware = self.hardware.map(Cause::from);
+        if self.fault.is_some_and(|fault| fault.stops_charging()) {
+            fault
+        } else {
+            hardware.or(fault)
+        }
+    }
     /// OCPP 2.0.1 sends a status without a reason, so a NotifyEvent tells
     /// the central system which fault it is, and again once it clears. Only
     /// the fault as it stands goes out: one that came and went without a
-    /// connection is never reported.
+    /// connection is never reported. A hardware reason has its own event.
     pub(super) fn alert(&mut self) {
         if self.version != Version::V201
             || !self.powered()
             || !self.online()
             || self.link.registration != Registration::Accepted
-            || self.alert.map(|a| a.fault) == self.fault
         {
             return;
         }
-        if let Some(alert) = self.alert.take() {
-            self.event_ids += 1;
-            let event = v201::fault_event(alert.fault, self.event_ids, true, self.time());
-            self.notify("NotifyEvent", event);
+        if self.alert.map(|a| a.fault) != self.fault {
+            if let Some(alert) = self.alert.take() {
+                self.notify_event(alert.fault, true);
+            }
+            if let Some(fault) = self.fault {
+                let event_id = self.notify_event(fault, false);
+                self.alert = Some(station::Alert { fault, event_id });
+            }
         }
-        if let Some(fault) = self.fault {
-            self.event_ids += 1;
-            let event = v201::fault_event(fault, self.event_ids, false, self.time());
-            self.notify("NotifyEvent", event);
-            self.alert = Some(station::Alert {
-                fault,
-                event_id: self.event_ids,
-            });
+        if self.hardware_alert != self.hardware {
+            if let Some(reason) = self.hardware_alert.take() {
+                self.notify_event(reason, true);
+            }
+            if let Some(reason) = self.hardware {
+                self.notify_event(reason, false);
+                self.hardware_alert = Some(reason);
+            }
         }
+    }
+    fn notify_event(&mut self, cause: impl Into<Cause>, cleared: bool) -> u32 {
+        self.event_ids += 1;
+        let event = v201::fault_event(cause, self.event_ids, cleared, self.time());
+        self.notify("NotifyEvent", event);
+        self.event_ids
     }
 }

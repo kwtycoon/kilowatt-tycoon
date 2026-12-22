@@ -432,7 +432,7 @@ fn non_restart_commands_cannot_interrupt_a_charge_through_the_restart_api() {
 #[test]
 fn remote_actions_respect_locks_cooldowns_and_physical_faults() {
     use RemoteAction::*;
-    use kwt_engine::faults::RemoteResult::*;
+    use kwt_engine::faults::{RemoteResult::*, RestartOutcome};
     let mut c = active();
     c.isolated = true;
     assert_eq!(c.remote_action(Enable, 0.), ServiceHold);
@@ -443,23 +443,33 @@ fn remote_actions_respect_locks_cooldowns_and_physical_faults() {
     c.connectors.jammed = false;
     c.inject_fault(FaultType::GroundFault, 10.);
     assert_eq!(
-        c.remote_action(SoftReboot, 1.),
+        c.begin_restart(SoftReboot, 2., 1.),
         NeedsTechnician(FaultType::GroundFault)
     );
-    assert_eq!(c.remote_action(SoftReboot, 0.), CoolingDown);
+    assert_eq!(c.begin_restart(SoftReboot, 2., 0.), CoolingDown);
     c.inject_fault(FaultType::PaymentError, 15.);
     let before = c.reliability;
     // A command that never arrives starts no cooldown.
     c.link = LinkState::Offline;
-    assert_eq!(c.remote_action(HardReboot, 1.), Offline);
+    assert_eq!(c.begin_restart(HardReboot, 2., 1.), Offline);
     assert!(!c.is_on_cooldown(HardReboot));
     // Nobody needs the network to switch a repaired cabinet back on.
     c.is_disabled = true;
     assert_eq!(c.remote_action(Enable, 0.), Enabled);
     assert!(!c.is_disabled);
     c.link = LinkState::Weak;
+    // Only a timed restart clears a software fault.
+    for action in [SoftReboot, HardReboot] {
+        assert_eq!(c.remote_action(action, 0.), InvalidRestart);
+    }
+    assert_eq!(c.current_fault, Some(FaultType::PaymentError));
+    assert!(!c.is_on_cooldown(HardReboot));
     // A restart can fail now. This one rolls under the odds.
-    assert_eq!(c.remote_action(HardReboot, 0.), Cleared);
+    assert_eq!(c.begin_restart(HardReboot, 2., 0.), Restarting);
+    assert_eq!(
+        c.advance_restart(2.),
+        Some(RestartOutcome::Cleared(FaultType::PaymentError))
+    );
     c.finish_reboot(20., 1.5);
     assert!(c.reliability > before);
     assert!(c.current_fault.is_none() && c.fault_occurred_at.is_none());
@@ -561,7 +571,6 @@ fn a_restart_takes_time_turns_cars_away_and_sometimes_fails() {
         c.begin_restart_with(SoftReboot, 60., || panic!("cooldown used a roll")),
         RemoteResult::CoolingDown
     );
-    assert_eq!(c.remote_action(SoftReboot, 0.), RemoteResult::CoolingDown);
 
     // A restart cannot reach an offline charger or fix hardware.
     let mut c = Charger::<()>::default();
@@ -719,6 +728,46 @@ fn a_driver_gets_one_pull_before_the_latch_is_reported_and_no_idle_fees() {
         c.release_connector(300.);
         assert_eq!(c.collect_idle(300.), None);
     }
+}
+
+#[test]
+fn a_repair_visit_frees_a_jam_behind_any_fault() {
+    use kwt_engine::{
+        charger::ReleaseRetry,
+        handling::PlugPhase,
+        technician::{RepairRequestRegistry, placeholder},
+    };
+    let phase = Some(PlugPhase::Stuck);
+    for fault in FaultType::ALL {
+        let mut c = active();
+        c.mate_connector(0, 10.);
+        c.connectors.jammed = true;
+        c.inject_fault(fault, 1.);
+        c.stop_session();
+        // Nobody works on the lead before the driver has tried to unplug.
+        assert!(c.customer_blocks_work(Some(PlugPhase::Seated)), "{fault:?}");
+        c.connectors.retry = Some(ReleaseRetry {
+            remaining: 1.,
+            clears: false,
+        });
+        assert_eq!(c.needs_release(), fault.is_rescue());
+        c.connectors.retry = None;
+        assert!(!c.customer_blocks_work(phase), "{fault:?}");
+        let mut requests = RepairRequestRegistry::<()>::default();
+        requests.complete_fault(placeholder(), &mut c, 2., 1.);
+        assert!(!c.connectors.jammed && c.current_fault.is_none());
+        // The freed driver still stows the lead before other work starts.
+        assert!(c.customer_blocks_work(phase));
+        c.release_connector(3.);
+        assert!(c.can_accept_driver(), "{fault:?}");
+    }
+    // Removing the car leaves no jam behind, whatever the fault.
+    let mut c = active();
+    c.connectors.jammed = true;
+    c.inject_fault(FaultType::GroundFault, 1.);
+    c.cancel_stuck_connector();
+    assert!(!c.connectors.jammed);
+    assert_eq!(c.current_fault, Some(FaultType::GroundFault));
 }
 
 #[test]

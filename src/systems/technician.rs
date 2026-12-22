@@ -4,6 +4,7 @@
 //! so technicians can walk up to a cabinet beside an occupied parking bay.
 
 use bevy::prelude::*;
+use kwt_engine::headless::RepairBill;
 pub use kwt_engine::technician::TechnicianWalk;
 use kwt_engine::technician::{
     Arrivals, Attempt, Crew, FieldService, NextStop, RepairPolicy, ServiceAccess, ServiceSite,
@@ -19,9 +20,9 @@ use crate::events::{
     SiteSoldEvent, TechnicianDispatchEvent,
 };
 use crate::resources::{
-    CharacterKind, GameClock, GameState, MultiSiteManager, PlayerProfile, RepairRequestId,
-    RepairRequestRegistry, RepairResolution, SelectedChargerEntity, SiteId, TechnicianRate,
-    TechnicianState, calculate_travel_time,
+    CharacterKind, GameClock, GameState, MultiSiteManager, PlayerProfile, RepairRequest,
+    RepairRequestId, RepairRequestRegistry, RepairResolution, SelectedChargerEntity, SiteId,
+    TechnicianRate, TechnicianState, calculate_travel_time,
 };
 use rand::Rng;
 
@@ -98,6 +99,21 @@ pub(crate) fn travel_seconds(
     sites: &MultiSiteManager,
 ) -> f32 {
     kwt_engine::technician::travel_seconds(origin, destination, |from, to| between(from, to, sites))
+}
+
+/// The labour a player approves with Send again, as the engine will bill it.
+/// The notice and the charger's inspector both show this price.
+pub fn return_visit_price(
+    request: &RepairRequest,
+    tech: &TechnicianState,
+    sites: &MultiSiteManager,
+    profile: &PlayerProfile,
+) -> Option<f32> {
+    request.return_visit_bill(
+        &mut RepairBill::default(),
+        policy(sites.get_site(request.site_id), profile),
+        travel_seconds(tech.next_trip_origin(), request.site_id, sites),
+    )
 }
 
 fn between(origin: SiteId, destination: SiteId, sites: &MultiSiteManager) -> f32 {
@@ -246,12 +262,17 @@ pub fn technician_repair_system(
     };
     let a = outcome.assignment;
     let reason = match outcome.result {
-        Attempt::Failed { labour } => {
+        Attempt::Failed { .. } => {
             // Another visit waits for the player's approval.
+            let return_cost = service
+                .registry
+                .get(a.id)
+                .and_then(|r| return_visit_price(r, &service.tech, &sites, &profile))
+                .unwrap_or_default();
             failed.write(RepairFailedEvent {
                 charger_entity: a.entity,
                 charger_id: outcome.charger_id.clone(),
-                repair_cost: labour,
+                return_cost,
                 failure_reason: get_failure_message(),
             });
             TechnicianEmotionReason::RepairFailed

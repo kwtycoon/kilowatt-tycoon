@@ -52,7 +52,7 @@ To test persistence without touching your normal company, set `KW_SAVE_DIR` to a
 | Broader regression check | `cargo v2-check --no-fail-fast` | `cargo v2-check -- --ignored` for long traffic, weekly and cable sweeps |
 | Browser compatibility | `cargo check --locked --target wasm32-unknown-unknown --features v2 --bin kilowatt_tycoon` | Build with Trunk and exercise the [browser tests](../tests/e2e/) |
 
-The quick command runs library and live binary tests. CI also builds integration tests. The [core schedule tests](../src/systems/schedule/tests.rs) check selected shared writers and the state gates. The [client test](../v2/live/schedule_test.rs) initializes the actual plugin schedules without a GPU. A valid schedule can still produce a bad visual result or charge the wrong price. Use the live checks for player actions. The return check owns a disposable company across two native processes.
+The quick command runs library and live binary tests. The Rust Tests job in [CI](../.github/workflows/ci.yml) runs the whole workspace on every push, including integration tests but not the ignored sweeps. The Java SDK job builds the WASI guest and runs [its checks](../sdk/java/check.sh). The [core schedule tests](../src/systems/schedule/tests.rs) check selected shared writers and the state gates. The [client test](../v2/live/schedule_test.rs) initializes the actual plugin schedules without a GPU. A valid schedule can still produce a bad visual result or charge the wrong price. Use the live checks for player actions. The return check owns a disposable company across two native processes.
 
 The schedule tests never open a GPU. Keep real native and browser launches as separate checks, because initialization order and [imported materials](../v2/live/models.rs) can fail where compilation passes. A launch check covers alternate finishes, mipmaps, shader loading, first paint, both camera directions, picking and a paid session. Keep software-rendered functional results separate from hardware frame budgets.
 
@@ -154,7 +154,7 @@ One logical technician, the clock, `GameState` and the `RepairRequestRegistry` a
 - **The viewed site has priority.** Its queued work starts before older work elsewhere and can preempt an off-screen job. Preempted work goes back to the queue with its request identity and dispatch billing, so resuming never bills twice.
 - **Timers run only while the station is open.** Queued requests persist across days. Day end clears the active technician and returns open requests to a dispatchable state.
 - **Leaving blocks the next job.** The avatar walks out and `cleanup_exited_technicians` returns the technician to idle. Without an avatar, `recover_orphaned_leaving_technician_system` does the same.
-- **A failed repair is retried.** It is marked `NeedsRetry`, and O&M auto-dispatch can requeue it even during leaving. If same-site chaining can't route to the next charger, that request stays pending.
+- **A failed repair waits for approval.** It is marked `NeedsRetry` until the player approves another visit, also with O&M auto-dispatch. If same-site chaining can't route to the next charger, that request stays pending.
 - **Day end has two phases.** `prepare_day_end_report` reads every owned site and `GameState::flush_site_costs` drains, not reads, each site's meter and pending maintenance, amenity and warranty costs, so an off-screen site never posts twice. `on_exit_day_end` advances the calendar and calls `MultiSiteManager::reset_all_sites_for_new_day`, the single per-site daily reset.
 - **Selling a site is a data cleanup.** Every sale path, including screenshot automation, emits `SiteSoldEvent`. It cancels the site's requests and queued dispatches, clears or aborts technician work there and removes the avatar before the site root is despawned.
 
@@ -249,15 +249,14 @@ Transformer logic also belongs to the site root. A placement keeps its live enti
 - **Entity overlays** handle infrastructure with dynamic state (transformers, solar, batteries, chargers)
 - **SiteGrid** maintains gameplay state (pathfinding, placement validation) initialized from TMX
 
-Maps are `assets/maps/NN_*.tmx`. Charger and driver data are in [`assets/data/`](../assets/data/).
+Maps are `assets/maps/NN_*.tmx`. Fleet contracts are in [`assets/data/fleets/`](../assets/data/fleets/).
 
 ### Loading Flow
 
 1. The game enters `Loading`.
-2. `start_asset_loading` queues JSON and TMX assets.
+2. `start_asset_loading` queues image and TMX assets.
 3. `populate_template_cache` parses site templates from TMX properties.
-4. `populate_game_data_from_assets` extracts charger and driver data.
-5. `check_loading_complete` transitions to `Playing` after the assets are ready.
+4. `check_loading_complete` transitions to `Playing` after the assets are ready.
 
 ## Additional Modules
 

@@ -87,7 +87,10 @@ impl<O: Send + Sync + 'static, F: Component> StationCharging<'_, '_, O, F> {
                 rated_kw: spec.rated_kw * spec.efficiency,
                 seconds: tick.seconds,
                 interrupted: charger.connectors.interrupted,
-                faulted: charger.current_fault.is_some() || charger.is_restarting(),
+                faulted: charger
+                    .current_fault
+                    .is_some_and(|fault| fault.stops_charging())
+                    || charger.is_restarting(),
                 closed: tick.closed,
                 servicing: blocked(charger_entity),
                 operational: charger.can_deliver_power(),

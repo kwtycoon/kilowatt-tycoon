@@ -5,7 +5,7 @@
 use kwt_company::{
     Company,
     player::{PlayerSessions, PollRequest},
-    server::{Arrival, Command, Config, HZ, NetworkId, Operation, ScheduledFault},
+    server::{Arrival, Command, Config, HZ, NetworkId, Operation, Scenario, ScheduledFault},
 };
 use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
@@ -13,6 +13,9 @@ use std::cell::RefCell;
 #[path = "wasi_company/protocols.rs"]
 mod protocols;
 use protocols::{Action, Adapter, Attach, Saved};
+#[path = "wasm_company/repairs.rs"]
+mod repairs;
+use repairs::{RepairRequest, ReturnVisitApproval};
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,6 +34,8 @@ enum Request {
         now_ms: Option<i64>,
     },
     Restore(Checkpoint),
+    VehicleCatalog,
+    FaultCatalog,
     Compatibility,
     Clock,
     Step(u64),
@@ -40,6 +45,14 @@ enum Request {
     Arrive(Arrival),
     Fault(ScheduledFault),
     ActiveFaults,
+    ConfigureScenario(Scenario),
+    SetUtcOffset {
+        site: u32,
+        offset_seconds: i32,
+    },
+    ScheduleRepair(RepairRequest),
+    ReturnVisits,
+    ApproveReturnVisit(ReturnVisitApproval),
     EventCursor,
     EventsSince(u64),
     BusinessReport,
@@ -97,6 +110,12 @@ fn handle(state: &mut Option<Host>, input: &[u8]) -> Result<Vec<u8>, String> {
     let request = serde_json::from_slice(input)
         .and_then(serde_json::from_value)
         .map_err(|e| e.to_string())?;
+    // The catalogs describe the build and need no company.
+    match request {
+        Request::VehicleCatalog => return reply(kwt_company::server::vehicle_catalog()),
+        Request::FaultCatalog => return reply(kwt_ocpp::faults::catalog()),
+        _ => {}
+    }
     let Some(host) = state else {
         let (company, players, adapters) = match request {
             Request::Create {
@@ -139,6 +158,7 @@ fn handle(state: &mut Option<Host>, input: &[u8]) -> Result<Vec<u8>, String> {
     let cursor = company.network().event_cursor();
     let result = match request {
         Request::Create { .. } | Request::Restore(_) => Err("company already open".into()),
+        Request::VehicleCatalog | Request::FaultCatalog => unreachable!("answered above"),
         Request::Compatibility => reply(Company::compatibility()?),
         Request::Clock => reply(company.clock()),
         Request::Step(ticks) => return host.advance(ticks),
@@ -155,6 +175,23 @@ fn handle(state: &mut Option<Host>, input: &[u8]) -> Result<Vec<u8>, String> {
         Request::Arrive(arrival) => reply(company.execute(&Command::Arrive { arrival })),
         Request::Fault(fault) => reply(company.execute(&Command::Fault { fault })),
         Request::ActiveFaults => reply(company.network().faults().collect::<Vec<_>>()),
+        Request::ConfigureScenario(plan) => reply(company.configure_scenario(plan)?),
+        Request::SetUtcOffset {
+            site,
+            offset_seconds,
+        } => reply(company.set_utc_offset(site, offset_seconds)?),
+        Request::ScheduleRepair(repair) => reply(repair.schedule(company)),
+        Request::ReturnVisits => reply(
+            company
+                .return_visits()
+                .map(|(charger, visit)| ReturnVisitApproval {
+                    charger,
+                    visit,
+                    window: None,
+                })
+                .collect::<Vec<_>>(),
+        ),
+        Request::ApproveReturnVisit(approval) => reply(approval.approve(company)),
         Request::EventCursor => reply(cursor),
         Request::EventsSince(after) => {
             serde_json::to_vec(&company.network().events_since(after)).map_err(|e| e.to_string())

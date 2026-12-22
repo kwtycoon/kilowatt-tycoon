@@ -72,8 +72,6 @@ cargo run --locked --release -- --screenshot
 
 This writes a PNG of each map to `target/levels/` with the clock paused. Set `KW_VERIFY_DIR` to choose another parent directory, or add `--3d` for the live renderer.
 
-`KWT_SCENARIO=hcmc_scooters` loads the [HCMC driver schedule and scripted events](../../assets/data/scenarios/hcmc_scooters.scenario.json) instead of the default for content testing.
-
 ## Add a location
 
 Search the code for an existing file name, such as `08_canal_street.tmx`, to find every table that lists the maps. They include:

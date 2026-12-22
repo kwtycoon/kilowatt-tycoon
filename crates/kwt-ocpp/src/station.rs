@@ -183,9 +183,14 @@ pub struct Station {
     pub(super) retired: bool,
     pub(super) status: ChargerStatus,
     pub(super) fault: Option<FaultType>,
+    #[serde(default)]
+    pub(super) hardware: Option<HardwareReason>,
     /// What the central system was last told about the fault.
     #[serde(default)]
     pub(super) alert: Option<Alert>,
+    /// The hardware reason last reported in an OCPP 2.0.1 NotifyEvent.
+    #[serde(default)]
+    pub(super) hardware_alert: Option<HardwareReason>,
     #[serde(default)]
     pub(super) event_ids: u32,
     pub(super) meter_wh: f64,
@@ -239,7 +244,9 @@ impl Station {
             },
             status: outlet.status,
             fault: outlet.active_fault,
+            hardware: outlet.hardware,
             alert: None,
+            hardware_alert: None,
             event_ids: 0,
             meter_wh: outlet.wh,
             power_kw: outlet.kw,
@@ -408,6 +415,7 @@ impl Station {
                 from = record.tick;
             }
             self.clock.tick = record.tick;
+            let later = &batch.events[k + 1..];
             use Transition::*;
             match &record.event {
                 ChargerRemoved { .. } => {
@@ -422,11 +430,15 @@ impl Station {
                 }
                 FaultRaised { fault, .. } => {
                     self.fault = Some(*fault);
-                    self.fault_changed(&batch.events[k + 1..], record.tick);
+                    self.fault_changed(later);
                 }
                 FaultCleared { .. } => {
                     self.fault = None;
-                    self.fault_changed(&batch.events[k + 1..], record.tick);
+                    self.fault_changed(later);
+                }
+                HardwareChanged { hardware, .. } => {
+                    self.hardware = *hardware;
+                    self.fault_changed(later);
                 }
                 ReservationCreated { reservation, .. } => {
                     self.reservation = Some(reservation.clone())
@@ -435,7 +447,7 @@ impl Station {
                 ChargerPowerChanged { powered, reset, .. } => self.power_changed(*powered, *reset),
                 ChargerLinkChanged { online, .. } => self.link_changed(*online),
                 ChargerReset { .. } => self.reboot(),
-                _ => self.transaction_event(&record.event),
+                _ => self.transaction_event(&record.event, later),
             }
         }
         self.sample_periodic(from, tick);
@@ -446,22 +458,46 @@ impl Station {
     /// A fault can change while the status stays the same, for example a
     /// payment fault while a car charges. Report it unless a status or
     /// another fault change follows at the same moment and reports it.
-    fn fault_changed(&mut self, later: &[kwt_server::NetworkEvent], tick: u64) {
-        let reported = later
-            .iter()
-            .take_while(|r| r.tick == tick)
-            .filter(|r| r.event.charger() == Some(self.charger()))
-            .any(|r| {
-                matches!(
-                    r.event,
-                    Transition::ChargerStatusChanged { .. }
-                        | Transition::FaultRaised { .. }
-                        | Transition::FaultCleared { .. }
-                )
-            });
+    fn fault_changed(&mut self, later: &[NetworkEvent]) {
+        let reported = self.simultaneous(later).any(|event| {
+            matches!(
+                event,
+                Transition::ChargerStatusChanged { .. }
+                    | Transition::FaultRaised { .. }
+                    | Transition::FaultCleared { .. }
+                    | Transition::HardwareChanged { .. }
+            )
+        });
         if !reported {
             self.statuses(None);
         }
+    }
+    /// What else happens to this charger at the present moment.
+    fn simultaneous<'a>(
+        &self,
+        later: &'a [NetworkEvent],
+    ) -> impl Iterator<Item = &'a Transition> + use<'a> {
+        let (tick, charger) = (self.clock.tick, self.charger());
+        later
+            .iter()
+            .take_while(move |r| r.tick == tick)
+            .map(|r| &r.event)
+            .filter(move |event| event.charger() == Some(charger))
+    }
+    /// The 2.0.1 stoppedReason if a fault interrupted the charge. The meter
+    /// closes first, so the fault itself may still follow in the batch.
+    pub(super) fn fault_stop(&self, later: &[NetworkEvent]) -> Option<&'static str> {
+        let known = [self.fault.map(Cause::from), self.hardware.map(Cause::from)];
+        let raised = self.simultaneous(later).filter_map(|event| match event {
+            Transition::FaultRaised { fault, .. } => Some((*fault).into()),
+            Transition::HardwareChanged { hardware, .. } => hardware.map(Cause::from),
+            _ => None,
+        });
+        known
+            .into_iter()
+            .flatten()
+            .chain(raised)
+            .find_map(|cause| faults::codes(cause).stopped_reason)
     }
     fn advance(&mut self) {
         self.refresh_limit();

@@ -3,6 +3,7 @@ package com.kwtycoon.runtime;
 import com.google.gson.FieldNamingPolicy;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
 import com.google.gson.JsonDeserializer;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -17,6 +18,7 @@ import com.kwtycoon.contract.JsonBody;
 import com.kwtycoon.contract.Operation;
 import com.kwtycoon.contract.Pad;
 import com.kwtycoon.contract.Transition;
+import com.kwtycoon.contract.VisitWindow;
 import com.kwtycoon.contract.WireValue;
 import java.time.Instant;
 import java.util.Objects;
@@ -48,6 +50,12 @@ final class Json {
             .registerTypeAdapter(Pad.class, (JsonDeserializer<Pad>) (value, type, context) -> {
                 var pad = value.getAsJsonArray();
                 return new Pad(pad.get(0).getAsInt(), pad.get(1).getAsInt());
+            })
+            .registerTypeAdapter(VisitWindow.class, (JsonSerializer<VisitWindow>) (window, type, context) -> {
+                var pair = new JsonArray();
+                pair.add(window.from());
+                pair.add(window.to());
+                return pair;
             })
             .registerTypeAdapter(Connector.class, (JsonDeserializer<Connector>) (value, type, context) -> {
                 var pair = value.getAsJsonArray();

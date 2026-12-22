@@ -60,6 +60,9 @@ pub struct Outlet {
     pub limit_until: Option<u64>,
     pub(super) session_serial: u64,
     pub active_fault: Option<FaultType>,
+    /// What else keeps the charger faulted, with or without a fault kind.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hardware: Option<HardwareReason>,
     /// Advances when a new fault is visible on this installation, even for
     /// remote faults that never have a technician work order.
     #[serde(default)]

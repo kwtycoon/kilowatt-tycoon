@@ -623,7 +623,7 @@ fn dispatch(
             seconds: time.delta_secs(),
             end: clock.game_time,
             timestamp: clock.total_game_time,
-            limit_kva: service.dispatch_limit_kva(s.policy.capacity_reduction, 0.),
+            limit_kva: service.dispatch_limit_kva(s.policy.capacity_reduction),
             throttle: s.throttle,
             bypass_throttle: false,
             sunlight: s.weather.current_weather.solar_multiplier(),

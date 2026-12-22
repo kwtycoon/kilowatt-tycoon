@@ -118,7 +118,7 @@ pub fn charger_utilization(
 #[cfg(test)]
 use crate::{
     components::{BelongsToSite, Charger, Driver, DriverState},
-    resources::{SiteConfig, SiteId, SupplyLimit},
+    resources::{SiteId, SupplyLimit},
 };
 #[cfg(test)]
 mod protection_tests;
@@ -152,7 +152,6 @@ mod tests {
         time.advance_by(std::time::Duration::from_millis(10));
         app.insert_resource(sites)
             .insert_resource(time)
-            .init_resource::<SiteConfig>()
             .init_resource::<GameState>()
             .init_resource::<GameClock>()
             .init_resource::<EnvironmentState>()

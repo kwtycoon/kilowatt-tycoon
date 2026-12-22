@@ -15,7 +15,6 @@ use kwt_engine::faults::{RestartOutcome, VISIBLE_RESTART_SECS};
 #[derive(Debug, Clone)]
 pub struct ActionExecutionResult {
     pub success: bool,
-    pub fault_resolved: bool,
     pub message: String,
 }
 
@@ -57,19 +56,13 @@ pub fn try_execute_action<O>(
                 fault.display_name()
             )
         }
-        Cleared => format!("{action:?} succeeded, fault cleared"),
-        Healthy => format!("{action:?} succeeded, no fault to clear"),
         NoJam => "No jammed connector to release".into(),
         Disabled => format!("Charger {} disabled", charger.id),
         Enabled => format!("Charger {} enabled", charger.id),
     };
     Ok(ActionExecutionResult {
         // The protocol feed emits a new boot only for a restart that began.
-        success: matches!(
-            result,
-            Restarting | Cleared | Healthy | NoJam | Disabled | Enabled
-        ),
-        fault_resolved: result == Cleared,
+        success: matches!(result, Restarting | NoJam | Disabled | Enabled),
         message,
     })
 }
@@ -77,18 +70,14 @@ pub fn try_execute_action<O>(
 /// Process remote action requests (always available, not gated on O&M tier)
 pub fn action_system(
     mut action_events: MessageReader<RemoteActionRequestEvent>,
-    mut chargers: Query<(&mut Charger, &crate::components::BelongsToSite)>,
+    mut chargers: Query<&mut Charger>,
     mut result_events: MessageWriter<RemoteActionResultEvent>,
-    mut resolved_events: MessageWriter<ChargerFaultResolvedEvent>,
-    game_clock: Res<crate::resources::GameClock>,
-    multi_site: Res<crate::resources::MultiSiteManager>,
-    mut game_state: ResMut<crate::resources::GameState>,
 ) {
     let mut rng = rand::rng();
 
     for event in action_events.read() {
         // Try to get the charger - log warning and continue if not found
-        let Ok((mut charger, belongs)) = chargers.get_mut(event.charger_entity) else {
+        let Ok(mut charger) = chargers.get_mut(event.charger_entity) else {
             warn!(
                 "Action {:?} requested for non-existent entity {:?}",
                 event.action, event.charger_entity
@@ -103,22 +92,6 @@ pub fn action_system(
         match try_execute_action(&mut charger, event.action, success_roll) {
             Ok(execution_result) => {
                 info!("{}: {}", charger_id, execution_result.message);
-
-                // Send fault resolved event if applicable
-                if execution_result.fault_resolved {
-                    let oem_recovery = multi_site
-                        .get_site(belongs.site_id)
-                        .map(|s| s.site_upgrades.oem_tier.reliability_recovery_multiplier())
-                        .unwrap_or(1.0);
-                    charger.finish_reboot(game_clock.total_game_time, oem_recovery);
-
-                    game_state.record_reputation(crate::resources::ReputationSource::Repair);
-
-                    resolved_events.write(ChargerFaultResolvedEvent {
-                        charger_entity: event.charger_entity,
-                        charger_id: charger_id.clone(),
-                    });
-                }
 
                 // Send result event
                 result_events.write(RemoteActionResultEvent {

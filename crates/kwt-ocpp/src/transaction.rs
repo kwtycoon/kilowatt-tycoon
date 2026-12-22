@@ -81,7 +81,7 @@ impl Station {
         });
     }
 
-    pub(super) fn transaction_event(&mut self, event: &Transition) {
+    pub(super) fn transaction_event(&mut self, event: &Transition, later: &[NetworkEvent]) {
         use Transition::*;
         match event {
             VehicleConnected {
@@ -152,13 +152,15 @@ impl Station {
                 self.read_battery(reading.soc_percent);
                 let n = reading.attempt.number;
                 let mut reason = if *interrupted { "Other" } else { "Local" };
+                let mut fault = interrupted.then(|| self.fault_stop(later)).flatten();
                 if let Some(tx) = self.transactions.get_mut(&n) {
                     tx.meter = reading.meter_wh;
                     if tx.remote_stop || *remote {
                         reason = "Remote";
+                        fault = None;
                     }
                 }
-                self.finish(n, reason);
+                self.end(n, reason, fault);
             }
             VehicleDisconnected(contact) => {
                 let n = contact.attempt.number;
@@ -357,6 +359,11 @@ impl Station {
         }
     }
     pub(super) fn finish(&mut self, n: u64, reason: &str) {
+        self.end(n, reason, None);
+    }
+    /// `fault` is the 2.0.1 reason if a fault ended the charge. OCPP 1.6 has
+    /// no reason of its own for one.
+    fn end(&mut self, n: u64, reason: &str, fault: Option<&str>) {
         self.profiles.retire(n);
         let mut soc_percent = None;
         if let Some(p) = self.plug.as_mut().filter(|p| p.attempt.number == n) {
@@ -396,6 +403,7 @@ impl Station {
             ),
             Version::V201 => {
                 let trigger = match reason {
+                    _ if fault.is_some() => "AbnormalCondition",
                     "Remote" => "RemoteStop",
                     "ImmediateReset" => "ResetCommand",
                     "PowerLoss" => "AbnormalCondition",
@@ -404,7 +412,7 @@ impl Station {
                     _ => "ChargingStateChanged",
                 };
                 let mut value = tx.event("Ended", trigger, tx.sequence, &at);
-                value["transactionInfo"]["stoppedReason"] = json!(reason);
+                value["transactionInfo"]["stoppedReason"] = json!(fault.unwrap_or(reason));
                 value["meterValue"] = json!([sample(
                     Version::V201,
                     &at,

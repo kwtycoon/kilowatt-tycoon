@@ -199,8 +199,9 @@ impl Network {
     }
 
     /// Book a field visit that may start from `window.0` up to `window.1`,
-    /// both network ticks. A window that ends before now is refused before
-    /// any order is filed.
+    /// both network ticks. A window that has ended, or that the technician
+    /// cannot reach, is refused and files no order. A cancelled booking can
+    /// be made again.
     pub fn schedule_repair(
         &mut self,
         charger: ChargerId,
@@ -208,7 +209,7 @@ impl Network {
         priority: u8,
         (from, to): (u64, u64),
     ) -> Result<CommandStatus, &'static str> {
-        use operations::Status::{NeedsRetry, Requested, Reschedule};
+        use operations::Status::{Cancelled, NeedsRetry, Requested, Reschedule};
         if from > to || to < self.tick {
             return Err("invalid window");
         }
@@ -222,9 +223,12 @@ impl Network {
         // Approval and rebooking reuse the original order. The player can
         // take over a host's job without knowing its original priority.
         let priority = match self.calendar.orders.get(&id) {
-            Some(order) if matches!(order.status, NeedsRetry | Reschedule) => order.priority,
+            Some(order) if matches!(order.status, NeedsRetry | Reschedule | Cancelled) => {
+                order.priority
+            }
             _ => priority,
         };
+        let filed = self.calendar.orders.contains_key(&id);
         self.apply(&Command::Order {
             id: id.clone(),
             site,
@@ -233,15 +237,22 @@ impl Network {
             priority,
         })?;
         let order = &self.calendar.orders[&id];
-        if !matches!(order.status, Requested | NeedsRetry | Reschedule) {
+        if !matches!(
+            order.status,
+            Requested | NeedsRetry | Reschedule | Cancelled
+        ) {
             return Err("incident already assigned");
         }
         let revision = order.revision;
-        self.apply(&Command::Dispatch {
-            id,
+        let booked = self.apply(&Command::Dispatch {
+            id: id.clone(),
             revision,
             window: Some((from, to)),
-        })?;
+        });
+        if booked.is_err() && !filed {
+            self.calendar.orders.remove(&id);
+        }
+        booked?;
         Ok(CommandStatus::Pending)
     }
 }

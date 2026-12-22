@@ -14,14 +14,8 @@ impl Desk<'_, '_> {
     pub fn estimate(&self, order: &Order, profile: &PlayerProfile) -> Option<ServiceCall> {
         let site = self.sites.get_site(order.site)?;
         let (_, c, _) = self.units.get(order.unit).ok()?;
-        let origin = self
-            .tech
-            .dispatch_queue
-            .back()
-            .map(|q| q.site_id)
-            .or_else(|| self.tech.active_site_id())
-            .or(self.tech.current_site_id);
-        let travel = technician::travel_seconds(origin, order.site, &self.sites);
+        let travel =
+            technician::travel_seconds(self.tech.next_trip_origin(), order.site, &self.sites);
         let rate = TechnicianRate::quote(
             c,
             profile.character,

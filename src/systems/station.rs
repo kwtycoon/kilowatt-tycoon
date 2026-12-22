@@ -3,7 +3,7 @@ use crate::components::Charger;
 use crate::resources::MultiSiteManager;
 use crate::resources::{
     BuildState, EnvironmentState, FleetContractManager, GameSpeed, GameState, PlayerProfile,
-    SiteArchetype, SiteConfig, SiteId, SiteState,
+    SiteArchetype, SiteId, SiteState,
 };
 use crate::states::AppState;
 use crate::systems::{
@@ -99,7 +99,6 @@ fn site_app(mut site: SiteState, units: &[Unit], speed: GameSpeed) -> App {
         .insert_resource(State::new(AppState::Playing))
         .init_resource::<NextState<AppState>>()
         .init_resource::<FleetContractManager>()
-        .init_resource::<SiteConfig>()
         .init_resource::<GameState>()
         .init_resource::<BuildState>()
         .init_resource::<EnvironmentState>()

@@ -322,23 +322,29 @@ impl Session {
     /// Both charger menus show the job at the displayed tick. A historical
     /// failure on the same pad cannot authorize a new incident.
     pub fn awaiting_repair_approval(&self, pad: Option<(i32, i32)>) -> bool {
-        let (Some(frame), Some(pad)) = (self.displayed_frame(), pad) else {
-            return false;
-        };
-        let Some(site) = frame.sites.iter().find(|s| Some(s.id) == self.viewed) else {
-            return false;
-        };
-        let Some((i, outlet)) = site.outlets.iter().enumerate().find(|(_, o)| o.pad == pad) else {
-            return false;
-        };
-        let Some(&Some(incident)) = site.incidents.get(i) else {
-            return false;
-        };
-        frame.calendar.orders.values().any(|job| {
-            job.charger_id == outlet.charger_id
-                && job.incident == incident
-                && job.status == kwt_server::operations::Status::NeedsRetry
+        self.open_incident(pad).is_some_and(|(site, _, incident)| {
+            site.property
+                .return_visits
+                .iter()
+                .any(|visit| visit.incident == incident)
         })
+    }
+
+    /// The station's hero is on the way to this charger's fault or working
+    /// on it, so the host refuses a technician.
+    pub fn operator_helping(&self, pad: Option<(i32, i32)>) -> bool {
+        self.open_incident(pad)
+            .is_some_and(|(site, outlet, incident)| site.property.hero.helping(outlet, incident))
+    }
+
+    fn open_incident(&self, pad: Option<(i32, i32)>) -> Option<(&Site, &kwt_server::Outlet, u64)> {
+        let site = self
+            .displayed_frame()?
+            .sites
+            .iter()
+            .find(|s| Some(s.id) == self.viewed)?;
+        let i = site.outlets.iter().position(|o| Some(o.pad) == pad)?;
+        Some((site, &site.outlets[i], (*site.incidents.get(i)?)?))
     }
 
     fn sample(&self) -> Option<Site> {

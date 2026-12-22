@@ -218,6 +218,14 @@ impl Company {
     /// Called at the authoritative boundary, independently of who is watching.
     pub(super) fn capture_activity(&mut self) {
         use Transition::*;
+        // As in solo play, only a restart that clears the fault earns credit.
+        for station in self.network.sites.values_mut() {
+            for _ in 0..station.take_cleared_restarts() {
+                self.campaign
+                    .game
+                    .record_reputation(ReputationSource::Repair);
+            }
+        }
         let n = &self.network;
         let state = &mut self.campaign;
         let log = &mut state.activity;
@@ -234,6 +242,7 @@ impl Company {
                     | ChargerStatusChanged { .. }
                     | FaultRaised { .. }
                     | FaultSkipped { .. }
+                    | HardwareChanged { .. }
                     | FaultCleared {
                         reported: false,
                         automatic: false,

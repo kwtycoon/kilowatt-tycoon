@@ -1,4 +1,5 @@
 //! OCPP 2.0.1 station messages.
+use crate::faults::Cause;
 use kwt_server::FaultType;
 pub use rust_ocpp::v2_0_1::messages;
 use serde_json::{Value, json};
@@ -15,8 +16,9 @@ pub fn fault_variable(fault: FaultType) -> (&'static str, &'static str, &'static
 }
 
 /// A NotifyEvent for a fault that was raised, or has `cleared`.
-pub fn fault_event(fault: FaultType, event_id: u32, cleared: bool, time: String) -> Value {
-    let codes = crate::faults::codes(fault);
+pub fn fault_event(cause: impl Into<Cause>, event_id: u32, cleared: bool, time: String) -> Value {
+    let cause = cause.into();
+    let codes = crate::faults::codes(cause);
     let component = if codes.evse {
         json!({"name": codes.component, "evse": {"id": 1}})
     } else {
@@ -31,8 +33,8 @@ pub fn fault_event(fault: FaultType, event_id: u32, cleared: bool, time: String)
             "timestamp": time,
             "trigger": "Alerting",
             "actualValue": if cleared { "false" } else { "true" },
-            "techCode": crate::faults::tech_code(fault),
-            "techInfo": fault.display_name(),
+            "techCode": crate::faults::tech_code(cause),
+            "techInfo": cause.display_name(),
             "cleared": cleared,
             "eventNotificationType": "HardWiredNotification",
             "component": component,

@@ -17,8 +17,8 @@ use kilowatt_tycoon::events::{
 use kilowatt_tycoon::hooks::HooksPlugin;
 use kilowatt_tycoon::resources::{
     BuildState, ChargerPadType, DriverData, EnvironmentState, GameClock, GameState, ImageAssets,
-    MultiSiteManager, PlayerProfile, SellResult, SiteArchetype, SiteConfig, SiteGrid, SiteId,
-    SiteState, TechnicianState, TileContent, create_northstar_grid,
+    MultiSiteManager, PlayerProfile, SellResult, SiteArchetype, SiteGrid, SiteId, SiteState,
+    TechnicianState, TileContent, create_northstar_grid,
 };
 use kilowatt_tycoon::systems::{
     ChargerSyncRevision, charger_cooldown_system, charger_state_system, charging_system,
@@ -291,7 +291,6 @@ fn station(scenario: Scenario) -> App {
     ))
     .insert_resource(time)
     .insert_resource(sites)
-    .init_resource::<SiteConfig>()
     .init_resource::<GameState>()
     .init_resource::<GameClock>()
     .init_resource::<BuildState>()

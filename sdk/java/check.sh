@@ -17,3 +17,4 @@ test "$(jdeps --print-module-deps "$contract")" = java.base
 javac --release 17 -cp "$contract" -d example/target/contract-only \
   example/src/main/java/example/Controller.java
 java -jar example/target/station.jar
+java -cp example/target/station.jar example.Repair

@@ -99,7 +99,6 @@ pub(crate) fn install_loading(app: &mut App) {
                 update_loading_progress,
                 populate_template_cache,
                 populate_available_sites,
-                populate_game_data_from_assets,
                 check_loading_complete,
                 update_minimal_loading_indicator,
             )

@@ -56,7 +56,8 @@ pub enum RestartOutcome {
 pub enum RemoteResult {
     /// A timed restart began. [`Charger::advance_restart`] reports the end.
     Restarting,
-    /// Only a soft or hard reboot can start a timed restart.
+    /// Only a soft or hard reboot is a restart, and only
+    /// [`Charger::begin_restart`] starts one.
     InvalidRestart,
     /// The command never arrived.
     Offline,
@@ -67,8 +68,6 @@ pub enum RemoteResult {
         rate: f32,
     },
     NeedsTechnician(FaultType),
-    Cleared,
-    Healthy,
     NoJam,
     Disabled,
     Enabled,
@@ -104,8 +103,12 @@ impl<O> Charger<O> {
         };
     }
 
+    /// Every command except a restart. See [`Self::begin_restart`].
     pub fn remote_action(&mut self, action: RemoteAction, roll: f32) -> RemoteResult {
         use RemoteResult::*;
+        if action.is_restart() {
+            return InvalidRestart;
+        }
         // Whoever repaired the cabinet switches it back on by hand.
         if self.link == LinkState::Offline && action != RemoteAction::Enable {
             return Offline;
@@ -123,15 +126,7 @@ impl<O> Charger<O> {
         let succeeded = rate == 1. || roll < rate;
         self.start_cooldown(action);
         match action {
-            RemoteAction::SoftReboot | RemoteAction::HardReboot => match self.current_fault {
-                None => Healthy,
-                Some(fault) if fault.requires_technician() => NeedsTechnician(fault),
-                Some(fault) if !succeeded || !fault.cleared_by(action) => Failed { rate },
-                Some(_) => {
-                    self.clear_software_fault();
-                    Cleared
-                }
-            },
+            RemoteAction::SoftReboot | RemoteAction::HardReboot => InvalidRestart,
             _ if !succeeded => Failed { rate },
             RemoteAction::ReleaseConnector => NoJam,
             // The car on the charger finishes first. It switches off once

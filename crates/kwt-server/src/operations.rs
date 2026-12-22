@@ -150,6 +150,22 @@ pub struct Calendar {
     pub active: Option<String>,
 }
 
+/// Working hours in network ticks. A scenario can limit them to one shift.
+/// The technician is otherwise on call day and night.
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Shift {
+    pub from: u64,
+    pub until: Option<u64>,
+}
+
+/// When the technician would reach an approved visit, and whether that is
+/// within its window and the shift.
+struct Visit {
+    id: String,
+    eta: u64,
+    on_time: bool,
+}
+
 impl Calendar {
     pub fn request(&mut self, order: Order) -> Result<(), &'static str> {
         if let Some(existing) = self.orders.get(&order.id) {
@@ -171,31 +187,43 @@ impl Calendar {
                 Err("conflicting order")
             };
         }
-        if self.orders.values().any(|o| {
-            o.site == order.site
-                && o.incident == order.incident
-                && !matches!(o.status, Status::Resolved | Status::Cancelled)
-        }) {
+        if self.assigned(order.site, order.incident) {
             return Err("incident already assigned");
         }
         self.orders.insert(order.id.clone(), order);
         Ok(())
     }
+
+    fn assigned(&self, site: u32, incident: u64) -> bool {
+        self.orders.values().any(|o| {
+            o.site == site
+                && o.incident == incident
+                && !matches!(o.status, Status::Resolved | Status::Cancelled)
+        })
+    }
+
     pub fn schedule(
         &mut self,
         id: &str,
         revision: u64,
         window: Option<(u64, u64)>,
     ) -> Result<(), &'static str> {
-        let order = self.orders.get_mut(id).ok_or("unknown order")?;
+        let order = self.orders.get(id).ok_or("unknown order")?;
+        // A cancelled job can be booked again, but not cancelled twice.
+        let rebooking = order.status == Status::Cancelled && window.is_some();
         if order.revision != revision
-            || !matches!(
-                order.status,
-                Status::Requested | Status::Approved | Status::NeedsRetry | Status::Reschedule
-            )
+            || !rebooking
+                && !matches!(
+                    order.status,
+                    Status::Requested | Status::Approved | Status::NeedsRetry | Status::Reschedule
+                )
         {
             return Err("stale or active order");
         }
+        if rebooking && self.assigned(order.site, order.incident) {
+            return Err("incident already assigned");
+        }
+        let order = self.orders.get_mut(id).unwrap();
         if let Some((from, to)) = window {
             if from > to {
                 return Err("invalid window");
@@ -212,65 +240,127 @@ impl Calendar {
         Ok(())
     }
 
+    /// Where and when the technician is next free. A worker who has not
+    /// walked out is never available. The estimate slides as work overruns.
+    fn next_free(&self, now: u64, shift: Shift) -> (u64, Option<u32>) {
+        let (free_at, site) = match &self.active {
+            Some(id) => {
+                let o = &self.orders[id];
+                let done = o.eta.unwrap().saturating_add(o.work);
+                (done.max(now.saturating_add(1)), Some(o.site))
+            }
+            None => (now, self.location),
+        };
+        (free_at.max(shift.from), site)
+    }
+
+    /// Plan every approved visit, most urgent first. Each takes the first gap
+    /// it fits, so a booking for tomorrow does not hold up work today.
+    fn itinerary(
+        &self,
+        now: u64,
+        shift: Shift,
+        travel: impl Fn(Option<u32>, u32) -> u64,
+    ) -> Vec<Visit> {
+        let mut due: Vec<_> = self
+            .orders
+            .values()
+            .filter(|o| o.status == Status::Approved)
+            .collect();
+        due.sort_by_key(|o| (!o.trapped, std::cmp::Reverse(o.priority), o.filed));
+        // Arrival, end of work and site of each visit that fits, in time order.
+        let mut route: Vec<(u64, u64, u32)> = Vec::new();
+        let mut plan = Vec::with_capacity(due.len());
+        for order in due {
+            let (mut free_at, mut site) = self.next_free(now, shift);
+            let mut slot = 0;
+            let (eta, done) = loop {
+                let eta = free_at
+                    .saturating_add(travel(site, order.site))
+                    .max(order.earliest);
+                let done = eta.saturating_add(order.work);
+                match route.get(slot) {
+                    Some(&(arrival, end, next))
+                        if done.saturating_add(travel(Some(order.site), next)) > arrival =>
+                    {
+                        (free_at, site) = (end, Some(next));
+                        slot += 1;
+                    }
+                    _ => break (eta, done),
+                }
+            };
+            let on_time = eta <= order.latest && shift.until.is_none_or(|end| done <= end);
+            if on_time {
+                route.insert(slot, (eta, done, order.site));
+            }
+            plan.push(Visit {
+                id: order.id.clone(),
+                eta,
+                on_time,
+            });
+        }
+        plan
+    }
+
+    /// Whether an approved visit can be made in its window, around the
+    /// bookings that go first.
+    pub(super) fn can_attend(
+        &self,
+        id: &str,
+        now: u64,
+        shift: Shift,
+        travel: impl Fn(Option<u32>, u32) -> u64,
+    ) -> bool {
+        self.itinerary(now, shift, travel)
+            .iter()
+            .any(|visit| visit.id == id && visit.on_time)
+    }
+
     /// Re-evaluate queued windows whenever a visit runs late. Only a single
     /// job can depart. An active job retains the worker through the exit walk.
     pub fn advance(
         &mut self,
         now: u64,
-        shift_end: u64,
+        shift: Shift,
         travel: impl Fn(Option<u32>, u32) -> u64,
         valid: impl Fn(&Order) -> bool,
     ) -> Option<Order> {
         use Status::*;
-        let mut free_at = now;
-        let mut location = self.location;
         if let Some(id) = &self.active {
             let o = self.orders.get_mut(id).unwrap();
-            if o.status == Travelling && now >= o.eta.unwrap() {
+            if o.status == Travelling && !valid(o) {
+                // Someone else fixed it. Turn back without an invoice.
+                o.status = Cancelled;
+                o.revision += 1;
+                self.active = None;
+            } else if o.status == Travelling && now >= o.eta.unwrap() {
                 self.location = Some(o.site);
                 o.revision += 1;
-                if valid(o) {
-                    o.status = OnSite;
-                    return Some(o.clone());
-                }
-                o.status = Cancelled;
-                self.active = None;
-                return None;
+                o.status = OnSite;
+                return Some(o.clone());
             }
-            // A worker who has not walked out is never available. Slide
-            // downstream estimates as work overruns its original reservation.
-            free_at = o
-                .eta
-                .unwrap()
-                .saturating_add(o.work)
-                .max(now.saturating_add(1));
-            location = Some(o.site);
         }
-        let mut due: Vec<_> = self
-            .orders
-            .values_mut()
-            .filter(|o| o.status == Approved)
-            .collect();
-        due.sort_by_key(|o| (!o.trapped, std::cmp::Reverse(o.priority), o.filed));
-        for order in due {
-            if !valid(order) {
+        for order in self.orders.values_mut() {
+            if order.status == Approved && !valid(order) {
                 order.status = Cancelled;
                 order.revision += 1;
-                continue;
             }
-            let trip = travel(location, order.site);
-            let eta = free_at.saturating_add(trip).max(order.earliest);
-            order.eta = Some(eta);
-            if eta > order.latest || eta.saturating_add(order.work) > shift_end {
+        }
+        let (free_at, location) = self.next_free(now, shift);
+        for visit in self.itinerary(now, shift, &travel) {
+            let order = self.orders.get_mut(&visit.id).unwrap();
+            order.eta = Some(visit.eta);
+            if !visit.on_time {
                 order.status = Reschedule;
                 order.revision += 1;
                 continue;
             }
-            if self.active.is_none() && free_at == now && eta == now.saturating_add(trip) {
+            let trip = travel(location, order.site);
+            if self.active.is_none() && free_at == now && visit.eta == now.saturating_add(trip) {
                 order.attempt += 1;
                 order.invoice_cents = None;
                 order.revision += 1;
-                self.active = Some(order.id.clone());
+                self.active = Some(visit.id);
                 if trip == 0 {
                     self.location = Some(order.site);
                     order.status = OnSite;
@@ -278,9 +368,6 @@ impl Calendar {
                 }
                 order.status = Travelling;
             }
-            // Reserve both the transfer and estimated work in priority order.
-            free_at = eta.saturating_add(order.work);
-            location = Some(order.site);
         }
         None
     }
@@ -363,37 +450,132 @@ mod tests {
         assert!(a.post("1/sale/1".into(), 43).is_err());
         assert_eq!(a.cash_cents, 542);
     }
+    fn order(site: u32) -> Order {
+        Order {
+            id: site.to_string(),
+            site,
+            outlet: 0,
+            charger_id: crate::ChargerId {
+                location: crate::LocationId(site),
+                serial: 1,
+            },
+            invoice_cents: None,
+            incident: 1,
+            priority: 0,
+            trapped: site == 1,
+            filed: 0,
+            revision: 1,
+            attempt: 0,
+            status: Status::Requested,
+            earliest: 0,
+            latest: 0,
+            eta: None,
+            work: 10,
+        }
+    }
+
+    fn until(end: u64) -> Shift {
+        Shift {
+            from: 0,
+            until: Some(end),
+        }
+    }
+
+    #[test]
+    fn a_later_booking_leaves_the_technician_free_until_then() {
+        let mut c = Calendar::default();
+        // The more urgent visit is booked for later.
+        for (site, window) in [(1, (100, 120)), (2, (0, 50))] {
+            c.request(order(site)).unwrap();
+            c.schedule(&site.to_string(), 1, Some(window)).unwrap();
+        }
+        let advance = |c: &mut Calendar, t| c.advance(t, Shift::default(), |_, _| 10, |_| true);
+        assert!(advance(&mut c, 0).is_none());
+        assert_eq!(c.orders["1"].eta, Some(100));
+        assert_eq!(c.orders["1"].status, Status::Approved);
+        assert_eq!(advance(&mut c, 10).unwrap().site, 2);
+        assert!(c.release("2", 1, Status::Resolved));
+        assert!(advance(&mut c, 89).is_none());
+        assert_eq!(c.orders["1"].status, Status::Approved);
+        advance(&mut c, 90);
+        assert_eq!(advance(&mut c, 100).unwrap().site, 1);
+    }
+
+    #[test]
+    fn a_shift_sets_the_first_departure_and_the_last_finish() {
+        for (end, attends) in [(39, false), (40, true)] {
+            let shift = Shift {
+                from: 20,
+                until: Some(end),
+            };
+            let mut c = Calendar::default();
+            c.request(order(1)).unwrap();
+            c.schedule("1", 1, Some((0, 100))).unwrap();
+            assert_eq!(c.can_attend("1", 0, shift, |_, _| 10), attends);
+            for t in 0..=20 {
+                assert!(c.advance(t, shift, |_, _| 10, |_| true).is_none());
+            }
+            assert_eq!(
+                c.orders["1"].status,
+                if attends {
+                    Status::Travelling
+                } else {
+                    Status::Reschedule
+                }
+            );
+        }
+    }
+
+    #[test]
+    fn a_trip_ends_at_once_when_the_fault_is_gone() {
+        let mut c = Calendar::default();
+        for site in 1..=2 {
+            c.request(order(site)).unwrap();
+            c.schedule(&site.to_string(), 1, Some((0, 100))).unwrap();
+        }
+        c.advance(0, Shift::default(), |_, _| 10, |_| true);
+        assert_eq!(c.orders["1"].status, Status::Travelling);
+        // The technician turns to the next job in the same step.
+        c.advance(3, Shift::default(), |_, _| 10, |o| o.site != 1);
+        assert_eq!(c.orders["1"].status, Status::Cancelled);
+        assert_eq!(c.orders["1"].invoice_cents, None);
+        assert_eq!(c.location, None);
+        assert_eq!(c.active.as_deref(), Some("2"));
+        assert_eq!(c.orders["2"].eta, Some(13));
+    }
+
+    #[test]
+    fn a_cancelled_job_can_be_booked_again_but_never_twice() {
+        let mut c = Calendar::default();
+        c.request(order(1)).unwrap();
+        c.schedule("1", 1, None).unwrap();
+        assert!(c.schedule("1", 2, None).is_err());
+        c.schedule("1", 2, Some((0, 100))).unwrap();
+        assert_eq!(c.orders["1"].status, Status::Approved);
+        c.schedule("1", 3, None).unwrap();
+        // Another order now holds the incident.
+        let other = Order {
+            id: "other".into(),
+            ..order(1)
+        };
+        c.request(other).unwrap();
+        assert_eq!(
+            c.schedule("1", 4, Some((0, 100))),
+            Err("incident already assigned")
+        );
+    }
+
     #[test]
     fn blocked_work_retains_the_worker_and_late_travel_misses_a_window() {
         let mut c = Calendar::default();
         for i in 1..=2 {
-            let o = Order {
-                id: i.to_string(),
-                site: i,
-                outlet: 0,
-                charger_id: crate::ChargerId {
-                    location: crate::LocationId(i),
-                    serial: 1,
-                },
-                invoice_cents: None,
-                incident: 1,
-                priority: 0,
-                trapped: i == 1,
-                filed: 0,
-                revision: 1,
-                attempt: 0,
-                status: Status::Requested,
-                earliest: 0,
-                latest: 0,
-                eta: None,
-                work: 10,
-            };
+            let o = order(i);
             c.request(o.clone()).unwrap();
             c.request(o.clone()).unwrap();
             c.schedule(&o.id, 1, Some((0, 50))).unwrap();
             assert!(c.schedule(&o.id, 1, None).is_err());
         }
-        let advance = |c: &mut Calendar, t| c.advance(t, 200, |_, _| 10, |_| true);
+        let advance = |c: &mut Calendar, t| c.advance(t, until(200), |_, _| 10, |_| true);
         assert!(advance(&mut c, 0).is_none());
         assert_eq!(c.orders["2"].eta, Some(30));
         assert_eq!(advance(&mut c, 10).unwrap().site, 1);

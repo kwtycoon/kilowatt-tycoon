@@ -231,11 +231,14 @@ pub fn collect_outlets(
             property.units.remove(i);
             let mut outlet = property.outlets.remove(i);
             let charger = outlet.charger_id;
-            let gone = Charger {
+            let mut gone = Charger {
                 current_fault: outlet.active_fault,
                 is_disabled: outlet.disabled,
                 ..default()
             };
+            for module in &mut gone.rack.modules {
+                module.tripped = outlet.hardware.is_some();
+            }
             if outlet.isolated {
                 farewell.push(Transition::ChargerPowerChanged {
                     charger,

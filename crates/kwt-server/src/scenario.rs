@@ -132,7 +132,7 @@ impl FaultRefusal {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FaultSkip {
-    /// The charger already had a fault.
+    /// The charger already had a fault or a jammed plug.
     AlreadyFaulted,
     /// The charger was removed. A replacement at the same pad is never hit.
     ChargerRemoved,
@@ -509,7 +509,9 @@ pub(super) fn inject(
             .and_then(|o| units.iter_mut().find(|c| c.grid_position == Some(o.pad)));
         let skip = match unit {
             None => Some(FaultSkip::ChargerRemoved),
-            Some(c) if c.current_fault.is_some() => Some(FaultSkip::AlreadyFaulted),
+            Some(c) if c.current_fault.is_some() || c.connectors.jammed => {
+                Some(FaultSkip::AlreadyFaulted)
+            }
             Some(mut c) if f.fault.is_rescue() => {
                 // The latch jams now. The fault is raised when the driver
                 // tries to unplug, as for a random jam.
