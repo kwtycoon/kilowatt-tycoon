@@ -836,11 +836,18 @@ The [workspace run on `5186dca`](https://github.com/kwtycoon/kilowatt-tycoon/act
 
 ### SDK-008 Embed a company in Java
 
-- [ ] **In progress** · Codex · feature/java-wasm-sdk · 2026-12-22
-  - [ ] Generate a Java 17 contract from the Rust schema and install it as a standalone GPL-3.0-only Maven artifact.
-  - [ ] Run the Rust company in a JVM with Wasm. Check real-time stepping, operations, event delivery, player sessions and checkpoint recovery.
-  - [ ] Include OCPP 1.6J and 2.0.1, OCPI and OpenADR in the default runtime. Check command authorization, recovery and real adapter traffic from Java.
-  - [ ] Exercise an external Maven consumer and verify local signatures, source and Javadoc packages. Keep publishing separate.
+- [x] **Done** · Codex · feature/java-wasm-sdk · 2026-12-22
+  - [x] Generate a Java 17 contract from the Rust schema and install it as a standalone GPL-3.0-only Maven artifact.
+  - [x] Run the Rust company in a JVM with Wasm. Check real-time stepping, operations, event delivery, player sessions and checkpoint recovery.
+  - [x] Include OCPP 1.6J and 2.0.1, OCPI and OpenADR in the default runtime. Check command authorization, recovery and real adapter traffic from Java.
+  - [x] Exercise an external Maven consumer and verify local signatures, source and Javadoc packages. Keep publishing separate.
+
+Evidence for `155cfa8` on Linux, 2026-12-22. See the [Java SDK guide](../sdk/java/README.md) for commands and examples. The two local Maven artifacts use version `0.1.0-SNAPSHOT`. No release key, deployment or publication was involved.
+
+- `sdk/java/check.sh` passed 17 tests on JDK 17 and 21. The [external consumer](../sdk/java/example/src/main/java/example/Station.java) authorized one driver, measured 20 kW and stopped at 43.89 Wh. An offline contract-only install compiled its controller with just `java.base`. Native Rust, web Wasm and JVM Wasm agreed on equipment, outcome, clock, all 894 events and the business report after 1,500 ticks with a restore at tick 750.
+- [Protocol tests](../sdk/java/runtime/src/test/java/com/kwtycoon/runtime/ProtocolTest.java) covered both OCPP versions, OCPI 2.3.0 and OpenADR 3.1.0. An OCPI stop survived a restart during an OCPP-authorized sale under a utility limit. `sdk/java/example/steve/check.sh` matched a 1× OCPP 1.6J session against SteVe 3.15.0 at 20 kW and 20 Wh. The 92 focused Rust protocol tests, queue review test, host schema, formatting, workspace and WASI Clippy and 92 installed web package tests passed.
+- The [two-tab browser check](../v2/tests/embedded-3d.mjs) passed on Chromium 149 and Firefox 151 with Mesa, the signed Java host and the cached production game from `f307d42` after matching game, interface 11, tick rate and layout revisions. It checked separate viewed sites, observer refusal, retry after a lost reply and control handoff.
+- `sdk/java/bundle.sh` verified the three POMs, six JARs and signed checksum list with a disposable key. Rebuilding from the exported source offline with cached dependencies on JDK 17 reproduced all six JARs byte for byte. The contract SHA-256 was `3ac95e083736c6b49a5d6f75109337e1a90ed7dc0d15ea129167e3f331a2451e` and the runtime SHA-256 was `fd99ea9f84abf0ff78824fe0fdef83614281a93ceb7ea01f9740b9f02a70b22c`.
 
 ## Deferred work
 
